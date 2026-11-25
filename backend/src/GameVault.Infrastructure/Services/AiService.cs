@@ -445,11 +445,38 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         }
         else if (q.Contains("webgl") || (q.Contains("choi thu") && q.Contains("demo")) || q.Contains("试玩") || q.Contains("网页试玩"))
         {
-            customAnswer = request.Locale == "vi"
-                ? "Để chơi thử game WebGL trên GameVault, bạn chỉ cần chọn một tựa game có hỗ trợ bản chơi thử (nhãn 'WebGL Demo'), bấm vào trang chi tiết game và nhấn nút 'Chơi thử WebGL' ngay trên trình duyệt mà không cần cài đặt gì thêm nhé!"
-                : (request.Locale?.StartsWith("zh") == true)
-                ? "在 GameVault 体验 WebGL 试玩非常简单：只需选择标有“WebGL Demo”的游戏，进入详情页点击“WebGL 试玩”即可直接在浏览器畅玩，无需下载安装！"
-                : "To play WebGL demos on GameVault, simply select a game that supports WebGL Demo, navigate to its detail page, and click the 'Play WebGL Demo' button to run it directly in your browser without any installation!";
+            var demoGameIds = await db.UnityDemos.AsNoTracking()
+                .Where(d => d.IsActive)
+                .Join(db.Games.AsNoTracking().Where(g => g.Status == "Published"),
+                    d => d.GameId,
+                    g => g.Id,
+                    (d, g) => new { g.Id, g.IsFeatured, g.AvgRating, g.PublishedAt, g.CreatedAt })
+                .OrderByDescending(x => x.IsFeatured)
+                .ThenByDescending(x => x.AvgRating)
+                .ThenByDescending(x => x.PublishedAt ?? x.CreatedAt)
+                .Select(x => x.Id)
+                .Distinct()
+                .ToListAsync(ct);
+
+            if (demoGameIds.Count > 0)
+            {
+                var demoList = await GetGamesListDtoAsync(demoGameIds, request.Locale ?? "vi", ct);
+                customGames = demoList.OrderBy(g => demoGameIds.IndexOf(g.Id)).ToList();
+
+                customAnswer = request.Locale == "vi"
+                    ? $"Dạ, GameVault hỗ trợ bạn chơi thử game trực tiếp ngay trên trình duyệt mà không cần tải về máy hay mở Launcher! Dưới đây là {customGames.Count} tựa game đang có sẵn bản WebGL Demo, bạn chỉ cần bấm vào game và nhấn 'Chơi thử WebGL' để trải nghiệm ngay nhé:"
+                    : (request.Locale?.StartsWith("zh") == true)
+                    ? $"GameVault 支持直接在网页浏览器中免下载畅玩！以下是当前为您找到的 {customGames.Count} 款支持 WebGL 试玩的游戏，点击进入游戏详情页即可立刻体验："
+                    : $"GameVault lets you play game demos directly in your browser without downloading or launching any app! Here are {customGames.Count} games with playable WebGL Demos ready for you:";
+            }
+            else
+            {
+                customAnswer = request.Locale == "vi"
+                    ? "Hiện tại trên hệ thống chưa có tựa game nào mở bản WebGL Demo. Bạn hãy quay lại sau hoặc tham khảo các tựa game hấp dẫn khác trên cửa hàng nhé!"
+                    : (request.Locale?.StartsWith("zh") == true)
+                    ? "当前暂无开放 WebGL 试玩的游戏。欢迎稍后再来看看或探索商城中的其他正版游戏！"
+                    : "There are currently no games with active WebGL demos. Please check back later or explore other games on the store!";
+            }
         }
         else if (q.Contains("tai game") || q.Contains("download") || q.Contains("cai dat") || q.Contains("installer") || q.Contains("下载") || q.Contains("安装包"))
         {

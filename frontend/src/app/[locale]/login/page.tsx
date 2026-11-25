@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
 import { api, getStoredTokens } from "@/lib/api/client";
+import { resolveImageUrl } from "@/lib/utils";
 import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, Gamepad2, X } from "lucide-react";
 
 export default function LoginPage() {
@@ -42,37 +43,24 @@ function LoginContent() {
   const loginWithGoogle = useAuthStore((s) => s.loginWithGoogle);
 
   const sendToLauncher = useCallback(async (token: string, refreshToken?: string) => {
-    setLauncherConnected(true);
     hasSentSuccessRef.current = true;
 
-    // Send token directly to local Launcher loopback listener (no browser prompt)
+    // 1. Send token directly to local Launcher loopback listener (silent handshake)
     try {
       await fetch(
         `http://127.0.0.1:${launcherPort}/callback?token=${encodeURIComponent(token)}&refreshToken=${encodeURIComponent(refreshToken || "")}`,
         { mode: "no-cors" }
       ).catch(() => {});
     } catch {}
+
+    // 2. Also trigger deep link protocol as guaranteed fallback / window activator
+    try {
+      const deepLink = `gamevault://auth?token=${encodeURIComponent(token)}&refreshToken=${encodeURIComponent(refreshToken || "")}`;
+      window.location.href = deepLink;
+    } catch {}
+
+    setLauncherConnected(true);
   }, [launcherPort]);
-
-  useEffect(() => {
-    if (!isLauncher) return;
-
-    const notifyCancel = () => {
-      if (hasSentSuccessRef.current) return;
-      try {
-        navigator.sendBeacon(`http://127.0.0.1:${launcherPort}/cancel`);
-      } catch {
-        fetch(`http://127.0.0.1:${launcherPort}/cancel`, { mode: "no-cors", keepalive: true }).catch(() => {});
-      }
-    };
-
-    window.addEventListener("beforeunload", notifyCancel);
-    window.addEventListener("pagehide", notifyCancel);
-    return () => {
-      window.removeEventListener("beforeunload", notifyCancel);
-      window.removeEventListener("pagehide", notifyCancel);
-    };
-  }, [isLauncher, launcherPort]);
 
   useEffect(() => {
     // When opened from GameVault Launcher, never auto-forward an existing browser session
@@ -92,6 +80,40 @@ function LoginContent() {
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showLauncherEmailForm, setShowLauncherEmailForm] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.avatarUrl]);
+
+  const handleContinueWithWebUser = useCallback(() => {
+    if (!user) return;
+    if (user.roles?.includes("Admin")) {
+      setError(
+        isVi
+          ? "Tài khoản Quản trị viên (Admin) không được phép sử dụng trên Launcher. Vui lòng đăng nhập bằng tài khoản người chơi."
+          : isZh
+          ? "管理员账号无法登录启动器。请使用玩家账号登录。"
+          : "Admin accounts are not allowed on Launcher. Please use a player account."
+      );
+      return;
+    }
+
+    const { accessToken, refreshToken } = getStoredTokens();
+    if (!accessToken) {
+      setError(
+        isVi
+          ? "Phiên đăng nhập trên trình duyệt đã hết hạn. Vui lòng đăng nhập lại."
+          : isZh
+          ? "浏览器会话已失效，请重新登录。"
+          : "Active browser session expired. Please sign in again."
+      );
+      return;
+    }
+
+    sendToLauncher(accessToken, refreshToken || undefined);
+  }, [user, isVi, isZh, sendToLauncher]);
 
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
@@ -298,13 +320,6 @@ function LoginContent() {
           return;
         }
 
-        useToastStore.getState().success(
-          isVi
-            ? "Đăng nhập Google thành công! Đang chuyển tiếp vào Launcher..."
-            : isZh
-              ? "Google 登录成功！正在跳转至启动器..."
-              : "Google sign-in successful! Connecting to Launcher..."
-        );
         sendToLauncher(authData.accessToken, authData.refreshToken || undefined);
         return;
       }
@@ -373,21 +388,46 @@ function LoginContent() {
     setLoading(true);
     setError("");
     try {
+      if (isLauncher) {
+        // Direct login for Launcher without destroying or clobbering active browser session
+        const { data: resData } = await api.post<{
+          data?: {
+            accessToken: string;
+            refreshToken?: string;
+            user?: { fullName?: string; roles?: string[] };
+          };
+        }>("/auth/login", { email, password });
+
+        const authData = resData?.data;
+        if (!authData?.accessToken) {
+          setError(
+            isVi
+              ? "Tài khoản hoặc mật khẩu không chính xác."
+              : isZh
+              ? "账号或密码错误，请重试。"
+              : "Invalid email or password."
+          );
+          return;
+        }
+
+        if (authData.user?.roles?.includes("Admin")) {
+          setError(
+            isVi
+              ? "Tài khoản Quản trị viên (Admin) không được phép đăng nhập vào Launcher."
+              : isZh
+              ? "管理员账号无法登录启动器。"
+              : "Admin accounts are not allowed to sign in to the Launcher."
+          );
+          return;
+        }
+
+        sendToLauncher(authData.accessToken, authData.refreshToken || undefined);
+        return;
+      }
+
       await login(email, password, rememberMe);
       const user = useAuthStore.getState().user;
       const { accessToken, refreshToken } = getStoredTokens();
-
-      if (isLauncher && accessToken) {
-        useToastStore.getState().success(
-          isVi
-            ? "Đăng nhập thành công! Đang chuyển tiếp vào Launcher..."
-            : isZh
-              ? "登录成功！正在跳转至启动器..."
-              : "Login successful! Connecting to Launcher..."
-        );
-        sendToLauncher(accessToken, refreshToken || undefined);
-        return;
-      }
 
       if (user) {
         const isAdmin = user.roles.includes("Admin");
@@ -416,15 +456,17 @@ function LoginContent() {
         />
       )}
 
-      <div className="min-h-[80vh] flex items-center justify-center py-12 px-4">
-        <div className="w-full max-w-md space-y-8">
+      <div className="min-h-[80vh] flex items-center justify-center py-8 px-4">
+        <div className="w-full max-w-md space-y-7">
           
           {/* Brand header */}
           <div className="text-center flex flex-col items-center space-y-3">
-            <img src="/logo.png" alt="Game Vault Logo" className="size-20 object-contain drop-shadow-xl select-none" />
+            {!isLauncher && (
+              <img src="/logo.png" alt="Game Vault Logo" className="size-20 object-contain drop-shadow-xl select-none" />
+            )}
             <h1 className="text-2xl font-bold text-white tracking-tight">
               {isLauncher
-                ? (isVi ? "Đăng nhập Google cho Launcher" : isZh ? "使用 Google 登录启动器" : "Sign in with Google for Launcher")
+                ? (isVi ? "Ủy quyền GameVault Launcher" : isZh ? "授权登录 GameVault 启动器" : "Authorize GameVault Launcher")
                 : (isVi ? "Đăng nhập tài khoản" : isZh ? "登录账户" : "Sign in to your account")}
             </h1>
           </div>
@@ -458,35 +500,156 @@ function LoginContent() {
               </div>
             </div>
           ) : isLauncher ? (
-            /* Dedicated Google-Only Card for GameVault Launcher */
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0E131E] p-7 sm:p-8 shadow-2xl space-y-5 text-center">
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                {isVi
-                  ? "Chọn tài khoản Google để đăng nhập vào GameVault Launcher. Phiên này hoàn toàn tách biệt với tài khoản đang mở trên trình duyệt."
-                  : isZh
-                  ? "请选择您的 Google 账号登录 GameVault 启动器。此登录与浏览器当前账号完全独立。"
-                  : "Choose your Google account to sign in to GameVault Launcher. This session is completely separate from your browser account."}
-              </p>
-
+            /* Dedicated Professional OAuth Card for GameVault Launcher */
+            <div className="rounded-3xl border border-white/[0.08] bg-[#0E131E]/95 backdrop-blur-xl p-7 sm:p-8 shadow-2xl shadow-black/80 space-y-6">
+              
               {error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 text-left">
+                <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 text-left leading-relaxed">
                   {error}
                 </div>
               )}
 
-              {isGoogleAuthConfigured ? (
-                <div className="flex justify-center w-full min-h-[44px] py-1">
-                  <div id="google-signin-btn" />
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
-                  {isVi
-                    ? "Đăng nhập Google chưa được cấu hình (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."
-                    : isZh
-                    ? "尚未配置 Google 登录 (NEXT_PUBLIC_GOOGLE_CLIENT_ID)。"
-                    : "Google Sign-In is not configured (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."}
+              {/* 1. Fast Path: User already signed in on Web */}
+              {user && (
+                <div className="space-y-3.5">
+                  <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center gap-3.5 text-left">
+                    <div className="size-11 rounded-full bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-white font-extrabold text-sm flex-shrink-0 shadow-lg shadow-cyan-500/20 overflow-hidden border border-white/10">
+                      {user.avatarUrl && !avatarError ? (
+                        <img
+                          src={resolveImageUrl(user.avatarUrl)}
+                          alt={user.fullName || "User"}
+                          className="size-full object-cover"
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarError(true)}
+                        />
+                      ) : (
+                        <span>{user.fullName?.charAt(0)?.toUpperCase() || "U"}</span>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-white truncate">{user.fullName || "User"}</div>
+                      <div className="text-xs text-zinc-400 truncate">{user.email}</div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleContinueWithWebUser}
+                    className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-extrabold text-xs sm:text-sm shadow-xl shadow-cyan-500/20 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+                  >
+                    <span>
+                      {isVi
+                        ? `Tiếp tục với tư cách ${user.fullName || "tài khoản này"}`
+                        : isZh
+                        ? `以 ${user.fullName || "当前账户"} 身份继续`
+                        : `Continue as ${user.fullName || "this account"}`}
+                    </span>
+                    <ArrowRight className="size-4" />
+                  </button>
+
+                  <div className="relative flex items-center justify-center py-2">
+                    <div className="border-t border-white/[0.08] w-full" />
+                    <span className="bg-[#0E131E] px-3 text-[10px] font-mono font-bold text-zinc-400 tracking-wider uppercase shrink-0">
+                      {isVi ? "Hoặc dùng tài khoản khác" : isZh ? "或者使用其他方式" : "Or use another account"}
+                    </span>
+                    <div className="border-t border-white/[0.08] w-full" />
+                  </div>
                 </div>
               )}
+
+              {/* 2. Google Sign-In */}
+              <div className="space-y-3">
+                {isGoogleAuthConfigured ? (
+                  <div className="flex justify-center w-full min-h-[44px]">
+                    <div id="google-signin-btn" />
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 text-center">
+                    {isVi
+                      ? "Đăng nhập Google chưa được cấu hình (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."
+                      : isZh
+                      ? "尚未配置 Google 登录 (NEXT_PUBLIC_GOOGLE_CLIENT_ID)。"
+                      : "Google Sign-In is not configured (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Secondary: Toggle Email & Password Form */}
+              <div className="pt-1 text-center">
+                {!showLauncherEmailForm ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowLauncherEmailForm(true)}
+                    className="text-xs text-zinc-400 hover:text-cyan-400 transition-colors underline underline-offset-4 cursor-pointer"
+                  >
+                    {isVi
+                      ? "Đăng nhập bằng Email & Mật khẩu khác"
+                      : isZh
+                      ? "使用账号邮箱与密码登录"
+                      : "Sign in with Email & Password instead"}
+                  </button>
+                ) : (
+                  <form onSubmit={submit} className="space-y-3.5 text-left pt-3 border-t border-white/[0.08]">
+                    <div className="flex items-center justify-between pb-1">
+                      <span className="text-xs font-semibold text-zinc-300">
+                        {isVi ? "Tài khoản Email GameVault" : isZh ? "GameVault 邮箱账户" : "GameVault Email Account"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowLauncherEmailForm(false)}
+                        className="text-[11px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                      >
+                        {isVi ? "Thu gọn" : isZh ? "收起" : "Collapse"}
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="relative">
+                        <input
+                          type="email"
+                          required
+                          placeholder="name@example.com"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-cyan-500/50"
+                        />
+                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-zinc-500" />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="relative">
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          required
+                          placeholder="••••••••"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 pr-10 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-cyan-500/50"
+                        />
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-zinc-500" />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                        >
+                          {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {loading
+                        ? (isVi ? "Đang xử lý..." : isZh ? "正在登录..." : "Logging in...")
+                        : (isVi ? "Xác thực vào Launcher" : isZh ? "确认登录启动器" : "Authenticate to Launcher")}
+                    </button>
+                  </form>
+                )}
+              </div>
             </div>
           ) : (
             /* Form Card */

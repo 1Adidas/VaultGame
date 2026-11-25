@@ -11,6 +11,8 @@ out/
 bin/
 obj/
 publish/
+publish_*/
+launcher/publish*/
 *.user
 *.suo
 *.pdb

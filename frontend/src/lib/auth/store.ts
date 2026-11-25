@@ -40,21 +40,29 @@ export const useAuthStore = create<AuthState>((set) => ({
       const { data } = await api.get<ApiResponse<User>>("/users/profile");
       set({ user: data.data, isHydrated: true });
       
-      // Show welcome back toast (only once per browser session, not on F5 refresh!)
+      // Show welcome back toast (only once per browser session, not on F5 refresh, and never on auth/launcher screens)
       if (typeof window !== "undefined" && !sessionStorage.getItem("gv_welcomed")) {
         sessionStorage.setItem("gv_welcomed", "true");
-        const user = data.data;
-        const isAdmin = user.roles.includes("Admin");
-        const { useToastStore } = await import("@/lib/toast/store");
         const pathname = window.location.pathname;
-        const isEn = pathname.startsWith("/en") || pathname === "/en";
-        const isZh = pathname.startsWith("/zh") || pathname === "/zh";
-        
-        const msg = isAdmin
-          ? (isEn ? `Welcome back, Admin ${user.fullName}! 🛠️` : isZh ? `欢迎回来，管理员 ${user.fullName}！🛠️` : `Chào mừng trở lại, Admin ${user.fullName}! 🛠️`)
-          : (isEn ? `Welcome back, ${user.fullName}! 👋` : isZh ? `欢迎回来，${user.fullName}！👋` : `Chào mừng trở lại, ${user.fullName}! 👋`);
+        const search = window.location.search;
+        const isAuthOrLauncherRoute =
+          pathname.includes("/login") ||
+          pathname.includes("/register") ||
+          search.includes("launcher=");
+
+        if (!isAuthOrLauncherRoute) {
+          const user = data.data;
+          const isAdmin = user.roles.includes("Admin");
+          const { useToastStore } = await import("@/lib/toast/store");
+          const isEn = pathname.startsWith("/en") || pathname === "/en";
+          const isZh = pathname.startsWith("/zh") || pathname === "/zh";
           
-        useToastStore.getState().success(msg);
+          const msg = isAdmin
+            ? (isEn ? `Welcome back, Admin ${user.fullName}! 🛠️` : isZh ? `欢迎回来，管理员 ${user.fullName}！🛠️` : `Chào mừng trở lại, Admin ${user.fullName}! 🛠️`)
+            : (isEn ? `Welcome back, ${user.fullName}! 👋` : isZh ? `欢迎回来，${user.fullName}！👋` : `Chào mừng trở lại, ${user.fullName}! 👋`);
+            
+          useToastStore.getState().success(msg);
+        }
       }
     } catch {
       setTokens(null, null);

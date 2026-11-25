@@ -105,6 +105,12 @@ public partial class MainWindow : Window
         _gameManagerService.StopAllRunningGamesAndRelock();
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        Application.Current?.Shutdown(0);
+    }
+
     private void CancelAllDownloads()
     {
         foreach (var cts in _downloadingTasks.Values.ToList())

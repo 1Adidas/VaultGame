@@ -62,7 +62,7 @@ public partial class App : Application
                 SendArgToExistingInstance(e.Args[0]);
             }
             BringExistingInstanceToFront();
-            Shutdown();
+            Environment.Exit(0);
             return;
         }
 
@@ -90,7 +90,24 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         Log($"App OnExit with code {e.ApplicationExitCode}");
+        try
+        {
+            _mutex?.ReleaseMutex();
+            _mutex?.Dispose();
+            _mutex = null;
+        }
+        catch { }
+
+        try
+        {
+            _drmMutex?.ReleaseMutex();
+            _drmMutex?.Dispose();
+            _drmMutex = null;
+        }
+        catch { }
+
         base.OnExit(e);
+        Environment.Exit(e.ApplicationExitCode);
     }
 
     public static string SanitizeLogMessage(string message)
@@ -167,10 +184,16 @@ public partial class App : Application
     {
         try
         {
-            var current = Process.GetCurrentProcess();
-            foreach (var p in Process.GetProcessesByName(current.ProcessName))
+            var currentId = Process.GetCurrentProcess().Id;
+            var candidates = Process.GetProcesses()
+                .Where(p => (p.ProcessName.Contains("GameVault", StringComparison.OrdinalIgnoreCase) ||
+                             p.ProcessName.Contains("Launcher", StringComparison.OrdinalIgnoreCase)) &&
+                            p.Id != currentId)
+                .ToList();
+
+            foreach (var p in candidates)
             {
-                if (p.Id != current.Id && p.MainWindowHandle != IntPtr.Zero)
+                if (p.MainWindowHandle != IntPtr.Zero)
                 {
                     ShowWindowAsync(p.MainWindowHandle, SW_RESTORE);
                     SetForegroundWindow(p.MainWindowHandle);
