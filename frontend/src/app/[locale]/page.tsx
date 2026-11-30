@@ -187,6 +187,9 @@ export default function HomePage() {
                       referrerPolicy="no-referrer"
                       alt={game.title}
                       className="size-full object-cover object-center"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLElement).style.display = "none";
+                      }}
                     />
                     {/* Directional contrast mask: dark on left for text legibility, clear on center & right */}
                     <div className="absolute inset-0 bg-gradient-to-r from-[#070A10]/95 via-[#070A10]/80 via-40% to-transparent w-full lg:w-3/5" />
@@ -356,14 +359,17 @@ export default function HomePage() {
 
                           <div className={`size-11 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border relative transition-all duration-300 ${isCurrent ? "border-cyan-400/80 ring-2 ring-cyan-400/50 shadow-md shadow-cyan-400/20" : "border-white/10"
                             }`}>
-                            {g.primaryImageUrl && (
+                            {g.primaryImageUrl ? (
                               <img
                                 src={resolveImageUrl(g.primaryImageUrl)}
                                 referrerPolicy="no-referrer"
                                 alt={g.title}
                                 className="size-full object-cover group-hover:scale-110 transition-transform duration-500"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLElement).style.display = "none";
+                                }}
                               />
-                            )}
+                            ) : null}
                           </div>
 
                           <div className="flex-1 min-w-0">
@@ -449,6 +455,9 @@ export default function HomePage() {
                       referrerPolicy="no-referrer"
                       alt={heroGames[0].title}
                       className="size-full object-cover group-hover:scale-102 transition-transform duration-700"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLElement).style.display = "none";
+                      }}
                     />
                   )}
                 </div>
@@ -525,6 +534,9 @@ export default function HomePage() {
                             referrerPolicy="no-referrer"
                             alt={game.title}
                             className="size-full object-cover group-hover:scale-105 transition-transform"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = "none";
+                            }}
                           />
                         )}
                       </div>

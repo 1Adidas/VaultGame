@@ -83,8 +83,11 @@ export function resolveImageUrl(url?: string | null): string {
     if (url.includes("drive.google.com")) {
       const match = url.match(/[?&]id=([^&]+)/) || url.match(/\/d\/([^/]+)/);
       if (match && match[1]) {
-        return `https://lh3.googleusercontent.com/d/${match[1]}`;
+        return `https://lh3.googleusercontent.com/d/${match[1]}=w1000`;
       }
+    }
+    if (url.includes("lh3.googleusercontent.com/d/") && !url.includes("=")) {
+      return `${url}=w1000`;
     }
     return url;
   }
