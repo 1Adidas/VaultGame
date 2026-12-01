@@ -39,9 +39,12 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
+            throw new AppException("AUTH_WEAK_PASSWORD", "Mật khẩu phải có tối thiểu 6 ký tự. / Password must be at least 6 characters.", 400);
+
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         if (await db.Users.AnyAsync(u => u.Email == normalizedEmail, ct))
-            throw new AppException("AUTH_EMAIL_EXISTS", "Email already registered", 409);
+            throw new AppException("AUTH_EMAIL_EXISTS", "Email đã tồn tại / Email already registered", 409);
 
         if (!IsRealEmailDomain(normalizedEmail))
             throw new AppException("AUTH_EMAIL_FAKE", "Địa chỉ email không tồn tại hoặc không hợp lệ. Vui lòng sử dụng email thật! / Invalid or non-existent email domain. Please use a real email!", 400);
@@ -84,8 +87,11 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
     {
         var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
-            .FirstOrDefaultAsync(u => u.Email == normalizedEmail && u.IsActive, ct)
+            .FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct)
             ?? throw new AppException("AUTH_INVALID", "Invalid email or password", 401);
+
+        if (!user.IsActive)
+            throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
 
         bool passwordValid = false;
         if (!string.IsNullOrWhiteSpace(user.PasswordHash))
@@ -174,6 +180,9 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
 
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
         if (user is null) throw new AppException("AUTH_INVALID_TOKEN", "User not found", 400);
+
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
+            throw new AppException("AUTH_WEAK_PASSWORD", "Mật khẩu mới phải có tối thiểu 6 ký tự. / New password must be at least 6 characters.", 400);
 
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
         await db.SaveChangesAsync(ct);
@@ -310,7 +319,7 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
         else
         {
             if (!user.IsActive)
-                throw new AppException("AUTH_INACTIVE", "Your account is disabled", 403);
+                throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
 
             // Update user details if Google verified them and local state is not updated yet
             bool updated = false;

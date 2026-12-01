@@ -50,14 +50,14 @@ function LoginContent() {
       await fetch(
         `http://127.0.0.1:${launcherPort}/callback?token=${encodeURIComponent(token)}&refreshToken=${encodeURIComponent(refreshToken || "")}`,
         { mode: "no-cors" }
-      ).catch(() => {});
-    } catch {}
+      ).catch(() => { });
+    } catch { }
 
     // 2. Also trigger deep link protocol as guaranteed fallback / window activator
     try {
       const deepLink = `gamevault://auth?token=${encodeURIComponent(token)}&refreshToken=${encodeURIComponent(refreshToken || "")}`;
       window.location.href = deepLink;
-    } catch {}
+    } catch { }
 
     setLauncherConnected(true);
   }, [launcherPort]);
@@ -94,8 +94,8 @@ function LoginContent() {
         isVi
           ? "Tài khoản Quản trị viên (Admin) không được phép sử dụng trên Launcher. Vui lòng đăng nhập bằng tài khoản người chơi."
           : isZh
-          ? "管理员账号无法登录启动器。请使用玩家账号登录。"
-          : "Admin accounts are not allowed on Launcher. Please use a player account."
+            ? "管理员账号无法登录启动器。请使用玩家账号登录。"
+            : "Admin accounts are not allowed on Launcher. Please use a player account."
       );
       return;
     }
@@ -106,8 +106,8 @@ function LoginContent() {
         isVi
           ? "Phiên đăng nhập trên trình duyệt đã hết hạn. Vui lòng đăng nhập lại."
           : isZh
-          ? "浏览器会话已失效，请重新登录。"
-          : "Active browser session expired. Please sign in again."
+            ? "浏览器会话已失效，请重新登录。"
+            : "Active browser session expired. Please sign in again."
       );
       return;
     }
@@ -192,11 +192,11 @@ function LoginContent() {
       console.error(err);
       setForgotError(
         err.response?.data?.error?.message ||
-          (isVi
-            ? "Có lỗi xảy ra, vui lòng kiểm tra email!"
-            : isZh
-              ? "发生错误，请检查邮箱地址是否正确！"
-              : "An error occurred, please verify your email!")
+        (isVi
+          ? "Có lỗi xảy ra, vui lòng kiểm tra email!"
+          : isZh
+            ? "发生错误，请检查邮箱地址是否正确！"
+            : "An error occurred, please verify your email!")
       );
     } finally {
       setForgotLoading(false);
@@ -233,11 +233,11 @@ function LoginContent() {
       console.error(err);
       setForgotError(
         err.response?.data?.error?.message ||
-          (isVi
-            ? "Mã xác nhận không hợp lệ hoặc đã hết hạn!"
-            : isZh
-              ? "验证码无效或已过期！"
-              : "Invalid or expired reset code!")
+        (isVi
+          ? "Mã xác nhận không hợp lệ hoặc đã hết hạn!"
+          : isZh
+            ? "验证码无效或已过期！"
+            : "Invalid or expired reset code!")
       );
     } finally {
       setForgotLoading(false);
@@ -272,11 +272,11 @@ function LoginContent() {
       console.error(err);
       setForgotError(
         err.response?.data?.error?.message ||
-          (isVi
-            ? "Có lỗi xảy ra khi đặt lại mật khẩu!"
-            : isZh
-              ? "重置密码失败，请稍后重试！"
-              : "Failed to reset password!")
+        (isVi
+          ? "Có lỗi xảy ra khi đặt lại mật khẩu!"
+          : isZh
+            ? "重置密码失败，请稍后重试！"
+            : "Failed to reset password!")
       );
     } finally {
       setForgotLoading(false);
@@ -303,8 +303,8 @@ function LoginContent() {
             isVi
               ? "Không thể xác thực tài khoản Google."
               : isZh
-              ? "无法验证 Google 账号。"
-              : "Failed to authenticate Google account."
+                ? "无法验证 Google 账号。"
+                : "Failed to authenticate Google account."
           );
           return;
         }
@@ -314,8 +314,8 @@ function LoginContent() {
             isVi
               ? "Tài khoản Quản trị viên (Admin) không được phép đăng nhập vào Launcher."
               : isZh
-              ? "管理员账号无法登录启动器。"
-              : "Admin accounts are not allowed to sign in to the Launcher."
+                ? "管理员账号无法登录启动器。"
+                : "Admin accounts are not allowed to sign in to the Launcher."
           );
           return;
         }
@@ -331,22 +331,33 @@ function LoginContent() {
         const isAdmin = loggedInUser.roles.includes("Admin");
         const msg = isAdmin
           ? (isVi
-              ? `Đăng nhập quyền Quản trị thành công! Chào mừng trở lại, Admin ${loggedInUser.fullName}! 🛠️`
-              : isZh
-                ? `管理员登录成功！欢迎回来，Admin ${loggedInUser.fullName}！🛠️`
-                : `Admin login successful! Welcome back, Admin ${loggedInUser.fullName}! 🛠️`)
+            ? `Đăng nhập quyền Quản trị thành công! Chào mừng trở lại, Admin ${loggedInUser.fullName}! 🛠️`
+            : isZh
+              ? `管理员登录成功！欢迎回来，Admin ${loggedInUser.fullName}！🛠️`
+              : `Admin login successful! Welcome back, Admin ${loggedInUser.fullName}! 🛠️`)
           : (isVi
-              ? `Đăng nhập thành công! Chào mừng bạn quay trở lại, ${loggedInUser.fullName}! 🎉`
-              : isZh
-                ? `登录成功！欢迎回来，${loggedInUser.fullName}！🎉`
-                : `Login successful! Welcome back, ${loggedInUser.fullName}! 🎉`);
+            ? `Đăng nhập thành công! Chào mừng bạn quay trở lại, ${loggedInUser.fullName}! 🎉`
+            : isZh
+              ? `登录成功！欢迎回来，${loggedInUser.fullName}！🎉`
+              : `Login successful! Welcome back, ${loggedInUser.fullName}! 🎉`);
         useToastStore.getState().success(msg);
       }
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
       router.push(safeDestination);
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Google sign in failed");
+      const errCode = err?.response?.data?.error?.code;
+      if (errCode === "AUTH_INACTIVE" || err?.response?.status === 403) {
+        setError(
+          isVi
+            ? "Tài khoản của bạn đã bị khóa"
+            : isZh
+              ? "您的账号已被封禁"
+              : "Your account has been locked"
+        );
+      } else {
+        setError(err.response?.data?.error?.message || "Google sign in failed");
+      }
     }
   }, [loginWithGoogle, locale, router, redirectUrl, isVi, isZh, isLauncher, sendToLauncher]);
 
@@ -402,10 +413,10 @@ function LoginContent() {
         if (!authData?.accessToken) {
           setError(
             isVi
-              ? "Tài khoản hoặc mật khẩu không chính xác."
+              ? "Email hoặc mật khẩu không chính xác."
               : isZh
-              ? "账号或密码错误，请重试。"
-              : "Invalid email or password."
+                ? "账号或密码错误，请重试。"
+                : "Invalid email or password."
           );
           return;
         }
@@ -415,8 +426,8 @@ function LoginContent() {
             isVi
               ? "Tài khoản Quản trị viên (Admin) không được phép đăng nhập vào Launcher."
               : isZh
-              ? "管理员账号无法登录启动器。"
-              : "Admin accounts are not allowed to sign in to the Launcher."
+                ? "管理员账号无法登录启动器。"
+                : "Admin accounts are not allowed to sign in to the Launcher."
           );
           return;
         }
@@ -439,8 +450,19 @@ function LoginContent() {
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
       router.push(safeDestination);
-    } catch {
-      setError(isVi ? "Tài khoản hoặc mật khẩu không chính xác." : isZh ? "账号或密码错误，请重试。" : "Invalid email or password.");
+    } catch (err: any) {
+      const errCode = err?.response?.data?.error?.code;
+      if (errCode === "AUTH_INACTIVE" || err?.response?.status === 403) {
+        setError(
+          isVi
+            ? "Tài khoản của bạn đã bị khóa"
+            : isZh
+              ? "您的账号已被封禁"
+              : "Your account has been locked"
+        );
+      } else {
+        setError(isVi ? "Email hoặc mật khẩu không chính xác." : isZh ? "账号或密码错误，请重试。" : "Invalid email or password.");
+      }
     } finally {
       setLoading(false);
     }
@@ -458,7 +480,7 @@ function LoginContent() {
 
       <div className="min-h-[80vh] flex items-center justify-center py-8 px-4">
         <div className="w-full max-w-md space-y-7">
-          
+
           {/* Brand header */}
           <div className="text-center flex flex-col items-center space-y-3">
             {!isLauncher && (
@@ -490,7 +512,7 @@ function LoginContent() {
                 <button
                   type="button"
                   onClick={() => {
-                    try { window.close(); } catch {}
+                    try { window.close(); } catch { }
                     router.replace(`/${locale}`);
                   }}
                   className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:brightness-110 text-white font-bold text-xs shadow-lg shadow-emerald-900/40 transition-all cursor-pointer"
@@ -502,7 +524,7 @@ function LoginContent() {
           ) : isLauncher ? (
             /* Dedicated Professional OAuth Card for GameVault Launcher */
             <div className="rounded-3xl border border-white/[0.08] bg-[#0E131E]/95 backdrop-blur-xl p-7 sm:p-8 shadow-2xl shadow-black/80 space-y-6">
-              
+
               {error && (
                 <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 text-left leading-relaxed">
                   {error}
@@ -541,8 +563,8 @@ function LoginContent() {
                       {isVi
                         ? `Tiếp tục với tư cách ${user.fullName || "tài khoản này"}`
                         : isZh
-                        ? `以 ${user.fullName || "当前账户"} 身份继续`
-                        : `Continue as ${user.fullName || "this account"}`}
+                          ? `以 ${user.fullName || "当前账户"} 身份继续`
+                          : `Continue as ${user.fullName || "this account"}`}
                     </span>
                     <ArrowRight className="size-4" />
                   </button>
@@ -568,8 +590,8 @@ function LoginContent() {
                     {isVi
                       ? "Đăng nhập Google chưa được cấu hình (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."
                       : isZh
-                      ? "尚未配置 Google 登录 (NEXT_PUBLIC_GOOGLE_CLIENT_ID)。"
-                      : "Google Sign-In is not configured (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."}
+                        ? "尚未配置 Google 登录 (NEXT_PUBLIC_GOOGLE_CLIENT_ID)。"
+                        : "Google Sign-In is not configured (NEXT_PUBLIC_GOOGLE_CLIENT_ID)."}
                   </div>
                 )}
               </div>
@@ -585,8 +607,8 @@ function LoginContent() {
                     {isVi
                       ? "Đăng nhập bằng Email & Mật khẩu khác"
                       : isZh
-                      ? "使用账号邮箱与密码登录"
-                      : "Sign in with Email & Password instead"}
+                        ? "使用账号邮箱与密码登录"
+                        : "Sign in with Email & Password instead"}
                   </button>
                 ) : (
                   <form onSubmit={submit} className="space-y-3.5 text-left pt-3 border-t border-white/[0.08]">
@@ -655,116 +677,116 @@ function LoginContent() {
             /* Form Card */
             <div className="rounded-3xl border border-white/[0.08] bg-[#0E131E] p-7 sm:p-8 shadow-2xl space-y-6">
               <form onSubmit={submit} className="space-y-4">
-              
-              {/* Email */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">
-                  {isVi ? "Địa chỉ Email" : isZh ? "电子邮箱" : "Email Address"}
-                </label>
-                <div className="relative">
-                  <input
-                    type="email"
-                    required
-                    placeholder="name@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
-                  />
-                  <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-zinc-500" />
-                </div>
-              </div>
 
-              {/* Password */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-300">
-                  {isVi ? "Mật khẩu" : isZh ? "登录密码" : "Password"}
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    required
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 pr-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
-                  />
-                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-zinc-500" />
+                {/* Email */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-300">
+                    {isVi ? "Địa chỉ Email" : isZh ? "电子邮箱" : "Email Address"}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="email"
+                      required
+                      placeholder="name@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
+                    />
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-zinc-500" />
+                  </div>
+                </div>
+
+                {/* Password */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-300">
+                    {isVi ? "Mật khẩu" : isZh ? "登录密码" : "Password"}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 pr-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
+                    />
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-zinc-500" />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
+                    >
+                      {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Remember me & Forgot Password */}
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer select-none text-zinc-400 hover:text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="size-4 rounded border-zinc-700 bg-zinc-900 text-white focus:ring-0 cursor-pointer"
+                    />
+                    <span>{isVi ? "Ghi nhớ đăng nhập" : isZh ? "记住我的登录状态" : "Remember me"}</span>
+                  </label>
+
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
+                    onClick={() => {
+                      setShowForgotModal(true);
+                      setForgotStep(1);
+                      setForgotEmail("");
+                      setCodeDigits(Array(8).fill(""));
+                      setNewPassword("");
+                      setForgotError("");
+                      setForgotSuccess("");
+                    }}
+                    className="font-medium text-zinc-400 hover:text-white transition-colors"
                   >
-                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    {isVi ? "Quên mật khẩu?" : isZh ? "忘记密码？" : "Forgot password?"}
                   </button>
                 </div>
-              </div>
 
-              {/* Remember me & Forgot Password */}
-              <div className="flex items-center justify-between text-xs pt-1">
-                <label className="flex items-center gap-2 cursor-pointer select-none text-zinc-400 hover:text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                    className="size-4 rounded border-zinc-700 bg-zinc-900 text-white focus:ring-0 cursor-pointer"
-                  />
-                  <span>{isVi ? "Ghi nhớ đăng nhập" : isZh ? "记住我的登录状态" : "Remember me"}</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowForgotModal(true);
-                    setForgotStep(1);
-                    setForgotEmail("");
-                    setCodeDigits(Array(8).fill(""));
-                    setNewPassword("");
-                    setForgotError("");
-                    setForgotSuccess("");
-                  }}
-                  className="font-medium text-zinc-400 hover:text-white transition-colors"
-                >
-                  {isVi ? "Quên mật khẩu?" : isZh ? "忘记密码？" : "Forgot password?"}
-                </button>
-              </div>
-
-              {error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400">
-                  {error}
-                </div>
-              )}
-
-              {/* Submit */}
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="btn-primary w-full flex items-center justify-center gap-2 py-2.5 text-sm"
-                >
-                  <span>{loading ? (isVi ? "Đang đăng nhập..." : isZh ? "正在登录..." : "Signing in...") : (isVi ? "Đăng Nhập" : isZh ? "立即登录" : "Sign In")}</span>
-                  <ArrowRight className="size-4" />
-                </button>
-              </div>
-            </form>
-
-            {isGoogleAuthConfigured && (
-              <>
-                {/* Divider */}
-                <div className="relative my-4 flex items-center justify-center">
-                  <div className="absolute inset-0 flex items-center">
-                    <span className="w-full border-t border-white/[0.08]" />
+                {error && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400">
+                    {error}
                   </div>
-                  <span className="relative bg-[#0E131E] px-3 text-[10px] uppercase font-bold tracking-wider text-zinc-500 select-none">
-                    {isVi ? "Hoặc" : isZh ? "或者" : "Or"}
-                  </span>
-                </div>
+                )}
 
-                {/* Google OAuth container */}
-                <div className="flex justify-center w-full min-h-[44px]">
-                  <div id="google-signin-btn" />
+                {/* Submit */}
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="btn-primary w-full flex items-center justify-center gap-2 py-2.5 text-sm"
+                  >
+                    <span>{loading ? (isVi ? "Đang đăng nhập..." : isZh ? "正在登录..." : "Signing in...") : (isVi ? "Đăng Nhập" : isZh ? "立即登录" : "Sign In")}</span>
+                    <ArrowRight className="size-4" />
+                  </button>
                 </div>
-              </>
-            )}
+              </form>
+
+              {isGoogleAuthConfigured && (
+                <>
+                  {/* Divider */}
+                  <div className="relative my-4 flex items-center justify-center">
+                    <div className="absolute inset-0 flex items-center">
+                      <span className="w-full border-t border-white/[0.08]" />
+                    </div>
+                    <span className="relative bg-[#0E131E] px-3 text-[10px] uppercase font-bold tracking-wider text-zinc-500 select-none">
+                      {isVi ? "Hoặc" : isZh ? "或者" : "Or"}
+                    </span>
+                  </div>
+
+                  {/* Google OAuth container */}
+                  <div className="flex justify-center w-full min-h-[44px]">
+                    <div id="google-signin-btn" />
+                  </div>
+                </>
+              )}
 
               {/* Switch to Register */}
               <div className="border-t border-white/[0.06] pt-5 text-center text-xs text-zinc-400">

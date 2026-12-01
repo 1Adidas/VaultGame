@@ -86,6 +86,16 @@ export default function RegisterPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (password.length < 6) {
+      toastError(
+        isVi
+          ? "Mật khẩu phải có tối thiểu 6 ký tự."
+          : isZh
+            ? "密码至少需要 6 个字符。"
+            : "Password must be at least 6 characters."
+      );
+      return;
+    }
     setLoading(true);
     try {
       await register(email, password, fullName);
@@ -182,6 +192,7 @@ export default function RegisterPage() {
                 <input
                   type={showPassword ? "text" : "password"}
                   required
+                  minLength={6}
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -196,7 +207,7 @@ export default function RegisterPage() {
                   {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
               </div>
-              <p className="text-[11px] text-zinc-500 pt-0.5">
+              <p className={`text-[11px] pt-0.5 ${password.length > 0 && password.length < 6 ? "text-rose-400" : "text-zinc-500"}`}>
                 {isVi ? "Tối thiểu 6 ký tự bảo mật." : isZh ? "密码至少需要 6 个字符。" : "Minimum 6 characters."}
               </p>
             </div>

@@ -1,14 +1,14 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useAppLocale } from "@/components/i18n/AppLocaleProvider";
 import { useAuthStore } from "@/lib/auth/store";
-import { UserCircle, Bell, Menu, X, Search, Globe, ChevronDown, Check, Loader2 } from "lucide-react";
+import { UserCircle, Bell, Menu, X, Globe, ChevronDown, Check } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, type ApiResponse } from "@/lib/api/client";
-import { formatDateTimeShort, resolveImageUrl, formatPrice } from "@/lib/utils";
+import { formatDateTimeShort, resolveImageUrl } from "@/lib/utils";
 
 interface NavbarProps {
   onToggleSidebar?: () => void;
@@ -37,74 +37,9 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
 
   const effectiveUser = mounted ? user : null;
 
-  // OmniSearch State
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     setAvatarError(false);
   }, [user?.avatarUrl]);
-
-  // Global Ctrl+K / Cmd+K shortcut
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        setIsSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
-  // Click outside search container to close
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
-        setIsSearchOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  // Live search debouncing
-  useEffect(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults([]);
-      setIsSearching(false);
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      setIsSearching(true);
-      try {
-        const { data } = await api.get<ApiResponse<any>>(`/games?q=${encodeURIComponent(searchQuery.trim())}&pageSize=5`);
-        if (data?.data?.items) {
-          setSearchResults(data.data.items);
-        } else if (Array.isArray(data?.data)) {
-          setSearchResults(data.data);
-        }
-      } catch (err) {
-        console.error("Omni-search error:", err);
-      } finally {
-        setIsSearching(false);
-      }
-    }, 280);
-
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-    router.push(`${prefix}/games?q=${encodeURIComponent(searchQuery.trim())}`);
-  };
 
   const handleLogout = async () => {
     await logout();
@@ -227,107 +162,6 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
                 : (isVi ? "Cửa Hàng" : "Store")}
             </span>
           </div>
-        </div>
-
-        {/* Center: Live Omni-Search Bar */}
-        <div ref={searchContainerRef} className="relative flex-1 max-w-md hidden md:block">
-          <form onSubmit={handleSearchSubmit} className="relative">
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setIsSearchOpen(true);
-              }}
-              onFocus={() => setIsSearchOpen(true)}
-              placeholder={
-                isVi
-                  ? "Tìm kiếm trò chơi, thể loại... (Ctrl + K)"
-                  : isZh
-                  ? "搜索正版游戏、分类... (Ctrl + K)"
-                  : "Search games, genres... (Ctrl + K)"
-              }
-              className="w-full h-9 pl-9 pr-14 rounded-full border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.05] focus:bg-[#0E131E] text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/20 transition-all shadow-inner"
-            />
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-zinc-500 pointer-events-none" />
-            
-            {/* Shortcut Badge */}
-            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-              {isSearching ? (
-                <Loader2 className="size-3 text-zinc-400 animate-spin" />
-              ) : (
-                <span className="text-[10px] font-mono text-zinc-500 bg-white/[0.06] border border-white/[0.08] px-1.5 py-0.5 rounded pointer-events-none">
-                  ⌘K
-                </span>
-              )}
-            </div>
-          </form>
-
-          {/* Floating Search Dropdown Results */}
-          {isSearchOpen && searchQuery.trim().length > 0 && (
-            <div className="absolute top-11 left-0 right-0 rounded-2xl border border-white/[0.08] bg-[#0E131E] p-2 shadow-2xl backdrop-blur-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-              {searchResults.length > 0 ? (
-                <div className="space-y-1">
-                  {searchResults.map((game: any) => (
-                    <Link
-                      key={game.id}
-                      href={`${prefix}/game/${game.slug}`}
-                      onClick={() => {
-                        setIsSearchOpen(false);
-                        setSearchQuery("");
-                      }}
-                      className="flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.06] transition group"
-                    >
-                      <div className="size-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
-                        {game.primaryImageUrl && (
-                          <img
-                            src={resolveImageUrl(game.primaryImageUrl)}
-                            referrerPolicy="no-referrer"
-                            alt={game.title}
-                            className="size-full object-cover group-hover:scale-105 transition-transform"
-                          />
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <h4 className="text-xs font-semibold text-white truncate group-hover:text-zinc-200">
-                          {game.title}
-                        </h4>
-                        <div className="flex items-center gap-2 text-[10px] text-zinc-400 mt-0.5">
-                          <span>{game.categoryName || "Game PC"}</span>
-                          {game.hasDemo && (
-                            <span className="text-emerald-400 font-semibold">• WebGL Demo</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <span className="text-xs font-bold text-white">
-                          {game.price === 0
-                            ? (isVi ? "Miễn Phí" : isZh ? "免费" : "Free")
-                            : formatPrice(game.discountPrice ?? game.price, game.currency || "VND")}
-                        </span>
-                      </div>
-                    </Link>
-                  ))}
-                  <div className="pt-1.5 border-t border-white/[0.06] text-center">
-                    <button
-                      type="button"
-                      onClick={handleSearchSubmit}
-                      className="text-[11px] font-medium text-zinc-400 hover:text-white transition"
-                    >
-                      {isVi
-                        ? `Xem tất cả kết quả cho "${searchQuery}" →`
-                        : `View all results for "${searchQuery}" →`}
-                    </button>
-                  </div>
-                </div>
-              ) : !isSearching ? (
-                <div className="p-4 text-center text-xs text-zinc-500">
-                  {isVi ? "Không tìm thấy trò chơi phù hợp" : "No games found"}
-                </div>
-              ) : null}
-            </div>
-          )}
         </div>
 
         {/* Right Tools: Language, Notifications, User Capsule */}
