@@ -1,6 +1,7 @@
 "use client";
 
 import { useLibrary } from "@/hooks/useGames";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { LayoutGrid, List, MoreHorizontal } from "lucide-react";
 import { useLocale } from "next-intl";
@@ -32,8 +33,9 @@ export default function LibraryPage() {
   const isVi = locale === "vi";
   const isZh = locale === "zh";
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, isHydrated } = useAuthStore();
-  const { data, isLoading, refetch } = useLibrary();
+  const { data, isLoading, isFetching, refetch } = useLibrary();
 
   const [sortBy, setSortBy] = useState<SortMode>("recent");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -90,6 +92,11 @@ export default function LibraryPage() {
 
     try {
       await api.delete(`/library/${gameId}`);
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ["library"] }),
+        queryClient.invalidateQueries({ queryKey: ["game"] }),
+        queryClient.invalidateQueries({ queryKey: ["games"] }),
+      ]);
       refetch();
       alert(isVi ? "Đã gỡ game thành công." : isZh ? "已成功移除游戏。" : "Game removed successfully.");
     } catch (error) {
@@ -119,7 +126,7 @@ export default function LibraryPage() {
     return list;
   }, [items, sortBy, locale]);
 
-  if (!isHydrated || !user || isLoading || user?.roles.includes("Admin")) {
+  if (!isHydrated || !user || isLoading || (isFetching && items.length === 0) || user?.roles.includes("Admin")) {
     return (
       <div className="w-full space-y-8 animate-pulse">
         <div className="space-y-2 border-b border-white/[0.08] pb-5">

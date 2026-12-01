@@ -437,35 +437,68 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
             return;
         }
 
-        var order = await db.Orders.Include(o => o.Payment).Include(o => o.Items).ThenInclude(i => i.Game)
-            .FirstOrDefaultAsync(o => o.OrderCode == payload.OrderCode, ct)
+        var orderId = await db.Orders.AsNoTracking()
+            .Where(o => o.OrderCode == payload.OrderCode)
+            .Select(o => (Guid?)o.Id)
+            .FirstOrDefaultAsync(ct)
             ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
-        var payment = order.Payment ?? throw new AppException("PAYMENT_NOT_FOUND", "Payment not found", 404);
 
-        if (payload.Amount < order.TotalAmount)
-            throw new AppException("PAYMENT_AMOUNT_MISMATCH", $"Received amount {payload.Amount} is less than order amount {order.TotalAmount}", 400);
-
-        if (payment.Status == PaymentStatus.Success) return;
-        if (payload.Status.Equals("success", StringComparison.OrdinalIgnoreCase))
-            await CompletePayment(order, payment, payload.TransactionId, ct);
-        else
+        var orderLock = OrderLocks.GetOrAdd(orderId, _ => new SemaphoreSlim(1, 1));
+        await orderLock.WaitAsync(ct);
+        try
         {
-            payment.Status = PaymentStatus.Failed;
-            order.Status = OrderStatus.Failed;
-            await db.SaveChangesAsync(ct);
-            await notifications.CreateAsync(order.UserId, NotificationType.PaymentFailed, "Thanh toán thất bại / Payment failed", $"Giao dịch thanh toán cho đơn hàng {order.OrderCode} đã thất bại. / Payment for order {order.OrderCode} failed.", order.Id, ct: ct);
+            var order = await db.Orders.Include(o => o.Payment).Include(o => o.Items).ThenInclude(i => i.Game)
+                .FirstOrDefaultAsync(o => o.Id == orderId, ct)
+                ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
+            var payment = order.Payment ?? throw new AppException("PAYMENT_NOT_FOUND", "Payment not found", 404);
+
+            if (payload.Amount < order.TotalAmount)
+                throw new AppException("PAYMENT_AMOUNT_MISMATCH", $"Received amount {payload.Amount} is less than order amount {order.TotalAmount}", 400);
+
+            if (payment.Status == PaymentStatus.Success || order.Status == OrderStatus.Paid) return;
+            if (payload.Status.Equals("success", StringComparison.OrdinalIgnoreCase))
+                await CompletePayment(order, payment, payload.TransactionId, ct);
+            else
+            {
+                payment.Status = PaymentStatus.Failed;
+                order.Status = OrderStatus.Failed;
+                await db.SaveChangesAsync(ct);
+                await notifications.CreateAsync(order.UserId, NotificationType.PaymentFailed, "Thanh toán thất bại / Payment failed", $"Giao dịch thanh toán cho đơn hàng {order.OrderCode} đã thất bại. / Payment for order {order.OrderCode} failed.", order.Id, ct: ct);
+            }
+        }
+        finally
+        {
+            orderLock.Release();
         }
     }
 
     public async Task SimulatePaymentAsync(Guid paymentId, Guid? userId = null, bool isAdmin = false, CancellationToken ct = default)
     {
-        var payment = await db.Payments.Include(p => p.Order).ThenInclude(o => o.Items).ThenInclude(i => i.Game)
-            .FirstOrDefaultAsync(p => p.Id == paymentId, ct)
+        var orderId = await db.Payments.AsNoTracking()
+            .Where(p => p.Id == paymentId)
+            .Select(p => (Guid?)p.OrderId)
+            .FirstOrDefaultAsync(ct)
             ?? throw new AppException("PAYMENT_NOT_FOUND", "Payment not found", 404);
-        if (!isAdmin && (!userId.HasValue || payment.Order.UserId != userId.Value))
-            throw new AppException("FORBIDDEN", "You do not have permission to simulate this payment", 403);
-        if (payment.Status != PaymentStatus.Pending) throw new AppException("PAYMENT_INVALID", "Payment not pending", 400);
-        await CompletePayment(payment.Order, payment, payment.TransactionId ?? Guid.NewGuid().ToString("n")[..8].ToUpper(), ct);
+
+        var orderLock = OrderLocks.GetOrAdd(orderId, _ => new SemaphoreSlim(1, 1));
+        await orderLock.WaitAsync(ct);
+        try
+        {
+            var payment = await db.Payments.Include(p => p.Order).ThenInclude(o => o.Items).ThenInclude(i => i.Game)
+                .FirstOrDefaultAsync(p => p.Id == paymentId, ct)
+                ?? throw new AppException("PAYMENT_NOT_FOUND", "Payment not found", 404);
+            if (!isAdmin && (!userId.HasValue || payment.Order.UserId != userId.Value))
+                throw new AppException("FORBIDDEN", "You do not have permission to simulate this payment", 403);
+            if (payment.Status == PaymentStatus.Success || payment.Order.Status == OrderStatus.Paid)
+                return;
+            if (payment.Status != PaymentStatus.Pending)
+                throw new AppException("PAYMENT_INVALID", "Payment not pending", 400);
+            await CompletePayment(payment.Order, payment, payment.TransactionId ?? Guid.NewGuid().ToString("n")[..8].ToUpper(), ct);
+        }
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     private async Task CompletePayment(Order order, Payment payment, string transactionId, CancellationToken ct)
@@ -500,7 +533,14 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
         }
         catch (DbUpdateException ex) when (ex.InnerException is MySqlConnector.MySqlException mySqlEx && mySqlEx.Number == 1062)
         {
-            // Ignore duplicate key error (ER_DUP_ENTRY) due to concurrent simulation or webhook calls
+            // Detach poisoned Added entries so subsequent DbContext operations (notifications) cannot fail on retry
+            foreach (var entry in db.ChangeTracker.Entries<UserGame>().Where(e => e.State == EntityState.Added).ToList())
+            {
+                entry.State = EntityState.Detached;
+            }
+            // Concurrent request already committed this order & sent notifications
+            var alreadyPaid = await db.Orders.AsNoTracking().AnyAsync(o => o.Id == order.Id && o.Status == OrderStatus.Paid, ct);
+            if (alreadyPaid) return;
         }
 
         var msgVi = $"Đơn hàng {order.OrderCode} đã được thanh toán thành công. Trò chơi đã được thêm vào thư viện của bạn.";
@@ -546,7 +586,7 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
                         <p style="color: #888; font-size: 13px;">Your order #{order.OrderCode} has been paid. Games added to your library. Enjoy!</p>
                       </div>
                     </div>
-                    """, ct);
+                    """, CancellationToken.None);
             }
         }
         catch (Exception ex)

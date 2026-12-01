@@ -71,6 +71,8 @@ export function useLibrary() {
       return data.data;
     },
     enabled: !!user,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 
@@ -97,6 +99,8 @@ export function useOrders() {
       return data.data;
     },
     enabled: !!user,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

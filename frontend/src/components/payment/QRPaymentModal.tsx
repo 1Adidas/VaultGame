@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations, useLocale } from "next-intl";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { 
@@ -32,12 +33,14 @@ interface PaymentInitData {
 }
 
 const inFlightPayRequests = new Map<string, Promise<PaymentInitData>>();
+const inFlightSimulateRequests = new Map<string, Promise<unknown>>();
 
 export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
   const t = useTranslations("payment");
   const locale = useLocale();
   const isVi = locale === "vi";
   const isZh = locale === "zh";
+  const queryClient = useQueryClient();
 
   const [payment, setPayment] = useState<PaymentInitData | null>(null);
   const [status, setStatus] = useState("pending");
@@ -48,9 +51,27 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
 
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const simulateTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
+  const runIdRef = useRef(0);
+  const hasConfirmedRef = useRef(false);
   const onSuccessRef = useRef(onSuccess);
   onSuccessRef.current = onSuccess;
+
+  const clearTimers = () => {
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    if (simulateTimeoutRef.current) {
+      clearTimeout(simulateTimeoutRef.current);
+      simulateTimeoutRef.current = null;
+    }
+  };
 
   const copyToClipboard = (text: string, fieldName: string) => {
     navigator.clipboard.writeText(text);
@@ -60,14 +81,28 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     }, 2000);
   };
 
-  const handlePaymentConfirmed = () => {
+  const handlePaymentConfirmed = async () => {
+    if (hasConfirmedRef.current) return;
+    hasConfirmedRef.current = true;
+    clearTimers();
     setStatus("success");
-    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-    onSuccessRef.current();
+
+    await Promise.allSettled([
+      queryClient.invalidateQueries({ queryKey: ["library"], refetchType: "all" }),
+      queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" }),
+      queryClient.invalidateQueries({ queryKey: ["game"] }),
+      queryClient.invalidateQueries({ queryKey: ["games"] }),
+    ]);
+
+    if (isMountedRef.current) {
+      onSuccessRef.current();
+    }
   };
 
   const startPayment = async (forceNew = false) => {
+    const currentRunId = ++runIdRef.current;
+    hasConfirmedRef.current = false;
+    clearTimers();
     setLoading(true);
     setIsExpired(false);
     setTimeLeft(180);
@@ -84,12 +119,13 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
       }
 
       const paymentData = await requestPromise;
-      if (!isMountedRef.current) return;
+      // Ignore stale awaits from React StrictMode cleanup or superseded retries
+      if (!isMountedRef.current || runIdRef.current !== currentRunId) return;
 
       setPayment(paymentData);
 
       if (paymentData.status?.toLowerCase() === "success") {
-        handlePaymentConfirmed();
+        await handlePaymentConfirmed();
         return;
       }
 
@@ -106,20 +142,33 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
       startCountdown();
 
       if (process.env.NEXT_PUBLIC_SEPAY_SIMULATE === "true") {
-        setTimeout(async () => {
+        simulateTimeoutRef.current = setTimeout(async () => {
+          if (!isMountedRef.current || runIdRef.current !== currentRunId || hasConfirmedRef.current) return;
           try {
-            await api.post(`/dev/simulate-payment/${paymentData.id}`);
+            let simPromise = inFlightSimulateRequests.get(paymentData.id);
+            if (!simPromise) {
+              simPromise = api
+                .post(`/dev/simulate-payment/${paymentData.id}`)
+                .finally(() => {
+                  inFlightSimulateRequests.delete(paymentData.id);
+                });
+              inFlightSimulateRequests.set(paymentData.id, simPromise);
+            }
+            await simPromise;
+            if (isMountedRef.current && runIdRef.current === currentRunId) {
+              await handlePaymentConfirmed();
+            }
           } catch (error) {
             console.error("Simulated payment failed:", error);
           }
         }, 8000);
       }
     } catch (error) {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && runIdRef.current === currentRunId) {
         console.error("Payment initiation failed:", error);
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && runIdRef.current === currentRunId) {
         setLoading(false);
       }
     }
@@ -131,8 +180,7 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     countdownIntervalRef.current = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
-          if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+          clearTimers();
           setIsExpired(true);
           return 0;
         }
@@ -145,10 +193,11 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     
     pollIntervalRef.current = setInterval(async () => {
+      if (!isMountedRef.current || hasConfirmedRef.current) return;
       try {
         const { data } = await api.get<ApiResponse<{ status: string }>>(`/payments/${paymentId}/status`);
         if (isMountedRef.current && data.data.status?.toLowerCase() === "success") {
-          handlePaymentConfirmed();
+          await handlePaymentConfirmed();
         }
       } catch { /* continue polling */ }
     }, 2000);
@@ -159,8 +208,8 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     startPayment();
     return () => {
       isMountedRef.current = false;
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      runIdRef.current++;
+      clearTimers();
     };
   }, [orderId]);
 
@@ -340,7 +389,9 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
             onClick={async () => {
               if (window.confirm(isVi ? "Bạn có chắc muốn hủy đơn hàng này?" : isZh ? "您确定要取消此订单吗？" : "Are you sure you want to cancel?")) {
                 try {
+                  clearTimers();
                   await api.post(`/orders/${orderId}/cancel`);
+                  await queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
                   onClose();
                 } catch (e) {
                   console.error(e);

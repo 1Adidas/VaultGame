@@ -14,7 +14,7 @@ import {
   LaunchInLauncherModal,
   triggerGameVaultLauncher,
 } from "@/components/launcher/LaunchInLauncherModal";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/lib/auth/store";
 import {
   Star,
@@ -119,6 +119,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
   const isVi = locale === "vi";
   const isZh = locale === "zh";
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data: game, isLoading, refetch } = useGame(slug);
   const { data: categories } = useCategories();
   const { user } = useAuthStore();
@@ -413,6 +414,11 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
     try {
       const { data } = await api.post<ApiResponse<{ id: string; status: string }>>("/orders", { gameIds: [g.id] });
       if (data.data.status === "Paid") {
+        await Promise.allSettled([
+          queryClient.invalidateQueries({ queryKey: ["library"], refetchType: "all" }),
+          queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" }),
+          queryClient.invalidateQueries({ queryKey: ["games"] }),
+        ]);
         alert(isVi ? "Đã thêm game vào thư viện của bạn thành công! 🎉" : "Successfully added game to your library! 🎉");
         refetch();
       } else {
@@ -1020,12 +1026,6 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                         <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-zinc-300 bg-white/[0.06] border border-white/10 px-2 py-0.5 rounded">
                           {isVi ? "Đánh giá của bạn" : isZh ? "你的评价" : "Your Review"}
                         </span>
-                        {myRootReview.isVerifiedPurchase && (
-                          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400 border border-emerald-500/20">
-                            <CheckCircle className="size-2.5" />
-                            {isVi ? "Đã mua game" : isZh ? "已购正版" : "Verified Owner"}
-                          </span>
-                        )}
                         <span className="text-[10px] text-zinc-500 font-mono">
                           {formatDateTimeShort(myRootReview.createdAt)}
                         </span>
