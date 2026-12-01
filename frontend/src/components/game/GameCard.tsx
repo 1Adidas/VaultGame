@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useLocale } from "next-intl";
@@ -24,6 +25,18 @@ export function GameCard({ game }: { game: GameListItem }) {
   const locale = useLocale();
   const isVi = locale === "vi";
   const isZh = locale === "zh";
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [game.primaryImageUrl]);
+
+  const resolvedSrc = resolveImageUrl(game.primaryImageUrl);
+  const isUnoptimized =
+    resolvedSrc.includes("drive.google.com") ||
+    resolvedSrc.includes("googleusercontent.com") ||
+    resolvedSrc.includes("/uploads/");
+
   const hasDiscount = typeof game.discountPrice === "number" && game.discountPrice < game.price;
   const discountPercent = hasDiscount ? Math.round((1 - (game.discountPrice! / game.price)) * 100) : 0;
 
@@ -33,15 +46,16 @@ export function GameCard({ game }: { game: GameListItem }) {
         
         {/* Clean Media Container */}
         <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-[#080B11]">
-          {game.primaryImageUrl ? (
+          {resolvedSrc && !imgError ? (
             <Image
-              src={resolveImageUrl(game.primaryImageUrl)}
+              src={resolvedSrc}
               referrerPolicy="no-referrer"
               alt={game.title}
               fill
               sizes="(max-width: 640px) 100vw, (max-width: 768px) 50vw, (max-width: 1024px) 33vw, 25vw"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-              unoptimized={game.primaryImageUrl.includes("drive.google.com") || game.primaryImageUrl.includes("googleusercontent.com")}
+              unoptimized={isUnoptimized}
+              onError={() => setImgError(true)}
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-zinc-600">

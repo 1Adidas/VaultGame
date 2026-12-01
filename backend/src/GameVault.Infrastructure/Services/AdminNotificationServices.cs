@@ -455,9 +455,10 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
 
     public async Task<AdminRevenueDto> GetRevenueDetailsAsync(CancellationToken ct = default)
     {
+        // Only paid orders with non-zero monetary amount belong in revenue audit breakdowns
         var paidOrders = await db.Orders.AsNoTracking()
             .Include(o => o.Items).ThenInclude(i => i.Game)
-            .Where(o => o.Status == OrderStatus.Paid)
+            .Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0)
             .ToListAsync(ct);
 
         var totalRevenue = paidOrders.Sum(o => o.TotalAmount);
@@ -479,6 +480,7 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         {
             foreach (var item in order.Items)
             {
+                if (item.LineTotal <= 0) continue;
                 var title = item.Game?.Title ?? "Unknown Game";
                 if (!gameRevenueDict.ContainsKey(title)) gameRevenueDict[title] = 0;
                 gameRevenueDict[title] += item.LineTotal;

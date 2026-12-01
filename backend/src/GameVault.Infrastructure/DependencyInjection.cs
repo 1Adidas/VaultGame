@@ -443,6 +443,32 @@ public static class DependencyInjection
             Console.WriteLine($"Failed to auto-extract missing Unity demos: {ex.Message}");
         }
 
+        // 12. Self-healing for broken Survival On Earth Google Drive cover ID -> working Google Drive asset
+        try
+        {
+            const string brokenDriveId = "15-LtsMOw1VsgKmnYf6LJYExiqG0-atqU";
+            const string activeDriveId = "11WqvkpRPQzoenhcer-akXZT8Ec_76q71";
+            var brokenImages = await db.GameImages
+                .Where(i => i.GoogleDriveFileId == brokenDriveId
+                    || i.Url.Contains(brokenDriveId)
+                    || i.Url == "/uploads/games/survival-on-earth/image/SurvivalOnEarth.png")
+                .ToListAsync();
+            if (brokenImages.Any())
+            {
+                foreach (var img in brokenImages)
+                {
+                    img.GoogleDriveFileId = activeDriveId;
+                    img.Url = $"https://drive.google.com/thumbnail?sz=w1000&id={activeDriveId}";
+                }
+                await db.SaveChangesAsync();
+                Console.WriteLine("-> Restored Survival On Earth cover image URL on Google Drive.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed self-healing Survival On Earth Google Drive cover: {ex.Message}");
+        }
+
         // Clean up mock assets we previously seeded
         try
         {

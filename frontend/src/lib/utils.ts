@@ -91,6 +91,9 @@ export function resolveImageUrl(url?: string | null): string {
     }
     return url;
   }
+  if (url.startsWith("/uploads/")) {
+    return url;
+  }
   const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
   return `${base}${url}`;
 }

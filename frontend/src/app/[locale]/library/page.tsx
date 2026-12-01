@@ -83,8 +83,8 @@ export default function LibraryPage() {
     const confirmMessage = isVi
       ? `Bạn có chắc chắn muốn gỡ game "${title}" khỏi thư viện?`
       : isZh
-      ? `确定要从您的游戏库中移除《${title}》吗？`
-      : `Are you sure you want to remove "${title}" from your library?`;
+        ? `确定要从您的游戏库中移除《${title}》吗？`
+        : `Are you sure you want to remove "${title}" from your library?`;
 
     if (!window.confirm(confirmMessage)) return;
 
@@ -145,7 +145,7 @@ export default function LibraryPage() {
       <header className="space-y-5 border-b border-white/[0.08] pb-5">
         <div className="flex items-baseline gap-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.02em]">
-            {isVi ? "Thư Viện" : isZh ? "游戏库" : "Library"}
+            {isVi ? "Thư Viện Trò Chơi" : isZh ? "游戏库" : "Library"}
           </h1>
           <span className="text-sm font-medium text-zinc-400 tabular-nums">
             {items.length}
@@ -188,11 +188,10 @@ export default function LibraryPage() {
                 onClick={() => setViewMode("grid")}
                 aria-pressed={viewMode === "grid"}
                 aria-label={isVi ? "Dạng lưới" : isZh ? "网格视图" : "Grid view"}
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewMode === "grid"
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${viewMode === "grid"
                     ? "text-white bg-white/[0.1]"
                     : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]"
-                }`}
+                  }`}
               >
                 <LayoutGrid className="size-4" />
               </button>
@@ -201,11 +200,10 @@ export default function LibraryPage() {
                 onClick={() => setViewMode("list")}
                 aria-pressed={viewMode === "list"}
                 aria-label={isVi ? "Dạng danh sách" : isZh ? "列表视图" : "List view"}
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                  viewMode === "list"
+                className={`p-1.5 rounded-md transition-colors cursor-pointer ${viewMode === "list"
                     ? "text-white bg-white/[0.1]"
                     : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]"
-                }`}
+                  }`}
               >
                 <List className="size-4" />
               </button>
@@ -224,8 +222,8 @@ export default function LibraryPage() {
             {isVi
               ? "Trò chơi sau khi mua hoặc nhận miễn phí trên cửa hàng sẽ hiển thị tại đây để bạn cài đặt và chơi qua GameVault Launcher."
               : isZh
-              ? "在商城购买或领取免费游戏后，游戏将显示在此处并通过 GameVault 启动器安装运行。"
-              : "Games you buy or claim on the store appear here so you can install and launch them in GameVault Launcher."}
+                ? "在商城购买或领取免费游戏后，游戏将显示在此处并通过 GameVault 启动器安装运行。"
+                : "Games you buy or claim on the store appear here so you can install and launch them in GameVault Launcher."}
           </p>
           <div className="pt-2">
             <Link
@@ -245,8 +243,8 @@ export default function LibraryPage() {
             const statusText = g.lastDownloadAt
               ? `${isVi ? "Tải " : isZh ? "下载于 " : "Downloaded "}${formatDateTimeShort(g.lastDownloadAt)}`
               : g.acquiredAt
-              ? `${isVi ? "Đã sở hữu " : isZh ? "入库于 " : "Added "}${formatDate(g.acquiredAt)}`
-              : null;
+                ? `${isVi ? "Đã sở hữu " : isZh ? "入库于 " : "Added "}${formatDate(g.acquiredAt)}`
+                : null;
 
             return (
               <article key={g.gameId} className="group flex flex-col">
@@ -367,8 +365,8 @@ export default function LibraryPage() {
             const statusText = g.lastDownloadAt
               ? `${isVi ? "Tải gần nhất " : isZh ? "上次下载 " : "Downloaded "}${formatDateTimeShort(g.lastDownloadAt)}`
               : g.acquiredAt
-              ? `${isVi ? "Đã sở hữu " : isZh ? "入库于 " : "Added "}${formatDate(g.acquiredAt)}`
-              : "";
+                ? `${isVi ? "Đã sở hữu " : isZh ? "入库于 " : "Added "}${formatDate(g.acquiredAt)}`
+                : "";
 
             return (
               <article

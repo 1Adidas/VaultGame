@@ -31,6 +31,9 @@ export default function RevenueTab() {
   if (isLoading) return <p className="text-zinc-500">Đang tải dữ liệu doanh thu...</p>;
 
   const r = revenueData ?? { totalRevenue: 0, dailyRevenue: [], monthlyRevenue: [], gameRevenue: [] };
+  const dailyRevenue = (r.dailyRevenue ?? []).filter((pt: any) => Number(pt.amount) > 0);
+  const monthlyRevenue = (r.monthlyRevenue ?? []).filter((pt: any) => Number(pt.amount) > 0);
+  const gameRevenue = (r.gameRevenue ?? []).filter((pt: any) => Number(pt.amount) > 0);
 
   return (
     <div className="space-y-8">
@@ -52,10 +55,10 @@ export default function RevenueTab() {
         <Card className="p-5 bg-zinc-900/40 border-white/5 backdrop-blur">
           <h3 className="text-md font-bold text-zinc-200 mb-4">Doanh thu theo ngày</h3>
           <div className="max-h-80 overflow-y-auto space-y-3 pr-2 scrollbar-thin">
-            {r.dailyRevenue.length === 0 ? (
+            {dailyRevenue.length === 0 ? (
               <p className="text-zinc-500 text-xs text-center py-4">Chưa có dữ liệu ngày</p>
             ) : (
-              r.dailyRevenue.map((pt: any, i: number) => (
+              dailyRevenue.map((pt: any, i: number) => (
                 <div key={i} className="flex justify-between items-center text-xs py-1">
                   <span className="font-mono text-zinc-400">{formatAnalyticsTime(pt.time)}</span>
                   <span className="font-bold text-zinc-200">{formatPrice(pt.amount)}</span>
@@ -69,10 +72,10 @@ export default function RevenueTab() {
         <Card className="p-5 bg-zinc-900/40 border-white/5 backdrop-blur">
           <h3 className="text-md font-bold text-zinc-200 mb-4">Doanh thu theo tháng</h3>
           <div className="max-h-80 overflow-y-auto space-y-3 pr-2 scrollbar-thin">
-            {r.monthlyRevenue.length === 0 ? (
+            {monthlyRevenue.length === 0 ? (
               <p className="text-zinc-500 text-xs text-center py-4">Chưa có dữ liệu tháng</p>
             ) : (
-              r.monthlyRevenue.map((pt: any, i: number) => (
+              monthlyRevenue.map((pt: any, i: number) => (
                 <div key={i} className="flex justify-between items-center text-xs py-1">
                   <span className="font-mono text-zinc-400">{formatAnalyticsTime(pt.time)}</span>
                   <span className="font-bold text-zinc-200">{formatPrice(pt.amount)}</span>
@@ -86,10 +89,10 @@ export default function RevenueTab() {
         <Card className="p-5 bg-zinc-900/40 border-white/5 backdrop-blur">
           <h3 className="text-md font-bold text-zinc-200 mb-4">Doanh thu theo từng game</h3>
           <div className="max-h-80 overflow-y-auto space-y-3 pr-2 scrollbar-thin">
-            {r.gameRevenue.length === 0 ? (
+            {gameRevenue.length === 0 ? (
               <p className="text-zinc-500 text-xs text-center py-4">Chưa có dữ liệu game</p>
             ) : (
-              r.gameRevenue.map((pt: any, i: number) => (
+              gameRevenue.map((pt: any, i: number) => (
                 <div key={i} className="flex justify-between items-start gap-4 text-xs py-1">
                   <span className="text-zinc-400 font-medium truncate flex-1" title={pt.gameTitle}>
                     {pt.gameTitle}

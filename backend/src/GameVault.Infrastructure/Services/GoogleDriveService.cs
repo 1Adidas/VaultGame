@@ -53,8 +53,11 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
         return useFallback || (!hasValidSa && !hasValidOAuth);
     }
 
-    private DriveService GetDriveService()
+    private async Task<DriveService> GetDriveServiceAsync(CancellationToken ct = default)
     {
+        var base64Json = config["GoogleDrive:ServiceAccountJsonBase64"];
+        var hasServiceAccount = !string.IsNullOrEmpty(base64Json) && !base64Json.StartsWith("YOUR_");
+
         // 1. Check if OAuth is configured (using User Credential)
         var clientId = config["GoogleDrive:OAuth:ClientId"];
         var clientSecret = config["GoogleDrive:OAuth:ClientSecret"];
@@ -79,21 +82,28 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
                 RefreshToken = refreshToken
             });
 
-            return new DriveService(new BaseClientService.Initializer
+            try
             {
-                HttpClientInitializer = credential,
-                ApplicationName = "GameVault"
-            });
+                await credential.GetAccessTokenForRequestAsync(cancellationToken: ct);
+                return new DriveService(new BaseClientService.Initializer
+                {
+                    HttpClientInitializer = credential,
+                    ApplicationName = "GameVault"
+                });
+            }
+            catch (Exception ex) when (hasServiceAccount)
+            {
+                Console.WriteLine($"[GoogleDrive Warning] OAuth token failed ({ex.Message}). Falling back to Service Account.");
+            }
         }
 
         // 2. Fall back to Service Account JSON
-        var base64Json = config["GoogleDrive:ServiceAccountJsonBase64"];
-        if (string.IsNullOrEmpty(base64Json))
+        if (!hasServiceAccount)
         {
             throw new InvalidOperationException("Google Drive credentials are not configured.");
         }
 
-        byte[] jsonBytes = Convert.FromBase64String(base64Json);
+        byte[] jsonBytes = Convert.FromBase64String(base64Json!);
         using var stream = new System.IO.MemoryStream(jsonBytes);
         var serviceAccountCredential = CredentialFactory.FromStream<ServiceAccountCredential>(stream)
             .ToGoogleCredential()
@@ -150,7 +160,7 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
         {
             try
             {
-                var service = GetDriveService();
+                var service = await GetDriveServiceAsync(ct);
                 var rootFolderId = config["GoogleDrive:RootFolderId"] ?? "root";
                 var parentFolderId = await GetOrCreateFolderIdAsync(service, folder, rootFolderId, ct);
 
@@ -246,7 +256,7 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
 
         try
         {
-            var service = GetDriveService();
+            var service = await GetDriveServiceAsync(ct);
             var request = service.Files.Get(fileId);
             request.Fields = "webContentLink, webViewLink";
             var file = await request.ExecuteAsync(ct);
@@ -289,7 +299,7 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
         {
             try
             {
-                var service = GetDriveService();
+                var service = await GetDriveServiceAsync(ct);
                 await service.Files.Delete(fileId).ExecuteAsync(ct);
             }
             catch (Exception ex)
@@ -311,7 +321,7 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
 
         try
         {
-            var service = GetDriveService();
+            var service = await GetDriveServiceAsync(ct);
             var request = service.Files.Get(driveFileId);
             
             var dir = Path.GetDirectoryName(destPath);

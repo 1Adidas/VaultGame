@@ -78,23 +78,19 @@ export default function WishlistPage() {
 
   return (
     <div className="w-full space-y-8">
-      
+
       {/* ─── Header ─── */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/[0.08] pb-6">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-0.5 text-xs font-semibold text-zinc-300">
-            <Heart className="size-3.5 text-rose-400 fill-rose-400" />
-            <span>{isVi ? "Tựa Game Đang Theo Dõi" : isZh ? "关注的游戏" : "Saved Titles"}</span>
-          </div>
           <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            {isVi ? "Danh Sách Yêu Thích" : isZh ? "愿望清单" : "My Wishlist"}
+            {isVi ? "Danh Sách Ước" : isZh ? "愿望清单" : "My Wishlist"}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400">
             {isVi
               ? `Bạn đang theo dõi ${items.length} tựa game để nhận thông báo giảm giá và cập nhật.`
               : isZh
-              ? `正在关注 ${items.length} 款游戏，第一时间接收打折通知与更新动态。`
-              : `Tracking ${items.length} titles for discount notifications and updates.`}
+                ? `正在关注 ${items.length} 款游戏，第一时间接收打折通知与更新动态。`
+                : `Tracking ${items.length} titles for discount notifications and updates.`}
           </p>
         </div>
       </div>
@@ -113,8 +109,8 @@ export default function WishlistPage() {
               {isVi
                 ? "Dạo quanh cửa hàng và nhấn nút 'Thêm Vào Yêu Thích' để lưu lại những tựa game bạn quan tâm."
                 : isZh
-                ? "去游戏商城逛逛，点击“加入愿望单”收藏你喜爱的游戏吧。"
-                : "Browse through the storefront and click 'Add to Wishlist' on any game you want to keep an eye on."}
+                  ? "去游戏商城逛逛，点击“加入愿望单”收藏你喜爱的游戏吧。"
+                  : "Browse through the storefront and click 'Add to Wishlist' on any game you want to keep an eye on."}
             </p>
           </div>
           <Link href={`/${locale}/games`} className="inline-block pt-2">

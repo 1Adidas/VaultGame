@@ -79,8 +79,8 @@ export default function OrdersPage() {
         isVi
           ? "Đã gửi yêu cầu hủy đơn hàng & hoàn tiền thành công! Admin sẽ kiểm tra và liên hệ hỗ trợ bạn."
           : isZh
-          ? "已成功提交退款申请！管理员将审核并联系处理。"
-          : "Cancellation & refund request submitted successfully! Admin will review and contact you."
+            ? "已成功提交退款申请！管理员将审核并联系处理。"
+            : "Cancellation & refund request submitted successfully! Admin will review and contact you."
       );
       setCancellingOrderId(null);
       setCancelReason("");
@@ -116,23 +116,19 @@ export default function OrdersPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 space-y-8">
-      
+
       {/* ─── Header ─── */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/[0.08] pb-6">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-0.5 text-xs font-semibold text-zinc-300">
-            <ShoppingBag className="size-3.5" />
-            <span>{isVi ? "Lịch Sử Giao Dịch" : isZh ? "账单与购买记录" : "Billing & Purchases"}</span>
-          </div>
           <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            {isVi ? "Lịch Sử Mua Hàng" : isZh ? "订单记录" : "Order History"}
+            {isVi ? "Lịch Sử Đơn Hàng" : isZh ? "订单记录" : "Order History"}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400">
             {isVi
               ? `Xem lại tất cả hóa đơn thanh toán và quản lý các tựa game đã kích hoạt.`
               : isZh
-              ? `查看所有付款账单并管理已激活入库的数字游戏授权。`
-              : `Review all purchase invoices and manage activated digital licenses.`}
+                ? `查看所有付款账单并管理已激活入库的数字游戏授权。`
+                : `Review all purchase invoices and manage activated digital licenses.`}
           </p>
         </div>
       </div>
@@ -151,8 +147,8 @@ export default function OrdersPage() {
               {isVi
                 ? "Các giao dịch mua game bản quyền của bạn sẽ xuất hiện tại đây cùng hóa đơn chi tiết."
                 : isZh
-                ? "您购买的正版游戏交易与电子发票收据将展示在此处。"
-                : "Your purchased games and payment receipts will appear here."}
+                  ? "您购买的正版游戏交易与电子发票收据将展示在此处。"
+                  : "Your purchased games and payment receipts will appear here."}
             </p>
           </div>
           <Link href={`/${locale}/games`} className="inline-block pt-2">
@@ -167,7 +163,7 @@ export default function OrdersPage() {
           {orders.map((item) => {
             const o = item as Record<string, any>;
             const dateStr = formatDateTimeShort(o.createdAt);
-            
+
             const statusConfig = (() => {
               if (o.status === "Paid") {
                 return {
@@ -206,7 +202,7 @@ export default function OrdersPage() {
             const isEligibleForRefund = (() => {
               if (o.status === "Pending") return true;
               if (o.status !== "Paid") return false;
-              
+
               const diffTime = new Date().getTime() - new Date(o.createdAt).getTime();
               const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
               if (!isUnder14Days) return false;

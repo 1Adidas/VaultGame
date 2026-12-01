@@ -21,7 +21,7 @@ import {
 export default function AnalyticsTab() {
   const locale = useLocale();
   const [trendTab, setTrendTab] = useState<"daily" | "weekly" | "monthly">("daily");
-  
+
   // Date Filtering State
   const [range, setRange] = useState("month");
   const [customStart, setCustomStart] = useState("");
@@ -118,15 +118,14 @@ export default function AnalyticsTab() {
                     setFilterDates({ startDate: "", endDate: "" });
                   }
                 }}
-                className={`px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer font-bold text-xs uppercase tracking-wider ${
-                  range === r ? "bg-violet-600 text-white shadow" : "text-zinc-400 hover:text-zinc-200"
-                }`}
+                className={`px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer font-bold text-xs uppercase tracking-wider ${range === r ? "bg-violet-600 text-white shadow" : "text-zinc-400 hover:text-zinc-200"
+                  }`}
               >
                 {r === "today" ? "Hôm nay" :
-                 r === "week" ? "Tuần này" :
-                 r === "month" ? "Tháng này" :
-                 r === "year" ? "Năm nay" :
-                 "Tự chọn"}
+                  r === "week" ? "Tuần này" :
+                    r === "month" ? "Tháng này" :
+                      r === "year" ? "Năm nay" :
+                        "Tự chọn"}
               </button>
             ))}
           </div>
@@ -177,11 +176,10 @@ export default function AnalyticsTab() {
               <span className="text-[26px] font-black text-emerald-400 tracking-tight">{formatPrice(a.selectedPeriod.revenue)}</span>
             </div>
             <div className="flex items-center gap-2 text-xs mt-1">
-              <span className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                isGrowthPositive(Number(a.selectedPeriod.revenue), Number(a.previousPeriod.revenue))
-                  ? "bg-green-500/10 text-green-400"
-                  : "bg-red-500/10 text-red-400"
-              }`}>
+              <span className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${isGrowthPositive(Number(a.selectedPeriod.revenue), Number(a.previousPeriod.revenue))
+                ? "bg-green-500/10 text-green-400"
+                : "bg-red-500/10 text-red-400"
+                }`}>
                 {revenueGrowth}
               </span>
               <span className="text-zinc-500 text-[10px]">
@@ -202,11 +200,10 @@ export default function AnalyticsTab() {
               <span className="text-[26px] font-black text-white tracking-tight">{a.selectedPeriod.downloads.toLocaleString()}</span>
             </div>
             <div className="flex items-center gap-2 text-xs mt-1">
-              <span className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                isGrowthPositive(a.selectedPeriod.downloads, a.previousPeriod.downloads)
-                  ? "bg-green-500/10 text-green-400"
-                  : "bg-red-500/10 text-red-400"
-              }`}>
+              <span className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${isGrowthPositive(a.selectedPeriod.downloads, a.previousPeriod.downloads)
+                ? "bg-green-500/10 text-green-400"
+                : "bg-red-500/10 text-red-400"
+                }`}>
                 {downloadsGrowth}
               </span>
               <span className="text-zinc-500 text-[10px]">
@@ -227,11 +224,10 @@ export default function AnalyticsTab() {
               <span className="text-[26px] font-black text-white tracking-tight">{a.selectedPeriod.demoPlays.toLocaleString()}</span>
             </div>
             <div className="flex items-center gap-2 text-xs mt-1">
-              <span className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                isGrowthPositive(a.selectedPeriod.demoPlays, a.previousPeriod.demoPlays)
-                  ? "bg-green-500/10 text-green-400"
-                  : "bg-red-500/10 text-red-400"
-              }`}>
+              <span className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${isGrowthPositive(a.selectedPeriod.demoPlays, a.previousPeriod.demoPlays)
+                ? "bg-green-500/10 text-green-400"
+                : "bg-red-500/10 text-red-400"
+                }`}>
                 {demoPlaysGrowth}
               </span>
               <span className="text-zinc-500 text-[10px]">
@@ -250,20 +246,20 @@ export default function AnalyticsTab() {
             <p className="text-xs text-zinc-500 mt-0.5">{locale === "vi" ? "Báo cáo chi tiết biểu diễn sự phát triển của hệ thống qua thời gian." : "Historical breakdown of metrics over time."}</p>
           </div>
           <div className="flex rounded-xl bg-zinc-950 p-1 border border-white/5 text-xs">
-            <button 
-              onClick={() => setTrendTab("daily")} 
+            <button
+              onClick={() => setTrendTab("daily")}
               className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer font-medium ${trendTab === "daily" ? "bg-violet-600 text-white shadow" : "text-zinc-400 hover:text-zinc-200"}`}
             >
               {locale === "vi" ? "30 Ngày" : "30 Days"}
             </button>
-            <button 
-              onClick={() => setTrendTab("weekly")} 
+            <button
+              onClick={() => setTrendTab("weekly")}
               className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer font-medium ${trendTab === "weekly" ? "bg-violet-600 text-white shadow" : "text-zinc-400 hover:text-zinc-200"}`}
             >
               {locale === "vi" ? "12 Tuần" : "12 Weeks"}
             </button>
-            <button 
-              onClick={() => setTrendTab("monthly")} 
+            <button
+              onClick={() => setTrendTab("monthly")}
               className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer font-medium ${trendTab === "monthly" ? "bg-violet-600 text-white shadow" : "text-zinc-400 hover:text-zinc-200"}`}
             >
               {locale === "vi" ? "12 Tháng" : "12 Months"}
@@ -339,7 +335,6 @@ export default function AnalyticsTab() {
         <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur rounded-2xl shadow-xl flex flex-col justify-between">
           <div>
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
-              <Download className="size-4.5 text-violet-400" />
               {locale === "vi" ? "Top Trò Chơi Tải Nhiều Nhất" : "Top Downloaded Games"}
             </h3>
             <p className="text-xs text-zinc-500 mb-4">{locale === "vi" ? "Các sản phẩm được người dùng tải về nhiều nhất." : "Games with the highest counts of acquisition."}</p>
@@ -376,7 +371,6 @@ export default function AnalyticsTab() {
         <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur rounded-2xl shadow-xl flex flex-col justify-between">
           <div>
             <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
-              <Gamepad2 className="size-4.5 text-pink-400" />
               {locale === "vi" ? "Top Demo Chơi Thử Nhiều Nhất" : "Top Played Demos (WebGL)"}
             </h3>
             <p className="text-xs text-zinc-500 mb-4">{locale === "vi" ? "Thống kê lượt chơi thử bản web kèm thời gian chơi trung bình." : "WebGL demo play statistics with average play times."}</p>
@@ -421,12 +415,11 @@ export default function AnalyticsTab() {
       {/* Conversion Rate Funnels */}
       <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur rounded-2xl shadow-xl">
         <h3 className="text-lg font-bold text-white mb-2 flex items-center gap-2">
-          <Clock className="size-4.5 text-indigo-400" />
           {locale === "vi" ? "Tỷ Lệ Chuyển Đổi Nhu Cầu & Mua Game" : "Customer Needs & Conversion Analysis"}
         </h3>
         <p className="text-xs text-zinc-500 mb-6">
-          {locale === "vi" 
-            ? "Đo lường tỷ lệ người dùng chuyển đổi từ Chơi Thử bản Demo -> Mua game, và Thêm Yêu Thích -> Mua game thực tế." 
+          {locale === "vi"
+            ? "Đo lường tỷ lệ người dùng chuyển đổi từ Chơi Thử bản Demo -> Mua game, và Thêm Yêu Thích -> Mua game thực tế."
             : "Measure conversion funnels of players trying WebGL demos then purchasing, or wishlisting games then checking out."}
         </p>
         <div className="overflow-x-auto">
@@ -480,12 +473,11 @@ export default function AnalyticsTab() {
         <div className="mb-6 flex flex-wrap justify-between items-center gap-4">
           <div>
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Gamepad2 className="size-4.5 text-violet-400" />
               {locale === "vi" ? "Bảng Phân Tích Chi Tiết Hiệu Suất Trò Chơi" : "Detailed Games Performance Breakdown"}
             </h3>
             <p className="text-xs text-zinc-500 mt-1">
-              {locale === "vi" 
-                ? "Số liệu chi tiết về doanh thu, lượt tải, lượt chơi thử demo, số lượng yêu thích và tỷ lệ chuyển đổi của từng game." 
+              {locale === "vi"
+                ? "Số liệu chi tiết về doanh thu, lượt tải, lượt chơi thử demo, số lượng yêu thích và tỷ lệ chuyển đổi của từng game."
                 : "Detailed records on revenue, downloads, demo plays, wishlist additions, and purchase conversions per game."}
             </p>
           </div>
@@ -518,11 +510,10 @@ export default function AnalyticsTab() {
                       <td className="py-3 px-2 font-bold text-zinc-200">{g.title}</td>
                       <td className="py-3 px-2 text-right font-mono text-zinc-300">{formatPrice(g.price)}</td>
                       <td className="py-3 px-2 text-center">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          g.status === "Published" ? "bg-green-500/10 text-green-400 border-green-500/20" :
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${g.status === "Published" ? "bg-green-500/10 text-green-400 border-green-500/20" :
                           g.status === "Draft" ? "bg-yellow-500/10 text-yellow-400 border-yellow-500/20" :
-                          "bg-zinc-850 text-zinc-400 border-zinc-700"
-                        }`}>
+                            "bg-zinc-850 text-zinc-400 border-zinc-700"
+                          }`}>
                           {g.status}
                         </span>
                       </td>
@@ -552,12 +543,11 @@ export default function AnalyticsTab() {
         <div className="mb-6 flex flex-wrap justify-between items-center gap-4">
           <div>
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <UsersIcon className="size-4.5 text-indigo-400" />
               {locale === "vi" ? "Bảng Phân Tích Phân Khúc Người Dùng" : "User Segments & Demographics Breakdown"}
             </h3>
             <p className="text-xs text-zinc-500 mt-1">
-              {locale === "vi" 
-                ? "Danh sách khách hàng, phân hạng người dùng, số lượng game đã mua, tổng chi tiêu và số lượt chơi thử để phân tích nhu cầu." 
+              {locale === "vi"
+                ? "Danh sách khách hàng, phân hạng người dùng, số lượng game đã mua, tổng chi tiêu và số lượt chơi thử để phân tích nhu cầu."
                 : "Registered users details, segments, games purchased, total amount spent, and demo play counts for behavior analysis."}
             </p>
           </div>
@@ -584,11 +574,11 @@ export default function AnalyticsTab() {
                 </tr>
               ) : (
                 a.userStats.map((u: any, index: number) => {
-                  const segmentColors = 
+                  const segmentColors =
                     u.customerSegment === "VIP" ? "bg-violet-600/10 text-violet-400 border-violet-500/20" :
-                    u.customerSegment.includes("Active") || u.customerSegment.includes("Mua Hàng") || u.customerSegment.includes("Đang mua") ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" :
-                    u.customerSegment.includes("Trial") || u.customerSegment.includes("Chơi Thử") || u.customerSegment.includes("Chơi thử") ? "bg-pink-500/10 text-pink-400 border-pink-500/20" :
-                    "bg-zinc-850 text-zinc-400 border-zinc-700";
+                      u.customerSegment.includes("Active") || u.customerSegment.includes("Mua Hàng") || u.customerSegment.includes("Đang mua") ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" :
+                        u.customerSegment.includes("Trial") || u.customerSegment.includes("Chơi Thử") || u.customerSegment.includes("Chơi thử") ? "bg-pink-500/10 text-pink-400 border-pink-500/20" :
+                          "bg-zinc-850 text-zinc-400 border-zinc-700";
 
                   const formatSegmentLabel = (seg: string) => {
                     if (!seg) return "";

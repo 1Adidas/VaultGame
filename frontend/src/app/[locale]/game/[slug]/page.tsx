@@ -558,7 +558,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
   return (
     <div className="min-h-screen pb-24 space-y-10">
-      
+
       {/* ─── Breadcrumb Navigation ─── */}
       <div className="w-full">
         <nav className="flex items-center gap-2 text-xs text-zinc-400">
@@ -678,10 +678,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       {/* ─── MAIN TWO-COLUMN LAYOUT ─── */}
       <div className="w-full">
         <div className="grid gap-10 lg:grid-cols-[1fr_360px] items-start">
-          
+
           {/* ════════ LEFT COLUMN: Media Showcase & Details ════════ */}
           <div className="space-y-8">
-            
+
             {/* Main Stage Viewport (16:9 Aspect Ratio) - Steam Style */}
             <div className="space-y-3">
               <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0E131E] aspect-video shadow-2xl group select-none">
@@ -747,11 +747,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                         key={i}
                         type="button"
                         onClick={() => setSelectedImageIndex(i)}
-                        className={`relative flex-shrink-0 w-28 aspect-video rounded-xl overflow-hidden border transition-all duration-200 cursor-pointer ${
-                          isSelected
-                            ? "border-cyan-400 ring-2 ring-cyan-400/50 scale-[1.02] shadow-lg shadow-cyan-500/10"
-                            : "border-white/10 opacity-60 hover:opacity-100 hover:border-white/30"
-                        }`}
+                        className={`relative flex-shrink-0 w-28 aspect-video rounded-xl overflow-hidden border transition-all duration-200 cursor-pointer ${isSelected
+                          ? "border-cyan-400 ring-2 ring-cyan-400/50 scale-[1.02] shadow-lg shadow-cyan-500/10"
+                          : "border-white/10 opacity-60 hover:opacity-100 hover:border-white/30"
+                          }`}
                       >
                         <img
                           src={resolveUrl(img.url)}
@@ -781,11 +780,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
               <div className="rounded-2xl border border-white/[0.08] bg-[#0E131E] p-6 space-y-4 shadow-xl">
                 <div className="flex justify-between items-center flex-wrap gap-3 border-b border-white/[0.06] pb-4">
                   <div>
-                    <h2 className="text-base font-semibold text-white tracking-tight flex items-center gap-2">
+                    <h2 className="text-base font-semibold text-white tracking-tight">
                       {isVi ? "Chơi thử WebGL Demo" : isZh ? "在线免下载 WebGL 试玩" : "Playable WebGL Demo"}
-                      <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400 border border-emerald-500/20">
-                        {isVi ? "Miễn Phí" : isZh ? "免费" : "Free"}
-                      </span>
                     </h2>
                     <p className="text-xs text-zinc-400 mt-0.5">
                       {isVi ? "Trải nghiệm gameplay tức thì trên trình duyệt mà không cần cài đặt." : isZh ? "在浏览器中即刻体验游戏核心玩法，无需下载安装。" : "Test gameplay immediately in your browser without download."}
@@ -818,7 +814,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                       />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-[#080B11] via-[#080B11]/60 to-transparent" />
-                    
+
                     <div className="relative z-10 flex flex-col items-center gap-4 text-center max-w-sm">
                       <button
                         type="button"
@@ -852,9 +848,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                 {isVi ? "Giới Thiệu Trò Chơi" : isZh ? "游戏简介" : "About This Game"}
               </h2>
               <div
-                className={`text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap font-normal ${
-                  !showFullDesc && description.length > 500 ? "line-clamp-6" : ""
-                }`}
+                className={`text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap font-normal ${!showFullDesc && description.length > 500 ? "line-clamp-6" : ""
+                  }`}
               >
                 {description || (isVi ? "Chưa có mô tả chi tiết cho tựa game này." : isZh ? "该游戏暂无详细介绍。" : "No detailed description available.")}
               </div>
@@ -869,59 +864,70 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
               )}
             </div>
 
-            {/* System Requirements Grid */}
+            {/* System Requirements */}
             {!!g.systemRequirements && (
-              <div className="rounded-2xl border border-white/[0.08] bg-[#0E131E] p-6 sm:p-8 space-y-4 shadow-xl">
-                <h2 className="text-base font-semibold text-white tracking-tight">
+              <div className="rounded-2xl border border-white/[0.08] bg-[#0E131E] p-6 space-y-5 shadow-xl">
+                <h2 className="text-base font-semibold text-white tracking-tight border-b border-white/[0.06] pb-3.5">
                   {isVi ? "Cấu hình yêu cầu" : isZh ? "配置需求" : "System Specifications"}
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  {(() => {
-                    try {
-                      const reqs = JSON.parse(g.systemRequirements as string);
-                      return (
-                        <>
-                          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-3.5 space-y-1">
-                            <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">
-                              {isVi ? "Hệ điều hành" : isZh ? "操作系统" : "Operating System"}
-                            </span>
-                            <p className="text-zinc-200 font-medium">{reqs.os || "Windows 10/11 64-bit"}</p>
-                          </div>
+                {(() => {
+                  try {
+                    const reqs = JSON.parse(g.systemRequirements as string);
+                    const specs = [
+                      {
+                        label: isVi ? "Hệ điều hành" : isZh ? "操作系统" : "Operating System",
+                        value: reqs.os || "Windows 10/11 64-bit",
+                      },
+                      {
+                        label: isVi ? "Bộ xử lý" : isZh ? "处理器" : "Processor",
+                        value: reqs.cpu || "Intel Core i5 / AMD Ryzen 5",
+                      },
+                      {
+                        label: isVi ? "Bộ nhớ RAM" : isZh ? "内存" : "Memory",
+                        value: reqs.ram_gb ? `${reqs.ram_gb} GB RAM` : "8 GB RAM",
+                      },
+                      {
+                        label: isVi ? "Card đồ họa" : isZh ? "显卡" : "Graphics",
+                        value: reqs.gpu || "GTX 1060 / Radeon RX 580",
+                      },
+                      {
+                        label: isVi ? "Ổ đĩa trống" : isZh ? "存储空间" : "Storage",
+                        value: reqs.storage_gb
+                          ? isVi
+                            ? `${reqs.storage_gb} GB khả dụng`
+                            : isZh
+                              ? `${reqs.storage_gb} GB 可用空间`
+                              : `${reqs.storage_gb} GB available`
+                          : isVi
+                            ? "Tối thiểu 5 GB"
+                            : isZh
+                              ? "至少 5 GB"
+                              : "At least 5 GB",
+                      },
+                    ];
 
-                          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-3.5 space-y-1">
-                            <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">
-                              {isVi ? "Bộ xử lý" : isZh ? "处理器" : "Processor"}
-                            </span>
-                            <p className="text-zinc-200 font-medium">{reqs.cpu || "Intel Core i5 / AMD Ryzen 5"}</p>
+                    return (
+                      <dl className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-x-6 gap-y-4">
+                        {specs.map((spec) => (
+                          <div key={spec.label} className="space-y-1 min-w-0">
+                            <dt className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                              {spec.label}
+                            </dt>
+                            <dd className="text-xs sm:text-sm font-medium text-zinc-100 leading-snug break-words">
+                              {spec.value}
+                            </dd>
                           </div>
-
-                          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-3.5 space-y-1">
-                            <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">
-                              {isVi ? "Bộ nhớ RAM" : isZh ? "内存" : "Memory"}
-                            </span>
-                            <p className="text-zinc-200 font-medium">{reqs.ram_gb ? `${reqs.ram_gb} GB RAM` : "8 GB RAM"}</p>
-                          </div>
-
-                          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-3.5 space-y-1">
-                            <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">
-                              {isVi ? "Card đồ họa" : isZh ? "显卡" : "Graphics"}
-                            </span>
-                            <p className="text-zinc-200 font-medium">{reqs.gpu || "GTX 1060 / Radeon RX 580"}</p>
-                          </div>
-
-                          <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] p-3.5 space-y-1 sm:col-span-2">
-                            <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">
-                              {isVi ? "Dung lượng ổ đĩa trống" : isZh ? "存储空间" : "Storage Space"}
-                            </span>
-                            <p className="text-zinc-200 font-medium">{reqs.storage_gb ? (isVi ? `${reqs.storage_gb} GB khả dụng` : isZh ? `${reqs.storage_gb} GB 可用空间` : `${reqs.storage_gb} GB available space`) : (isVi ? "Ổ đĩa trống tối thiểu 5 GB" : isZh ? "至少 5 GB 可用空间" : "At least 5 GB available space")}</p>
-                          </div>
-                        </>
-                      );
-                    } catch {
-                      return <pre className="col-span-2 whitespace-pre-wrap text-zinc-400 text-xs bg-[#080B11] p-3 rounded-xl">{g.systemRequirements as string}</pre>;
-                    }
-                  })()}
-                </div>
+                        ))}
+                      </dl>
+                    );
+                  } catch {
+                    return (
+                      <pre className="whitespace-pre-wrap text-zinc-400 text-xs bg-[#080B11] p-3 rounded-xl border border-white/[0.06]">
+                        {g.systemRequirements as string}
+                      </pre>
+                    );
+                  }
+                })()}
               </div>
             )}
 
@@ -965,8 +971,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                           isVi
                             ? "Đăng thông báo chính thức từ Ban Quản Trị (tin tức cập nhật, hướng dẫn kỹ thuật, thông báo bảo trì máy chủ)..."
                             : isZh
-                            ? "发布来自管理团队的官方公告（更新说明、技术指引、维护通知等）..."
-                            : "Post an official staff announcement (patch notes, technical guidelines, server maintenance)..."
+                              ? "发布来自管理团队的官方公告（更新说明、技术指引、维护通知等）..."
+                              : "Post an official staff announcement (patch notes, technical guidelines, server maintenance)..."
                         }
                         className="w-full rounded-lg border border-white/10 bg-[#070A10] p-3 text-xs sm:text-sm text-zinc-200 outline-none focus:border-rose-500/40 h-24 placeholder:text-zinc-600 transition-colors"
                       />
@@ -976,8 +982,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                           {isVi
                             ? "Bài đăng của Quản trị viên mang huy hiệu Ban Quản Trị và không làm lệch điểm đánh giá sao của người chơi."
                             : isZh
-                            ? "官方人员发布的公告带有官方标识，且不计入社区玩家星级评分。"
-                            : "Staff posts carry the verified staff badge and do not affect community star ratings."}
+                              ? "官方人员发布的公告带有官方标识，且不计入社区玩家星级评分。"
+                              : "Staff posts carry the verified staff badge and do not affect community star ratings."}
                         </p>
                         <button
                           type="submit"
@@ -997,8 +1003,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                       {isVi
                         ? "Vui lòng đăng nhập để tham gia đánh giá và thảo luận về tựa game này."
                         : isZh
-                        ? "请先登录以参与评价和社区讨论。"
-                        : "Log in to post reviews and join community discussions."}
+                          ? "请先登录以参与评价和社区讨论。"
+                          : "Log in to post reviews and join community discussions."}
                     </p>
                     <Link href={`/${locale}/login`}>
                       <button className="bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white font-medium text-xs py-1.5 px-4 rounded-lg transition mt-1 cursor-pointer">
@@ -1067,11 +1073,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                                 className="cursor-pointer p-0.5 hover:scale-110 active:scale-95 transition-transform"
                               >
                                 <Star
-                                  className={`size-5 transition-colors ${
-                                    s <= (editingRating ?? 0)
-                                      ? "fill-amber-400 text-amber-400"
-                                      : "text-zinc-600 hover:text-zinc-400"
-                                  }`}
+                                  className={`size-5 transition-colors ${s <= (editingRating ?? 0)
+                                    ? "fill-amber-400 text-amber-400"
+                                    : "text-zinc-600 hover:text-zinc-400"
+                                    }`}
                                 />
                               </button>
                             ))}
@@ -1106,9 +1111,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                             {[1, 2, 3, 4, 5].map((s) => (
                               <Star
                                 key={s}
-                                className={`size-3.5 ${
-                                  s <= myRootReview.rating ? "fill-amber-400 text-amber-400" : "text-zinc-700"
-                                }`}
+                                className={`size-3.5 ${s <= myRootReview.rating ? "fill-amber-400 text-amber-400" : "text-zinc-700"
+                                  }`}
                               />
                             ))}
                             <span className="text-xs font-mono font-bold text-amber-400 ml-1.5">
@@ -1137,8 +1141,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                             {isVi
                               ? "Bạn chưa mua tựa game này nên không thể chấm điểm sao. Bạn vẫn có thể gửi bình luận đặt câu hỏi hoặc thảo luận cùng cộng đồng tại đây."
                               : isZh
-                              ? "您尚未购买此游戏，因此无法评星。您仍可以在此发表疑问或与社区讨论！"
-                              : "You have not purchased this game yet, so star rating is disabled. You can still post questions or community discussions here."}
+                                ? "您尚未购买此游戏，因此无法评星。您仍可以在此发表疑问或与社区讨论！"
+                                : "You have not purchased this game yet, so star rating is disabled. You can still post questions or community discussions here."}
                           </span>
                         </div>
                       </div>
@@ -1164,11 +1168,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                               className="cursor-pointer p-0.5 hover:scale-110 active:scale-95 transition-transform"
                             >
                               <Star
-                                className={`size-5 transition-colors ${
-                                  s <= (hoverRating ?? rating ?? 0)
-                                    ? "fill-amber-400 text-amber-400"
-                                    : "text-zinc-600 hover:text-zinc-400"
-                                }`}
+                                className={`size-5 transition-colors ${s <= (hoverRating ?? rating ?? 0)
+                                  ? "fill-amber-400 text-amber-400"
+                                  : "text-zinc-600 hover:text-zinc-400"
+                                  }`}
                               />
                             </button>
                           ))}
@@ -1196,8 +1199,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                         {submittingReview
                           ? (isVi ? "Đang gửi..." : isZh ? "正在发布..." : "Submitting...")
                           : isGameOwned
-                          ? (isVi ? "Đăng Đánh Giá" : isZh ? "发布评价" : "Post Review")
-                          : (isVi ? "Gửi Bình Luận" : isZh ? "发布留言" : "Post Comment")}
+                            ? (isVi ? "Đăng Đánh Giá" : isZh ? "发布评价" : "Post Review")
+                            : (isVi ? "Gửi Bình Luận" : isZh ? "发布留言" : "Post Comment")}
                       </button>
                     </div>
                   </form>
@@ -1259,11 +1262,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                                     {[1, 2, 3, 4, 5].map((s) => (
                                       <Star
                                         key={s}
-                                        className={`size-3 ${
-                                          s <= review.rating
-                                            ? "fill-amber-400 text-amber-400"
-                                            : "text-zinc-700"
-                                        }`}
+                                        className={`size-3 ${s <= review.rating
+                                          ? "fill-amber-400 text-amber-400"
+                                          : "text-zinc-700"
+                                          }`}
                                       />
                                     ))}
                                   </div>
@@ -1482,10 +1484,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
           {/* ════════ RIGHT COLUMN: Sticky Purchase Sidebar ════════ */}
           <div className="lg:sticky lg:top-20 space-y-6">
-            
+
             {/* Main Purchase Card */}
             <div className="rounded-2xl border border-white/[0.08] bg-[#0E131E] p-6 space-y-5 shadow-2xl">
-              
+
               {/* Pricing Display */}
               <div>
                 {discountPct > 0 ? (
@@ -1566,9 +1568,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                     {!isAdmin && !g.isOwned && (
                       <button
                         onClick={toggleWishlist}
-                        className={`btn-secondary w-full flex items-center justify-center gap-2 transition-colors ${
-                          isWishlisted ? "text-rose-400 border-rose-500/30 bg-rose-500/10" : ""
-                        }`}
+                        className={`btn-secondary w-full flex items-center justify-center gap-2 transition-colors ${isWishlisted ? "text-rose-400 border-rose-500/30 bg-rose-500/10" : ""
+                          }`}
                       >
                         <Heart className={`size-4 ${isWishlisted ? "fill-rose-400" : ""}`} />
                         <span>
@@ -1583,7 +1584,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
                 {isAdmin && (
                   <div className="rounded-xl border border-white/5 bg-[#080B11] p-3 text-center text-xs text-zinc-400">
-                    {isVi ? "Tài khoản Quản trị viên (Admin Mode)" : isZh ? "管理员账号 (Admin 模式)" : "Administrator Account"}
+                    {isVi ? "Tài khoản Quản trị viên" : isZh ? "管理员账号" : "Administrator Account"}
                   </div>
                 )}
               </div>
@@ -1692,8 +1693,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                 {isVi
                   ? `Bạn đang tiến hành mua tựa game "${g.title}" với số tiền ${formatPrice(price, g.currency as string)}. Mã thanh toán VietQR tự động sẽ được tạo ngay sau đây.`
                   : isZh
-                  ? `您即将购买《${g.title}》，金额为 ${formatPrice(price, g.currency as string)}。稍后将自动生成 VietQR 付款码。`
-                  : `You are about to purchase "${g.title}" for ${formatPrice(price, g.currency as string)}. A dynamic VietQR code will be generated.`}
+                    ? `您即将购买《${g.title}》，金额为 ${formatPrice(price, g.currency as string)}。稍后将自动生成 VietQR 付款码。`
+                    : `You are about to purchase "${g.title}" for ${formatPrice(price, g.currency as string)}. A dynamic VietQR code will be generated.`}
               </p>
             </div>
 

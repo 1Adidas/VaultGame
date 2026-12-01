@@ -106,17 +106,15 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
   };
 
   const navItemClass = (active: boolean) =>
-    `group relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-300 ease-out select-none ${
-      active
-        ? "bg-gradient-to-r from-white to-zinc-100 text-black shadow-lg shadow-white/10 font-bold translate-x-1.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-r-full before:bg-gradient-to-b before:from-cyan-400 before:to-violet-600 before:shadow-[0_0_8px_rgba(0,242,254,0.8)]"
-        : "text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:translate-x-1.5 hover:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
+    `group relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-300 ease-out select-none ${active
+      ? "bg-gradient-to-r from-white to-zinc-100 text-black shadow-lg shadow-white/10 font-bold translate-x-1.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-r-full before:bg-gradient-to-b before:from-cyan-400 before:to-violet-600 before:shadow-[0_0_8px_rgba(0,242,254,0.8)]"
+      : "text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:translate-x-1.5 hover:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
     }`;
 
   const iconClass = (active: boolean) =>
-    `size-4 transition-all duration-300 ${
-      active
-        ? "text-black scale-105"
-        : "text-zinc-400 group-hover:text-cyan-400 group-hover:scale-115 group-hover:-rotate-6"
+    `size-4 transition-all duration-300 ${active
+      ? "text-black scale-105"
+      : "text-zinc-400 group-hover:text-cyan-400 group-hover:scale-115 group-hover:-rotate-6"
     }`;
 
   return (
@@ -131,9 +129,8 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 w-72 lg:w-64 bg-[#070A11]/95 backdrop-blur-2xl border-r border-white/[0.06] flex flex-col transition-transform duration-300 ease-out lg:translate-x-0 ${
-          isOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={`fixed top-0 bottom-0 left-0 z-50 w-72 lg:w-64 bg-[#070A11]/95 backdrop-blur-2xl border-r border-white/[0.06] flex flex-col transition-transform duration-300 ease-out lg:translate-x-0 ${isOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
       >
         {/* Brand Header */}
         <div className="h-16 px-5 flex items-center justify-between border-b border-white/[0.06] shrink-0">
@@ -164,7 +161,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
 
         {/* Scrollable Navigation Groups */}
         <div className="flex-1 overflow-y-auto px-3.5 py-4 pb-14 space-y-6 scrollbar-thin">
-          
+
           {/* Section 1: Storefront */}
           <div className="space-y-1">
             <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
@@ -202,9 +199,6 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                 <Play className={iconClass(isGamesPath && hasDemoParam)} />
                 <span>{isVi ? "Chơi Thử WebGL" : isZh ? "WebGL 试玩" : "Instant Demos"}</span>
               </div>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                LIVE
-              </span>
             </Link>
 
             <Link
@@ -216,9 +210,6 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                 <Tag className={iconClass(isGamesPath && discountedParam)} />
                 <span>{isVi ? "Ưu Đãi Tuần Này" : isZh ? "本周特惠" : "Special Deals"}</span>
               </div>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                SALE
-              </span>
             </Link>
 
             <a
@@ -231,9 +222,6 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                 <Download className={iconClass(false)} />
                 <span>{isVi ? "Tải Game Launcher" : isZh ? "下载游戏启动器" : "Download Launcher"}</span>
               </div>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-violet-500/20 text-violet-300 border border-violet-500/30">
-                .EXE
-              </span>
             </a>
           </div>
 
@@ -285,8 +273,8 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                     {isVi
                       ? "Đăng nhập để lưu trữ game trong Thư viện và theo dõi ưu đãi."
                       : isZh
-                      ? "登录后可将游戏永久添加入库并同步云端存档。"
-                      : "Sign in to keep games in your vault and track wishlist."}
+                        ? "登录后可将游戏永久添加入库并同步云端存档。"
+                        : "Sign in to keep games in your vault and track wishlist."}
                   </p>
                   <Link
                     href={`${prefix}/login`}
@@ -310,19 +298,15 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
               <Link
                 href={`${prefix}/admin`}
                 onClick={onClose}
-                className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${
-                  isActive(`${prefix}/admin`)
+                className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${isActive(`${prefix}/admin`)
                     ? "bg-violet-600 text-white font-bold shadow-lg shadow-violet-600/30"
                     : "text-violet-300 hover:text-white bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/20"
-                }`}
+                  }`}
               >
                 <div className="flex items-center gap-2.5">
                   <ShieldAlert className="size-4" />
                   <span>{isVi ? "Bảng Quản Trị" : isZh ? "管理控制台" : "Admin Console"}</span>
                 </div>
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-black/40 text-violet-300">
-                  ROOT
-                </span>
               </Link>
             </div>
           )}
@@ -342,11 +326,10 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                       key={cat.id}
                       href={`${prefix}/games?categoryId=${cat.id}`}
                       onClick={onClose}
-                      className={`group/cat flex items-center justify-between px-3 py-1.5 rounded-lg text-xs transition-all duration-200 select-none ${
-                        catActive
+                      className={`group/cat flex items-center justify-between px-3 py-1.5 rounded-lg text-xs transition-all duration-200 select-none ${catActive
                           ? "bg-white/10 text-white font-semibold translate-x-1"
                           : "text-zinc-400 hover:text-white hover:bg-white/[0.04] hover:translate-x-1"
-                      }`}
+                        }`}
                     >
                       <span className="truncate">{cat.name}</span>
                       <span className="text-[10px] text-zinc-600 group-hover/cat:text-cyan-400 group-hover/cat:translate-x-0.5 transition-all font-mono">→</span>
@@ -362,7 +345,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
         {/* Bottom Interactive Vault Pod: Mystery Game Roulette ("Hôm Nay Chơi Gì?") */}
         <div className="p-3.5 pb-8 border-t border-white/[0.06] bg-[#05080E] shrink-0">
           <div className="rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-950/40 via-[#070A12] to-indigo-950/20 p-3 shadow-lg space-y-2.5">
-            
+
             {/* Header / Mode Indicator */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -446,8 +429,8 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                   {isVi
                     ? "Phân vân chưa biết chọn game nào? Hãy lắc xúc xắc để Vault chọn cho bạn!"
                     : isZh
-                    ? "不知道玩什么？点击骰子让 GameVault 为您随机推荐！"
-                    : "Not sure what to play? Roll the dice for a mystery game pick!"}
+                      ? "不知道玩什么？点击骰子让 GameVault 为您随机推荐！"
+                      : "Not sure what to play? Roll the dice for a mystery game pick!"}
                 </p>
                 <button
                   type="button"
