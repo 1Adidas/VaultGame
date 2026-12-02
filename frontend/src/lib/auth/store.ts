@@ -15,7 +15,7 @@ interface AuthState {
   isHydrated: boolean;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   loginWithGoogle: (idToken: string, rememberMe?: boolean) => Promise<void>;
-  register: (email: string, password: string, fullName: string) => Promise<void>;
+  register: (email: string, password: string, fullName: string, otpCode?: string) => Promise<void>;
   logout: () => Promise<void>;
   hydrate: () => Promise<void>;
   updateUser: (updatedUser: Partial<User>) => void;
@@ -91,10 +91,10 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({ isLoading: false });
     }
   },
-  register: async (email, password, fullName) => {
+  register: async (email, password, fullName, otpCode) => {
     set({ isLoading: true });
     try {
-      const { data } = await api.post<ApiResponse<{ accessToken: string; refreshToken: string; user: User }>>("/auth/register", { email, password, fullName });
+      const { data } = await api.post<ApiResponse<{ accessToken: string; refreshToken: string; user: User }>>("/auth/register", { email, password, fullName, otpCode });
       setTokens(data.data.accessToken, data.data.refreshToken, true);
       set({ user: data.data.user, isHydrated: true });
     } finally {

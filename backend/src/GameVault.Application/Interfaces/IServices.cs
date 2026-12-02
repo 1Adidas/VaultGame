@@ -5,6 +5,7 @@ namespace GameVault.Application.Interfaces;
 
 public interface IAuthService
 {
+    Task SendRegisterOtpAsync(SendRegisterOtpRequest request, CancellationToken ct = default);
     Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken ct = default);
     Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken ct = default);
     Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, CancellationToken ct = default);

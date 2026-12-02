@@ -541,6 +541,7 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
             {
                 db.UserGames.RemoveRange(userGames);
             }
+            await RevokeReviewsForCancelledOrderAsync(order.UserId, itemGameIds, ct);
         }
 
         order.Status = OrderStatus.Cancelled;
@@ -615,6 +616,7 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         {
             db.UserGames.RemoveRange(userGames);
         }
+        await RevokeReviewsForCancelledOrderAsync(order.UserId, previousItems, ct);
 
         order.Status = OrderStatus.CancellationApproved;
         order.AdminNote = adminNote;
@@ -670,6 +672,36 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         catch (Exception ex)
         {
             Console.WriteLine($"Failed to send order cancellation approval email: {ex.Message}");
+        }
+    }
+
+    private async Task RevokeReviewsForCancelledOrderAsync(Guid userId, List<Guid> gameIds, CancellationToken ct)
+    {
+        if (gameIds.Count == 0) return;
+
+        var reviews = await db.Reviews
+            .Where(r => r.UserId == userId && gameIds.Contains(r.GameId) && (r.IsVerifiedPurchase || r.Rating != null))
+            .ToListAsync(ct);
+
+        if (reviews.Count == 0) return;
+
+        foreach (var r in reviews)
+        {
+            r.IsVerifiedPurchase = false;
+            r.Rating = null;
+        }
+        await db.SaveChangesAsync(ct);
+
+        var games = await db.Games.Where(g => gameIds.Contains(g.Id)).ToListAsync(ct);
+        foreach (var game in games)
+        {
+            var ratedReviews = await db.Reviews
+                .Where(r => r.GameId == game.Id && r.IsApproved && r.ParentId == null && r.Rating.HasValue)
+                .Select(r => r.Rating!.Value)
+                .ToListAsync(ct);
+
+            game.ReviewCount = await db.Reviews.CountAsync(r => r.GameId == game.Id && r.IsApproved && r.ParentId == null, ct);
+            game.AvgRating = ratedReviews.Count > 0 ? Math.Round((decimal)ratedReviews.Average(r => (int)r), 2) : 0;
         }
     }
 

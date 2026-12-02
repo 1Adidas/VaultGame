@@ -17,7 +17,8 @@ import {
   Trophy,
   Flame,
   Layers,
-  Gamepad2
+  Gamepad2,
+  Star
 } from "lucide-react";
 
 export default function HomePage() {
@@ -551,11 +552,26 @@ export default function HomePage() {
                         </span>
                       </div>
 
-                      {/* Price / Demo Badge */}
+                      {/* Rating & Price */}
                       <div className="text-right shrink-0">
-                        <span className="text-xs font-bold text-zinc-200 block">
+                        {game.avgRating > 0 ? (
+                          <div className="inline-flex items-center justify-end gap-1 text-xs font-bold text-amber-400">
+                            <Star className="size-3 fill-amber-400" />
+                            <span>{game.avgRating.toFixed(1)}</span>
+                            {typeof game.reviewCount === "number" && game.reviewCount > 0 && (
+                              <span className="text-[10px] font-normal text-zinc-400">
+                                ({game.reviewCount})
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] font-medium text-zinc-500 block">
+                            {isVi ? "Chưa đánh giá" : isZh ? "暂无评分" : "Unrated"}
+                          </span>
+                        )}
+                        <span className="text-[11px] font-medium text-zinc-400 block mt-0.5">
                           {game.price === 0
-                            ? (isVi ? "Miễn Phí" : "Free")
+                            ? (isVi ? "Miễn Phí" : isZh ? "免费" : "Free")
                             : formatPrice(game.discountPrice ?? game.price, game.currency)}
                         </span>
                       </div>

@@ -7,7 +7,8 @@ import Script from "next/script";
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
-import { Gamepad2, ArrowRight, ShieldCheck, Mail, Lock, User, Eye, EyeOff } from "lucide-react";
+import { api } from "@/lib/api/client";
+import { Gamepad2, ArrowRight, ShieldCheck, Mail, Lock, User, Eye, EyeOff, KeyRound } from "lucide-react";
 
 export default function RegisterPage() {
   const t = useTranslations("auth");
@@ -21,6 +22,8 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [step, setStep] = useState<"form" | "otp">("form");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -34,15 +37,15 @@ export default function RegisterPage() {
         const isAdmin = user.roles.includes("Admin");
         const msg = isAdmin
           ? (isVi
-              ? `Đăng nhập quyền Quản trị thành công! Chào mừng trở lại, Admin ${user.fullName}! 🛠️`
-              : isZh
-                ? `管理员登录成功！欢迎回来，Admin ${user.fullName}！🛠️`
-                : `Admin login successful! Welcome back, Admin ${user.fullName}! 🛠️`)
+            ? `Đăng nhập quyền Quản trị thành công! Chào mừng trở lại, Admin ${user.fullName}! 🛠️`
+            : isZh
+              ? `管理员登录成功！欢迎回来，Admin ${user.fullName}！🛠️`
+              : `Admin login successful! Welcome back, Admin ${user.fullName}! 🛠️`)
           : (isVi
-              ? `Chào mừng bạn gia nhập Game Vault, ${user.fullName}! 🎉`
-              : isZh
-                ? `欢迎加入 Game Vault，${user.fullName}！🎉`
-                : `Welcome to Game Vault, ${user.fullName}! 🎉`);
+            ? `Chào mừng bạn gia nhập Game Vault, ${user.fullName}! 🎉`
+            : isZh
+              ? `欢迎加入 Game Vault，${user.fullName}！🎉`
+              : `Welcome to Game Vault, ${user.fullName}! 🎉`);
         toastSuccess(msg);
       }
       router.push(`/${locale}`);
@@ -98,7 +101,31 @@ export default function RegisterPage() {
     }
     setLoading(true);
     try {
-      await register(email, password, fullName);
+      if (step === "form") {
+        await api.post("/auth/send-register-otp", { email: email.trim() });
+        setStep("otp");
+        toastSuccess(
+          isVi
+            ? `Đã gửi mã xác thực 6 số tới ${email.trim()}. Vui lòng kiểm tra hộp thư!`
+            : isZh
+              ? `已向 ${email.trim()} 发送 6 位验证码，请查收邮箱！`
+              : `Sent a 6-digit verification code to ${email.trim()}. Please check your inbox!`
+        );
+        return;
+      }
+
+      if (otpCode.trim().length < 6) {
+        toastError(
+          isVi
+            ? "Vui lòng nhập đủ 6 chữ số mã xác thực OTP."
+            : isZh
+              ? "请输入完整的 6 位 OTP 验证码。"
+              : "Please enter the full 6-digit OTP code."
+        );
+        return;
+      }
+
+      await register(email, password, fullName, otpCode.trim());
       toastSuccess(
         isVi
           ? "Đăng ký tài khoản thành công! Chào mừng bạn đến với Game Vault! 🚀"
@@ -111,11 +138,11 @@ export default function RegisterPage() {
       console.error(err);
       toastError(
         err.response?.data?.error?.message ||
-          (isVi
-            ? "Đăng ký thất bại! Vui lòng kiểm tra lại thông tin."
-            : isZh
-              ? "注册失败！请检查输入的信息。"
-              : "Registration failed! Please verify your information.")
+        (isVi
+          ? "Đăng ký thất bại! Vui lòng kiểm tra lại thông tin."
+          : isZh
+            ? "注册失败！请检查输入的信息。"
+            : "Registration failed! Please verify your information.")
       );
     } finally {
       setLoading(false);
@@ -134,7 +161,7 @@ export default function RegisterPage() {
       )}
 
       <div className="w-full max-w-md space-y-8">
-        
+
         {/* Brand header */}
         <div className="text-center flex flex-col items-center space-y-3">
           <img src="/logo.png" alt="Game Vault Logo" className="size-20 object-contain drop-shadow-xl select-none" />
@@ -146,7 +173,7 @@ export default function RegisterPage() {
         {/* Card */}
         <div className="rounded-3xl border border-white/[0.08] bg-[#0E131E] p-7 sm:p-8 shadow-2xl space-y-6">
           <form onSubmit={submit} className="space-y-4">
-            
+
             {/* Full Name */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-zinc-300">
@@ -174,7 +201,7 @@ export default function RegisterPage() {
                 <input
                   type="email"
                   required
-                  placeholder="name@example.com"
+                  placeholder="name@gmail.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
@@ -212,6 +239,62 @@ export default function RegisterPage() {
               </p>
             </div>
 
+            {/* OTP Verification Step */}
+            {step === "otp" && (
+              <div className="space-y-3 rounded-2xl border border-violet-500/30 bg-violet-500/10 p-4">
+                <p className="text-xs text-violet-200 leading-relaxed">
+                  {isVi
+                    ? `Nhập mã OTP 6 chữ số đã gửi đến ${email}:`
+                    : isZh
+                      ? `请输入发送至 ${email} 的 6 位验证码：`
+                      : `Enter the 6-digit OTP sent to ${email}:`}
+                </p>
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    placeholder="123456"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                    className="w-full rounded-xl border border-white/15 bg-[#080B11] px-4 py-2.5 pl-10 text-sm font-mono tracking-[0.35em] text-white placeholder:text-zinc-600 outline-none focus:border-violet-400"
+                  />
+                  <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-violet-400" />
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep("form");
+                      setOtpCode("");
+                    }}
+                    className="text-zinc-400 hover:text-white underline cursor-pointer"
+                  >
+                    {isVi ? "← Sửa lại Email" : isZh ? "← 修改邮箱" : "← Change Email"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={async () => {
+                      setLoading(true);
+                      try {
+                        await api.post("/auth/send-register-otp", { email: email.trim() });
+                        toastSuccess(isVi ? "Đã gửi lại mã OTP!" : "OTP resent!");
+                      } catch (err: any) {
+                        toastError(err.response?.data?.error?.message || "Failed to resend OTP");
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="text-violet-300 hover:text-violet-200 font-medium cursor-pointer"
+                  >
+                    {isVi ? "Gửi lại mã" : isZh ? "重新发送" : "Resend code"}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Submit Button */}
             <div className="pt-2">
               <button
@@ -219,7 +302,13 @@ export default function RegisterPage() {
                 disabled={loading}
                 className="btn-primary w-full flex items-center justify-center gap-2 py-2.5 text-sm cursor-pointer"
               >
-                <span>{loading ? (isVi ? "Đang xử lý..." : isZh ? "正在注册..." : "Creating...") : (isVi ? "Đăng Ký Tài Khoản" : isZh ? "立即注册" : "Register")}</span>
+                <span>
+                  {loading
+                    ? (isVi ? "Đang xử lý..." : isZh ? "正在处理..." : "Processing...")
+                    : step === "otp"
+                      ? (isVi ? "Xác Nhận & Tạo Tài Khoản" : isZh ? "确认并注册" : "Verify & Create Account")
+                      : (isVi ? "Tiếp Tục & Gửi Mã Xác Thực" : isZh ? "发送验证码并继续" : "Continue & Send OTP")}
+                </span>
                 <ArrowRight className="size-4" />
               </button>
             </div>

@@ -21,6 +21,13 @@ namespace GameVault.API.Controllers;
 [EnableRateLimiting("auth")]
 public class AuthController(IAuthService auth) : ControllerBase
 {
+    [HttpPost("send-register-otp")]
+    public async Task<ActionResult<ApiResponse<object>>> SendRegisterOtp(SendRegisterOtpRequest request, CancellationToken ct)
+    {
+        await auth.SendRegisterOtpAsync(request, ct);
+        return Ok(ApiResponse<object>.Ok(new { sent = true }));
+    }
+
     [HttpPost("register")]
     public async Task<ActionResult<ApiResponse<AuthResponse>>> Register(RegisterRequest request, CancellationToken ct)
         => Ok(ApiResponse<AuthResponse>.Ok(await auth.RegisterAsync(request, ct)));

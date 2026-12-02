@@ -1,6 +1,7 @@
 namespace GameVault.Application.DTOs;
 
-public record RegisterRequest(string Email, string Password, string FullName);
+public record SendRegisterOtpRequest(string Email);
+public record RegisterRequest(string Email, string Password, string FullName, string? OtpCode = null);
 public record LoginRequest(string Email, string Password);
 public record RefreshTokenRequest(string RefreshToken);
 public record ForgotPasswordRequest(string Email);

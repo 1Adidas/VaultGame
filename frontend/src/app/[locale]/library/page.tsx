@@ -99,9 +99,10 @@ export default function LibraryPage() {
       ]);
       refetch();
       alert(isVi ? "Đã gỡ game thành công." : isZh ? "已成功移除游戏。" : "Game removed successfully.");
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to remove from library", error);
-      alert(isVi ? "Có lỗi xảy ra khi gỡ game." : isZh ? "移除游戏时发生错误。" : "Failed to remove game.");
+      const msg = error?.response?.data?.error?.message;
+      alert(msg || (isVi ? "Có lỗi xảy ra khi gỡ game." : isZh ? "移除游戏时发生错误。" : "Failed to remove game."));
     }
   };
 

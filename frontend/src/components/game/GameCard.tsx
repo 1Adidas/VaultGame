@@ -16,6 +16,7 @@ export interface GameListItem {
   discountPrice?: number;
   currency: string;
   avgRating: number;
+  reviewCount?: number;
   primaryImageUrl?: string;
   categoryName: string;
   hasDemo?: boolean;

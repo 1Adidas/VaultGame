@@ -37,6 +37,51 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
         }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Code, DateTime ExpiresAt)> _registerOtpTokens = new();
+
+    public async Task SendRegisterOtpAsync(SendRegisterOtpRequest request, CancellationToken ct = default)
+    {
+        var normalizedEmail = (request.Email ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normalizedEmail) || !normalizedEmail.Contains('@'))
+            throw new AppException("AUTH_EMAIL_INVALID", "Địa chỉ email không hợp lệ.", 400);
+
+        if (await db.Users.AnyAsync(u => u.Email == normalizedEmail, ct))
+            throw new AppException("AUTH_EMAIL_EXISTS", "Email đã tồn tại / Email already registered", 409);
+
+        if (!IsRealEmailDomain(normalizedEmail))
+            throw new AppException("AUTH_EMAIL_FAKE", "Địa chỉ email không tồn tại hoặc không hợp lệ. Vui lòng sử dụng email thật!", 400);
+
+        var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+        _registerOtpTokens[normalizedEmail] = (otpCode, DateTime.UtcNow.AddMinutes(10));
+
+        var htmlBody = $"""
+            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
+              <div style="background: linear-gradient(135deg, #6c3ce0, #8b5cf6); padding: 28px 24px; text-align: center;">
+                <h1 style="color: #fff; margin: 0; font-size: 26px;">🎮 GameVault</h1>
+                <p style="color: rgba(255,255,255,0.85); margin: 8px 0 0;">Xác thực địa chỉ Email đăng ký / Registration Verification</p>
+              </div>
+              <div style="padding: 32px 24px;">
+                <p>Mã OTP xác thực đăng ký tài khoản GameVault của bạn là:</p>
+                <div style="background: #271a3c; border: 1px solid #8b5cf6; padding: 18px; border-radius: 8px; text-align: center; margin: 20px 0;">
+                  <span style="font-size: 30px; font-weight: bold; letter-spacing: 8px; color: #a78bfa;">{otpCode}</span>
+                </div>
+                <p style="color: #aaa; font-size: 13px;">Mã có hiệu lực trong vòng 10 phút. Không chia sẻ mã này cho bất kỳ ai.</p>
+              </div>
+            </div>
+            """;
+
+        var (sent, sendError) = await email.TrySendAsync(normalizedEmail, "Mã xác thực đăng ký GameVault / Registration OTP", htmlBody, ct);
+        if (!sent)
+        {
+            _registerOtpTokens.TryRemove(normalizedEmail, out _);
+            var isSandboxError = !string.IsNullOrEmpty(sendError) && sendError.Contains("testing emails to your own email", StringComparison.OrdinalIgnoreCase);
+            var msg = isSandboxError
+                ? "Hệ thống gửi email Resend đang ở chế độ thử nghiệm (onboarding@resend.dev), chỉ gửi được tới email chủ tài khoản Resend. Vui lòng dùng email đã đăng ký Resend hoặc xác minh tên miền trên Resend."
+                : "Không thể gửi mã xác thực tới địa chỉ Email này. Vui lòng kiểm tra lại hoặc thử lại sau.";
+            throw new AppException("EMAIL_SEND_FAILED", msg, 400);
+        }
+    }
+
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
@@ -49,6 +94,16 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
         if (!IsRealEmailDomain(normalizedEmail))
             throw new AppException("AUTH_EMAIL_FAKE", "Địa chỉ email không tồn tại hoặc không hợp lệ. Vui lòng sử dụng email thật! / Invalid or non-existent email domain. Please use a real email!", 400);
 
+        var providedOtp = (request.OtpCode ?? string.Empty).Trim();
+        if (!_registerOtpTokens.TryGetValue(normalizedEmail, out var storedOtp) ||
+            storedOtp.ExpiresAt < DateTime.UtcNow ||
+            !string.Equals(storedOtp.Code, providedOtp, StringComparison.Ordinal))
+        {
+            throw new AppException("AUTH_INVALID_OTP", "Mã xác thực OTP không đúng hoặc đã hết hạn. Vui lòng kiểm tra Gmail và thử lại.", 400);
+        }
+
+        _registerOtpTokens.TryRemove(normalizedEmail, out _);
+
         var customerRole = await db.Roles.FirstOrDefaultAsync(r => r.Name == RoleNames.Customer, ct)
             ?? throw new AppException("AUTH_ROLE_MISSING", "Customer role not found", 500);
 
@@ -56,8 +111,8 @@ public class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService em
         {
             Email = normalizedEmail,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
-            FullName = request.FullName,
-            IsEmailVerified = false
+            FullName = request.FullName.Trim(),
+            IsEmailVerified = true
         };
         user.UserRoles.Add(new UserRole { Role = customerRole, User = user });
         db.Users.Add(user);

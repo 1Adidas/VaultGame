@@ -60,7 +60,7 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
         {
             "price_asc" => itemsQ.OrderBy(g => g.DiscountPrice ?? g.Price),
             "price_desc" => itemsQ.OrderByDescending(g => g.DiscountPrice ?? g.Price),
-            "rating" => itemsQ.OrderByDescending(g => g.AvgRating),
+            "rating" => itemsQ.OrderByDescending(g => g.AvgRating).ThenByDescending(g => g.ReviewCount),
             "title" => itemsQ.OrderBy(g => g.Title),
             _ => itemsQ.OrderByDescending(g => g.PublishedAt ?? g.CreatedAt)
         };

@@ -26,6 +26,31 @@ public class OrderService(AppDbContext db, IEmailService email, IConfiguration c
             if (await db.UserGames.AnyAsync(ug => ug.UserId == userId && ug.GameId == gid, ct))
                 throw new AppException("ALREADY_OWNED", "You already own one of these games", 409);
 
+        decimal expectedTotal = games.Sum(g => g.DiscountPrice ?? g.Price);
+
+        // Reuse existing Pending order for the exact same game(s) to prevent duplicate pending orders
+        var pendingOrders = await db.Orders
+            .Include(o => o.Items)
+            .Where(o => o.UserId == userId && o.Status == OrderStatus.Pending)
+            .OrderByDescending(o => o.CreatedAt)
+            .ToListAsync(ct);
+
+        var requestedSet = request.GameIds.ToHashSet();
+        var matchingPending = pendingOrders.FirstOrDefault(o =>
+            o.Items.Count == requestedSet.Count &&
+            o.Items.All(i => requestedSet.Contains(i.GameId)));
+
+        if (matchingPending is not null)
+        {
+            if (matchingPending.TotalAmount == expectedTotal)
+            {
+                return MapOrder(matchingPending, games);
+            }
+            matchingPending.Status = OrderStatus.Cancelled;
+            matchingPending.CancelReason = "Giá sản phẩm đã thay đổi, tự động tạo đơn hàng mới.";
+            matchingPending.UpdatedAt = DateTime.UtcNow;
+        }
+
         var order = new Order
         {
             UserId = userId,
@@ -456,6 +481,7 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
                 throw new AppException("PAYMENT_AMOUNT_MISMATCH", $"Received amount {payload.Amount} is less than order amount {order.TotalAmount}", 400);
 
             if (payment.Status == PaymentStatus.Success || order.Status == OrderStatus.Paid) return;
+            if (order.Status != OrderStatus.Pending) return;
             if (payload.Status.Equals("success", StringComparison.OrdinalIgnoreCase))
                 await CompletePayment(order, payment, payload.TransactionId, ct);
             else
@@ -703,8 +729,19 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive) : ILibra
 
     public async Task RemoveFromLibraryAsync(Guid userId, Guid gameId, CancellationToken ct = default)
     {
-        var owned = await db.UserGames.FirstOrDefaultAsync(ug => ug.UserId == userId && ug.GameId == gameId, ct);
+        var owned = await db.UserGames
+            .Include(ug => ug.Order)
+            .FirstOrDefaultAsync(ug => ug.UserId == userId && ug.GameId == gameId, ct);
         if (owned is null) return;
+
+        if (owned.Order is not null && owned.Order.TotalAmount > 0)
+        {
+            throw new AppException(
+                "CANNOT_REMOVE_PAID_GAME",
+                "Không thể xóa vĩnh viễn trò chơi bản quyền đã thanh toán khỏi thư viện. Bạn có thể gỡ cài đặt dữ liệu game trên GameVault Launcher.",
+                400);
+        }
+
         db.UserGames.Remove(owned);
         await db.SaveChangesAsync(ct);
     }
