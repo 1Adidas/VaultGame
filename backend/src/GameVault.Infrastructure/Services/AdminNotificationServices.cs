@@ -716,20 +716,19 @@ public class AdminService(
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
-                var reasonHtml = string.IsNullOrWhiteSpace(reason)
-                    ? "<p>Không có lý do cụ thể.</p>"
-                    : $"<p><strong>Lý do:</strong> {reason}</p>";
-                _ = email.TrySendAsync(user.Email, $"Đơn hàng {order.OrderCode} đã bị hủy", $"""
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
-                      </div>
-                      <div style="padding: 32px 24px;">
-                        <p>Xin chào {user.FullName}, đơn hàng <strong>#{order.OrderCode}</strong> đã bị hủy bởi quản trị viên.</p>
-                        {reasonHtml}
-                      </div>
-                    </div>
-                    """, CancellationToken.None);
+                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "TRẠNG THÁI ĐƠN HÀNG",
+                    fullName: user.FullName,
+                    introParagraph: $"Đơn hàng chưa thanh toán #{order.OrderCode} của bạn đã được quản trị viên hủy trên hệ thống.",
+                    details:
+                    [
+                        ("Mã đơn hàng", $"#{order.OrderCode}"),
+                        ("Trạng thái", "Đã hủy"),
+                        ("Lý do", string.IsNullOrWhiteSpace(reason) ? "Đơn quá hạn hoặc được hủy theo yêu cầu đối soát." : reason.Trim()),
+                    ],
+                    closingParagraph: "Nếu bạn vẫn có nhu cầu sở hữu trò chơi, vui lòng thực hiện đặt đơn mới trực tiếp trên cửa hàng GameVault.");
+
+                _ = email.TrySendAsync(user.Email, $"GameVault - Thông báo hủy đơn hàng #{order.OrderCode}", body, CancellationToken.None);
             }
         }
         catch { }
@@ -804,18 +803,21 @@ public class AdminService(
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
-                _ = email.TrySendAsync(user.Email, $"Yêu cầu hoàn tiền #{order.OrderCode} đã được duyệt", $"""
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
-                      </div>
-                      <div style="padding: 32px 24px;">
-                        <p>Xin chào {user.FullName}, yêu cầu hoàn tiền cho đơn hàng <strong>#{order.OrderCode}</strong> đã được duyệt.</p>
-                        <p><strong>Ghi chú từ Admin:</strong> {note}</p>
-                        <p>Bản quyền game trong đơn hàng đã được thu hồi. Bộ phận tài chính sẽ xác nhận hoàn tất khi tiền được chuyển trả về tài khoản của bạn.</p>
-                      </div>
-                    </div>
-                    """, CancellationToken.None);
+                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "XỬ LÝ HOÀN TIỀN",
+                    fullName: user.FullName,
+                    introParagraph: $"Yêu cầu hủy đơn và hoàn tiền cho đơn hàng #{order.OrderCode} của bạn đã được phê duyệt.",
+                    details:
+                    [
+                        ("Mã đơn hàng", $"#{order.OrderCode}"),
+                        ("Số tiền hoàn dự kiến", $"{order.TotalAmount:N0} {order.Currency}"),
+                        ("Trạng thái hiện tại", "Đã duyệt hủy — Đang chờ chuyển hoàn"),
+                        ("Phương thức", string.IsNullOrWhiteSpace(method) ? "Chuyển khoản ngân hàng" : method),
+                        ("Ghi chú đối soát", note),
+                    ],
+                    closingParagraph: "Bản quyền trò chơi trong đơn hàng đã được thu hồi. Chúng tôi sẽ gửi email xác nhận ngay khi giao dịch hoàn tiền hoàn tất.");
+
+                _ = email.TrySendAsync(user.Email, $"GameVault - Đã duyệt yêu cầu hoàn tiền đơn hàng #{order.OrderCode}", body, CancellationToken.None);
             }
         }
         catch { }
@@ -911,18 +913,19 @@ public class AdminService(
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
-                _ = email.TrySendAsync(user.Email, $"Yêu cầu hoàn tiền #{order.OrderCode} bị từ chối", $"""
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
-                      </div>
-                      <div style="padding: 32px 24px;">
-                        <p>Xin chào {user.FullName}, yêu cầu hoàn tiền cho đơn hàng <strong>#{order.OrderCode}</strong> đã bị từ chối.</p>
-                        <p><strong>Lý do:</strong> {note}</p>
-                        <p>Nếu có thông tin bổ sung, bạn có thể gửi lại yêu cầu trong trang Lịch sử đơn hàng (tối đa 3 lần).</p>
-                      </div>
-                    </div>
-                    """, CancellationToken.None);
+                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "XỬ LÝ HOÀN TIỀN",
+                    fullName: user.FullName,
+                    introParagraph: $"Sau khi kiểm tra đối soát, yêu cầu hoàn tiền cho đơn hàng #{order.OrderCode} chưa được chấp thuận.",
+                    details:
+                    [
+                        ("Mã đơn hàng", $"#{order.OrderCode}"),
+                        ("Trạng thái hiện tại", "Đơn hàng tiếp tục có hiệu lực"),
+                        ("Lý do từ chối", note),
+                    ],
+                    closingParagraph: "Nếu bạn có thông tin hoặc chứng từ bổ sung, bạn có thể gửi lại yêu cầu trong trang Lịch sử đơn hàng (tối đa 3 lần theo chính sách GameVault).");
+
+                _ = email.TrySendAsync(user.Email, $"GameVault - Kết quả xem xét hoàn tiền đơn hàng #{order.OrderCode}", body, CancellationToken.None);
             }
         }
         catch { }
@@ -993,17 +996,21 @@ public class AdminService(
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
-                _ = email.TrySendAsync(user.Email, $"Hoàn tất hoàn tiền đơn hàng #{order.OrderCode}", $"""
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
-                      </div>
-                      <div style="padding: 32px 24px;">
-                        <p>Xin chào {user.FullName}, khoản hoàn tiền <strong>{order.TotalAmount:N0} {order.Currency}</strong> cho đơn hàng <strong>#{order.OrderCode}</strong> đã được chuyển trả.</p>
-                        <p><strong>Phương thức:</strong> {method}<br/><strong>Mã tham chiếu giao dịch:</strong> {reference}</p>
-                      </div>
-                    </div>
-                    """, CancellationToken.None);
+                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "HOÀN TẤT HOÀN TIỀN",
+                    fullName: user.FullName,
+                    introParagraph: $"Khoản hoàn tiền cho đơn hàng #{order.OrderCode} đã được xử lý chuyển trả thành công.",
+                    details:
+                    [
+                        ("Mã đơn hàng", $"#{order.OrderCode}"),
+                        ("Số tiền đã hoàn", $"{order.TotalAmount:N0} {order.Currency}"),
+                        ("Phương thức hoàn tiền", method),
+                        ("Mã tham chiếu giao dịch", reference),
+                        ("Ghi chú", string.IsNullOrWhiteSpace(request.AdminNote) ? string.Empty : request.AdminNote.Trim()),
+                    ],
+                    closingParagraph: "Thời gian tiền hiển thị trong tài khoản phụ thuộc vào ngân hàng thụ hưởng. Vui lòng lưu lại mã tham chiếu để đối chiếu khi cần.");
+
+                _ = email.TrySendAsync(user.Email, $"GameVault - Xác nhận đã hoàn tiền đơn hàng #{order.OrderCode}", body, CancellationToken.None);
             }
         }
         catch { }
@@ -1105,7 +1112,7 @@ public class AdminService(
         }
         else
         {
-            throw new AppException("INVALID_RECONCILE_ACTION", "Hành động đối soát không hợp lệ (ApproveToPaid, MarkedForRefund hoặc Ignored).", 400);
+            throw new AppException("INVALID_RECONCILE_ACTION", "Hành động đối soát không hợp lệ (ApprovedToPaid, MarkedForRefund hoặc Ignored).", 400);
         }
 
         late.AdminNote = note + (string.IsNullOrWhiteSpace(request.RefundReference) ? "" : $" [Ref: {request.RefundReference.Trim()}]");
@@ -1115,6 +1122,48 @@ public class AdminService(
         await db.SaveChangesAsync(ct);
         await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "LatePayment.Reconcile", "LatePaymentTransaction",
             latePaymentId.ToString(), $"Action={action}, Order={order.OrderCode}, Tx={late.TransactionId}, Note={note}", ct: ct);
+
+        try
+        {
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
+            if (user != null)
+            {
+                if (late.Status == LatePaymentStatus.ApprovedToPaid)
+                {
+                    var body = EmailTemplateBuilder.BuildReceiptEmail(
+                        categoryLabel: "ĐỐI SOÁT THANH TOÁN",
+                        fullName: user.FullName,
+                        introParagraph: $"Giao dịch chuyển khoản cho đơn hàng #{order.OrderCode} đã được đối soát hợp lệ và kích hoạt bản quyền thành công.",
+                        orderCode: order.OrderCode,
+                        issuedAtUtc: order.CompletedAt ?? DateTime.UtcNow,
+                        items: order.Items.Select(i => (i.Game?.Title ?? "Trò chơi", i.LineTotal)),
+                        totalAmount: order.TotalAmount,
+                        currency: order.Currency,
+                        closingParagraph: $"Mã giao dịch ngân hàng đối soát: {late.TransactionId}. Trò chơi đã sẵn sàng trong Thư viện của bạn.");
+
+                    _ = email.TrySendAsync(user.Email, $"GameVault - Xác nhận đối soát và kích hoạt đơn hàng #{order.OrderCode}", body, CancellationToken.None);
+                }
+                else if (late.Status == LatePaymentStatus.MarkedForRefund)
+                {
+                    var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                        categoryLabel: "ĐỐI SOÁT GIAO DỊCH TRỄ",
+                        fullName: user.FullName,
+                        introParagraph: $"Giao dịch thanh toán sau thời hạn hoặc chưa khớp giá trị cho đơn hàng #{order.OrderCode} đã được ghi nhận để hoàn trả.",
+                        details:
+                        [
+                            ("Mã đơn hàng", $"#{order.OrderCode}"),
+                            ("Mã giao dịch ngân hàng", late.TransactionId),
+                            ("Số tiền ghi nhận", $"{late.Amount:N0} {order.Currency}"),
+                            ("Mã tham chiếu hoàn", string.IsNullOrWhiteSpace(request.RefundReference) ? "Đang cập nhật" : request.RefundReference.Trim()),
+                            ("Ghi chú đối soát", note),
+                        ],
+                        closingParagraph: "Khoản tiền sẽ được xử lý hoàn trả theo quy định đối soát của GameVault.");
+
+                    _ = email.TrySendAsync(user.Email, $"GameVault - Thông báo đối soát hoàn trả giao dịch đơn hàng #{order.OrderCode}", body, CancellationToken.None);
+                }
+            }
+        }
+        catch { }
     }
 
     public async Task DeleteUserAsync(Guid userId, CancellationToken ct = default)

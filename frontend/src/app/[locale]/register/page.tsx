@@ -90,7 +90,7 @@ export default function RegisterPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim().toLowerCase();
-    const strictEmailRegex = /^[^\s@]+@(localhost|gamevault\.com|[^\s@]+\.[^\s@]{2,})$/i;
+    const strictEmailRegex = /^[^\s@]+@(gamevault\.com|[^\s@]+\.[^\s@]{2,})$/i;
     if (!strictEmailRegex.test(trimmedEmail)) {
       toastError(
         isVi

@@ -18,7 +18,7 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
 {
     private const int MaxVerificationAttempts = 5;
 
-    [GeneratedRegex(@"^[^\s@]+@(localhost|gamevault\.com|[^\s@]+\.[^\s@]{2,})$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"^[^\s@]+@(gamevault\.com|[^\s@]+\.[^\s@]{2,})$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex EmailFormatRegex();
 
     private static string NormalizeEmail(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant();
@@ -45,8 +45,7 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
             var addr = new System.Net.Mail.MailAddress(emailAddress);
             var domain = addr.Host;
 
-            if (domain.Equals("gamevault.com", StringComparison.OrdinalIgnoreCase) ||
-                domain.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            if (domain.Equals("gamevault.com", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -145,31 +144,22 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
         var tokenEntity = await IssueVerificationTokenAsync(normalizedEmail, AuthTokenPurpose.RegisterOtp, otpCode, TimeSpan.FromMinutes(10), ct);
 
-        var htmlBody = $"""
-            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-              <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
-                <h1 style="color: #fff; margin: 0; font-size: 26px;">GameVault</h1>
-                <p style="color: #b5bfd6; margin: 8px 0 0;">Xác thực địa chỉ Email đăng ký / Registration Verification</p>
-              </div>
-              <div style="padding: 32px 24px;">
-                <p>Mã OTP xác thực đăng ký tài khoản GameVault của bạn là:</p>
-                <div style="background: #121521; border: 1px solid #3f4868; padding: 18px; border-radius: 8px; text-align: center; margin: 20px 0;">
-                  <span style="font-size: 30px; font-weight: bold; letter-spacing: 8px; color: #ffffff;">{otpCode}</span>
-                </div>
-                <p style="color: #aaa; font-size: 13px;">Mã có hiệu lực trong vòng 10 phút (tối đa 5 lần nhập sai). Không chia sẻ mã này cho bất kỳ ai.</p>
-              </div>
-            </div>
-            """;
+        var htmlBody = EmailTemplateBuilder.BuildSecurityCodeEmail(
+            categoryLabel: "XÁC THỰC TÀI KHOẢN",
+            fullName: string.Empty,
+            introParagraph: "Chúng tôi nhận được yêu cầu tạo tài khoản GameVault mới bằng địa chỉ email này. Vui lòng nhập mã xác thực bên dưới để hoàn tất đăng ký.",
+            codeLabel: "Mã xác thực đăng ký",
+            code: otpCode,
+            validityNote: "Mã có hiệu lực trong vòng 10 phút và tối đa 5 lần nhập sai. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.");
 
-        var (sent, sendError) = await email.TrySendAsync(normalizedEmail, "Mã xác thực đăng ký GameVault / Registration OTP", htmlBody, ct);
+        var (sent, sendError) = await email.TrySendAsync(normalizedEmail, "GameVault - Mã xác thực đăng ký tài khoản", htmlBody, ct);
         if (!sent)
         {
             tokenEntity.IsUsed = true;
             await db.SaveChangesAsync(ct);
-            var isSandboxError = !string.IsNullOrEmpty(sendError) && sendError.Contains("testing emails to your own email", StringComparison.OrdinalIgnoreCase);
-            var msg = isSandboxError
-                ? "Hệ thống gửi email Resend đang ở chế độ thử nghiệm (onboarding@resend.dev), chỉ gửi được tới email chủ tài khoản Resend. Vui lòng dùng email đã đăng ký Resend hoặc xác minh tên miền trên Resend."
-                : "Không thể gửi mã xác thực tới địa chỉ Email này. Vui lòng kiểm tra lại hoặc thử lại sau.";
+            var msg = string.IsNullOrWhiteSpace(sendError)
+                ? "Không thể gửi mã xác thực tới địa chỉ Email này. Vui lòng kiểm tra lại hoặc thử lại sau."
+                : sendError;
             throw new AppException("EMAIL_SEND_FAILED", msg, 400);
         }
     }
@@ -215,21 +205,8 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         db.Users.Add(user);
         await db.SaveChangesAsync(ct);
 
-        _ = email.TrySendAsync(user.Email, "Chào mừng bạn đến với GameVault! / Welcome to GameVault!", $"""
-            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-              <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 32px 24px; text-align: center;">
-                <h1 style="color: #fff; margin: 0; font-size: 28px;">GameVault</h1>
-                <p style="color: #b5bfd6; margin: 8px 0 0;">Nền tảng game hàng đầu</p>
-              </div>
-              <div style="padding: 32px 24px;">
-                <h2 style="color: #ffffff; margin: 0 0 16px;">Xin chào {user.FullName}!</h2>
-                <p>Chào mừng bạn đã đăng ký tài khoản GameVault thành công!</p>
-                <p>Bạn có thể bắt đầu khám phá kho game phong phú, chơi thử các bản demo WebGL ngay trên trình duyệt và mua game yêu thích.</p>
-                <hr style="border: none; border-top: 1px solid #333; margin: 24px 0;" />
-                <p style="color: #888; font-size: 13px;">Welcome to GameVault, {user.FullName}! Start exploring our game catalog, play WebGL demos in your browser, and purchase your favorite titles.</p>
-              </div>
-            </div>
-            """, ct);
+        var welcomeBody = EmailTemplateBuilder.BuildWelcomeEmail(user.FullName, isGoogleAccount: false);
+        _ = email.TrySendAsync(user.Email, "Chào mừng bạn đến với GameVault", welcomeBody, CancellationToken.None);
 
         return await BuildAuthResponse(user, ct);
     }
@@ -303,25 +280,15 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         var resetToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32))[..8];
         var tokenEntity = await IssueVerificationTokenAsync(user.Email, AuthTokenPurpose.PasswordReset, resetToken, TimeSpan.FromMinutes(15), ct);
 
-        var (sent, _) = await email.TrySendAsync(user.Email, "Đặt lại mật khẩu GameVault / Reset Your GameVault Password", $"""
-            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-              <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 32px 24px; text-align: center;">
-                <h1 style="color: #fff; margin: 0; font-size: 28px;">GameVault</h1>
-                <p style="color: #b5bfd6; margin: 8px 0 0;">Đặt lại mật khẩu</p>
-              </div>
-              <div style="padding: 32px 24px;">
-                <h2 style="color: #ffffff; margin: 0 0 16px;">Xin chào {user.FullName},</h2>
-                <p>Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn.</p>
-                <p>Nếu bạn không yêu cầu điều này, vui lòng bỏ qua email này.</p>
-                <p style="margin: 24px 0; text-align: center;">
-                  <span style="display: inline-block; background: #121521; border: 1px solid #3f4868; color: #fff; padding: 14px 32px; border-radius: 8px; font-size: 16px; font-weight: bold; letter-spacing: 2px;">{resetToken}</span>
-                </p>
-                <p style="color: #888; font-size: 13px; text-align: center;">Mã xác nhận có hiệu lực trong 15 phút (tối đa 5 lần nhập sai).</p>
-                <hr style="border: none; border-top: 1px solid #333; margin: 24px 0;" />
-                <p style="color: #888; font-size: 13px;">We received a request to reset your password. If you didn't make this request, please ignore this email.</p>
-              </div>
-            </div>
-            """, ct);
+        var resetBody = EmailTemplateBuilder.BuildSecurityCodeEmail(
+            categoryLabel: "KHÔI PHỤC MẬT KHẨU",
+            fullName: user.FullName,
+            introParagraph: "Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản GameVault của bạn. Vui lòng nhập mã xác nhận bên dưới để thiết lập mật khẩu mới.",
+            codeLabel: "Mã xác nhận đặt lại mật khẩu",
+            code: resetToken,
+            validityNote: "Mã có hiệu lực trong vòng 15 phút và tối đa 5 lần nhập sai.");
+
+        var (sent, _) = await email.TrySendAsync(user.Email, "GameVault - Mã xác nhận đặt lại mật khẩu", resetBody, ct);
 
         if (!sent)
         {
@@ -437,19 +404,8 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
             db.Users.Add(user);
             await db.SaveChangesAsync(ct);
 
-            _ = email.TrySendAsync(user.Email, "Chào mừng bạn đến với GameVault! / Welcome to GameVault!", $"""
-                <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                  <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 32px 24px; text-align: center;">
-                    <h1 style="color: #fff; margin: 0; font-size: 28px;">GameVault</h1>
-                    <p style="color: #b5bfd6; margin: 8px 0 0;">Nền tảng game hàng đầu</p>
-                  </div>
-                  <div style="padding: 32px 24px;">
-                    <h2 style="color: #ffffff; margin: 0 0 16px;">Xin chào {user.FullName}!</h2>
-                    <p>Chào mừng bạn đã đăng ký tài khoản GameVault thành công bằng liên kết Google!</p>
-                    <p>Bạn có thể bắt đầu khám phá kho game phong phú, chơi thử các bản demo WebGL ngay trên trình duyệt và mua game yêu thích.</p>
-                  </div>
-                </div>
-                """, ct);
+            var welcomeBody = EmailTemplateBuilder.BuildWelcomeEmail(user.FullName, isGoogleAccount: true);
+            _ = email.TrySendAsync(user.Email, "Chào mừng bạn đến với GameVault", welcomeBody, CancellationToken.None);
         }
         else
         {
@@ -505,23 +461,15 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
         var tokenEntity = await IssueVerificationTokenAsync(user.Email, AuthTokenPurpose.EmailVerification, otpCode, TimeSpan.FromMinutes(10), ct);
 
-        var htmlBody = $"""
-            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-              <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
-                <h1 style="color: #fff; margin: 0; font-size: 26px;">GameVault</h1>
-                <p style="color: #b5bfd6; margin: 8px 0 0;">Xác thực tài khoản / Email Verification</p>
-              </div>
-              <div style="padding: 32px 24px;">
-                <p>Xin chào {user.FullName}, mã OTP xác thực email GameVault của bạn là:</p>
-                <div style="background: #121521; border: 1px solid #3f4868; padding: 18px; border-radius: 8px; text-align: center; margin: 20px 0;">
-                  <span style="font-size: 30px; font-weight: bold; letter-spacing: 8px; color: #ffffff;">{otpCode}</span>
-                </div>
-                <p style="color: #aaa; font-size: 13px;">Mã có hiệu lực trong vòng 10 phút (tối đa 5 lần nhập sai).</p>
-              </div>
-            </div>
-            """;
+        var htmlBody = EmailTemplateBuilder.BuildSecurityCodeEmail(
+            categoryLabel: "XÁC THỰC TÀI KHOẢN",
+            fullName: user.FullName,
+            introParagraph: "Vui lòng nhập mã xác thực bên dưới để kích hoạt địa chỉ email cho tài khoản GameVault của bạn.",
+            codeLabel: "Mã xác thực email",
+            code: otpCode,
+            validityNote: "Mã có hiệu lực trong vòng 10 phút và tối đa 5 lần nhập sai.");
 
-        var (sent, sendError) = await email.TrySendAsync(user.Email, "Mã xác thực email GameVault / Email Verification OTP", htmlBody, ct);
+        var (sent, sendError) = await email.TrySendAsync(user.Email, "GameVault - Mã xác thực địa chỉ email", htmlBody, ct);
         if (!sent)
         {
             tokenEntity.IsUsed = true;

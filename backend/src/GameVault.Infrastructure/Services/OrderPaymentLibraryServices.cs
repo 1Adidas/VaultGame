@@ -122,28 +122,18 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct)
             ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
 
-        var gameListHtml = string.Join("", order.Items.Select(i =>
-            $"<tr><td style='padding:8px 12px;border-bottom:1px solid #333;'>{i.Game?.Title ?? "Game"}</td><td style='padding:8px 12px;border-bottom:1px solid #333;text-align:right;'>{i.LineTotal:N0} VND</td></tr>"
-        ));
+        var receiptBody = EmailTemplateBuilder.BuildReceiptEmail(
+            categoryLabel: "HÓA ĐƠN ĐIỆN TỬ",
+            fullName: user.FullName,
+            introParagraph: $"Đây là bản sao hóa đơn điện tử cho đơn hàng #{order.OrderCode} của bạn.",
+            orderCode: order.OrderCode,
+            issuedAtUtc: order.CompletedAt ?? order.CreatedAt,
+            items: order.Items.Select(i => (i.Game?.Title ?? "Trò chơi", i.LineTotal)),
+            totalAmount: order.TotalAmount,
+            currency: order.Currency,
+            closingParagraph: "Bản quyền trò chơi đã có sẵn trong Thư viện của bạn. Bạn có thể cài đặt và khởi chạy qua GameVault Launcher.");
 
-        await email.SendAsync(user.Email, $"Gửi lại xác nhận đơn hàng {order.OrderCode} / Resend Order Receipt", $"""
-            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-              <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 32px 24px; text-align: center;">
-                <h1 style="color: #fff; margin: 0; font-size: 28px;">GameVault</h1>
-                <p style="color: #b5bfd6; margin: 8px 0 0;">Gửi lại hóa đơn thanh toán / Resent Receipt</p>
-              </div>
-              <div style="padding: 32px 24px;">
-                <h2 style="color: #ffffff; margin: 0 0 16px;">Xin chào {user.FullName},</h2>
-                <p>Đây là hóa đơn gửi lại cho đơn hàng <strong>#{order.OrderCode}</strong> của bạn.</p>
-                <table style="width:100%;border-collapse:collapse;margin:16px 0;">
-                  <thead><tr style="border-bottom:2px solid #3f4868;"><th style="padding:8px 12px;text-align:left;color:#cbd5e1;">Game</th><th style="padding:8px 12px;text-align:right;color:#cbd5e1;">Giá</th></tr></thead>
-                  <tbody>{gameListHtml}</tbody>
-                  <tfoot><tr><td style="padding:12px;font-weight:bold;color:#ffffff;">Tổng cộng</td><td style="padding:12px;text-align:right;font-weight:bold;color:#ffffff;font-size:18px;">{order.TotalAmount:N0} VND</td></tr></tfoot>
-                </table>
-                <p>Trò chơi đã có sẵn trong thư viện của bạn. Chúc bạn chơi game vui vẻ!</p>
-              </div>
-            </div>
-            """, ct);
+        await email.SendAsync(user.Email, $"GameVault - Hóa đơn điện tử đơn hàng #{order.OrderCode}", receiptBody, ct);
     }
 
     public async Task RequestCancellationAsync(Guid userId, Guid orderId, RequestCancellationRequest request, CancellationToken ct = default)
@@ -743,30 +733,22 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
                     .Where(g => itemGameIds.Contains(g.Id))
                     .ToDictionaryAsync(g => g.Id, g => g.Title, ct);
 
-                var gameListHtml = string.Join("", order.Items.Select(i =>
-                {
-                    var title = i.Game?.Title ?? (gamesDict.TryGetValue(i.GameId, out var t) ? t : "Game");
-                    return $"<tr><td style='padding:8px 12px;border-bottom:1px solid #333;'>{title}</td><td style='padding:8px 12px;border-bottom:1px solid #333;text-align:right;'>{i.LineTotal:N0} VND</td></tr>";
-                }));
+                var receiptItems = order.Items.Select(i => (
+                    Title: i.Game?.Title ?? (gamesDict.TryGetValue(i.GameId, out var t) ? t : "Trò chơi"),
+                    LineTotal: i.LineTotal));
 
-                _ = email.TrySendAsync(user.Email, $"Xác nhận đơn hàng {order.OrderCode} / Order Confirmation", $"""
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 32px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0; font-size: 28px;">GameVault</h1>
-                        <p style="color: #b5bfd6; margin: 8px 0 0;">Thanh toán thành công!</p>
-                      </div>
-                      <div style="padding: 32px 24px;">
-                        <h2 style="color: #ffffff; margin: 0 0 16px;">Xin chào {user.FullName},</h2>
-                        <p>Đơn hàng <strong>#{order.OrderCode}</strong> của bạn đã được thanh toán thành công!</p>
-                        <table style="width:100%;border-collapse:collapse;margin:16px 0;">
-                          <thead><tr style="border-bottom:2px solid #3f4868;"><th style="padding:8px 12px;text-align:left;color:#cbd5e1;">Game</th><th style="padding:8px 12px;text-align:right;color:#cbd5e1;">Giá</th></tr></thead>
-                          <tbody>{gameListHtml}</tbody>
-                          <tfoot><tr><td style="padding:12px;font-weight:bold;color:#ffffff;">Tổng cộng</td><td style="padding:12px;text-align:right;font-weight:bold;color:#ffffff;font-size:18px;">{order.TotalAmount:N0} VND</td></tr></tfoot>
-                        </table>
-                        <p>Trò chơi đã được thêm vào thư viện của bạn. Chúc bạn chơi game vui vẻ!</p>
-                      </div>
-                    </div>
-                    """, CancellationToken.None);
+                var receiptBody = EmailTemplateBuilder.BuildReceiptEmail(
+                    categoryLabel: "XÁC NHẬN THANH TOÁN",
+                    fullName: user.FullName,
+                    introParagraph: $"Cảm ơn bạn đã giao dịch tại GameVault. Đơn hàng #{order.OrderCode} đã được thanh toán thành công.",
+                    orderCode: order.OrderCode,
+                    issuedAtUtc: order.CompletedAt ?? DateTime.UtcNow,
+                    items: receiptItems,
+                    totalAmount: order.TotalAmount,
+                    currency: order.Currency,
+                    closingParagraph: "Bản quyền trò chơi đã được kích hoạt vào Thư viện của bạn. Vui lòng giữ email này để làm chứng từ giao dịch khi cần đối soát.");
+
+                _ = email.TrySendAsync(user.Email, $"GameVault - Xác nhận thanh toán đơn hàng #{order.OrderCode}", receiptBody, CancellationToken.None);
             }
         }
         catch (Exception ex)

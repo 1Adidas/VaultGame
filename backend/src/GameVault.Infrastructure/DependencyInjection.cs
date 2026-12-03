@@ -42,7 +42,7 @@ public static class DependencyInjection
         services.AddScoped<IAdminService, AdminService>();
         services.AddScoped<IGoogleDriveService, GoogleDriveService>();
         services.AddScoped<INotificationService, NotificationService>();
-        services.AddSingleton<IEmailService, ResendEmailService>();
+        services.AddSingleton<IEmailService, SmtpEmailService>();
         services.AddSingleton<SePaySimulatorService>();
 
         return services;

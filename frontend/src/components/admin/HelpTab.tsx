@@ -132,7 +132,7 @@ export default function HelpTab() {
               </li>
               <li>
                 <strong className="text-zinc-200">{locale === "vi" ? "Duyệt Hủy & Thu hồi giấy phép:" : "Approve & Revoke License:"}</strong>{" "}
-                {locale === "vi" ? "Bấm nút 'Duyệt Hủy' để xác nhận. Hệ thống sẽ tự động thu hồi game trong Thư viện của khách hàng và gửi email thông báo qua Resend API." : "Clicking 'Approve' revokes the game from the user library and sends an email notification via Resend."}
+                {locale === "vi" ? "Bấm nút 'Duyệt Hủy' để xác nhận. Hệ thống sẽ tự động thu hồi game trong Thư viện của khách hàng và gửi email thông báo qua Email SMTP." : "Clicking 'Approve' revokes the game from the user library and sends an email notification via SMTP Email."}
               </li>
             </ul>
             <div className="p-2.5 rounded-lg bg-zinc-950/60 border border-white/5 text-[11px] text-zinc-400">
