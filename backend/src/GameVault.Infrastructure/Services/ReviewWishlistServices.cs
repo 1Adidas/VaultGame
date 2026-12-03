@@ -28,6 +28,22 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
     public async Task<ReviewDto> CreateAsync(Guid gameId, Guid userId, CreateReviewRequest request, CancellationToken ct = default)
     {
         var game = await db.Games.FindAsync([gameId], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
+        if (game.Status != GameStatus.Published || game.IsDistributionRevoked)
+            throw new AppException("GAME_UNAVAILABLE", "Trò chơi hiện không nhận đánh giá mới.", 400);
+
+        if (string.IsNullOrWhiteSpace(request.Comment))
+            throw new AppException("REVIEW_EMPTY", "Vui lòng nhập nội dung đánh giá.", 400);
+
+        if (request.Rating.HasValue && (request.Rating.Value < 1 || request.Rating.Value > 5))
+            throw new AppException("INVALID_RATING", "Số sao đánh giá phải từ 1 đến 5.", 400);
+
+        if (request.ParentId.HasValue)
+        {
+            var parentExists = await db.Reviews.AnyAsync(r => r.Id == request.ParentId.Value && r.GameId == gameId, ct);
+            if (!parentExists)
+                throw new AppException("PARENT_REVIEW_INVALID", "Bình luận gốc không hợp lệ hoặc không thuộc trò chơi này.", 400);
+        }
+
         var verified = await db.UserGames.AnyAsync(ug => ug.UserId == userId && ug.GameId == gameId, ct);
         var isAdmin = await db.UserRoles.AnyAsync(ur => ur.UserId == userId && ur.Role.Name == RoleNames.Admin, ct);
 
@@ -53,7 +69,7 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
         var review = new Review
         {
             GameId = gameId, UserId = userId, Rating = effectiveRating,
-            Title = request.Title, Comment = (request.Comment ?? "").Trim(),
+            Title = request.Title?.Trim(), Comment = request.Comment.Trim(),
             IsVerifiedPurchase = verified, IsApproved = true,
             ParentId = request.ParentId
         };
@@ -128,6 +144,11 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
     {
         var review = await db.Reviews.FindAsync([reviewId], ct) ?? throw new AppException("REVIEW_NOT_FOUND", "Review not found", 404);
         if (review.UserId != userId) throw new AppException("FORBIDDEN", "Not allowed", 403);
+        if (string.IsNullOrWhiteSpace(request.Comment))
+            throw new AppException("REVIEW_EMPTY", "Vui lòng nhập nội dung đánh giá.", 400);
+        if (request.Rating.HasValue && (request.Rating.Value < 1 || request.Rating.Value > 5))
+            throw new AppException("INVALID_RATING", "Số sao đánh giá phải từ 1 đến 5.", 400);
+
         var isAdmin = await db.UserRoles.AnyAsync(ur => ur.UserId == userId && ur.Role.Name == RoleNames.Admin, ct);
 
         if (review.ParentId.HasValue || isAdmin)
@@ -143,7 +164,7 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
             review.Rating = request.Rating;
         }
 
-        review.Comment = (request.Comment ?? "").Trim();
+        review.Comment = request.Comment.Trim();
         review.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct);
@@ -205,6 +226,11 @@ public class WishlistService(AppDbContext db) : IWishlistService
 
     public async Task AddAsync(Guid userId, Guid gameId, CancellationToken ct = default)
     {
+        var game = await db.Games.AsNoTracking().FirstOrDefaultAsync(g => g.Id == gameId, ct)
+            ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
+        if (game.Status != GameStatus.Published || game.IsDistributionRevoked)
+            throw new AppException("GAME_UNAVAILABLE", "Trò chơi hiện không thể thêm vào danh sách ước.", 400);
+
         if (await db.Wishlists.AnyAsync(w => w.UserId == userId && w.GameId == gameId, ct)) return;
         db.Wishlists.Add(new Wishlist { UserId = userId, GameId = gameId });
         await db.SaveChangesAsync(ct);

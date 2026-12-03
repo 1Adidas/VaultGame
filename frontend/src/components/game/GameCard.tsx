@@ -20,6 +20,8 @@ export interface GameListItem {
   primaryImageUrl?: string;
   categoryName: string;
   hasDemo?: boolean;
+  downloadCount?: number;
+  purchaseCount?: number;
 }
 
 export function GameCard({ game }: { game: GameListItem }) {
@@ -125,6 +127,11 @@ export function GameCard({ game }: { game: GameListItem }) {
                 </span>
               )}
             </div>
+            {(typeof game.purchaseCount === "number" && game.purchaseCount > 0) && (
+              <span className="text-[11px] font-medium text-zinc-400">
+                {game.purchaseCount} {isVi ? "đã mua" : isZh ? "已购" : "sold"}
+              </span>
+            )}
           </div>
         </div>
 

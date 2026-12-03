@@ -60,8 +60,8 @@ export default function AnalyticsTab() {
   }
 
   const a = analytics ?? {
-    selectedPeriod: { revenue: 0, orders: 0, downloads: 0, registrations: 0, demoPlays: 0 },
-    previousPeriod: { revenue: 0, orders: 0, downloads: 0, registrations: 0, demoPlays: 0 },
+    selectedPeriod: { revenue: 0, orders: 0, downloads: 0, registrations: 0, demoPlays: 0, grossPurchases: 0, netPurchases: 0, freeClaims: 0 },
+    previousPeriod: { revenue: 0, orders: 0, downloads: 0, registrations: 0, demoPlays: 0, grossPurchases: 0, netPurchases: 0, freeClaims: 0 },
     dailyTrend: [],
     weeklyTrend: [],
     monthlyTrend: [],
@@ -164,7 +164,7 @@ export default function AnalyticsTab() {
       </div>
 
       {/* Metric Cards grid */}
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         {/* Doanh Thu Card */}
         <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur rounded-2xl relative overflow-hidden flex flex-col justify-between h-40 shadow-xl">
           <div className="flex justify-between items-start">
@@ -185,6 +185,24 @@ export default function AnalyticsTab() {
               <span className="text-zinc-500 text-[10px]">
                 {locale === "vi" ? "so với kỳ trước" : "vs previous period"}
               </span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Mua Trả Phí & Nhận Miễn Phí Card */}
+        <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur rounded-2xl relative overflow-hidden flex flex-col justify-between h-40 shadow-xl">
+          <div className="flex justify-between items-start">
+            <span className="text-zinc-400 text-xs font-bold uppercase tracking-wider">{locale === "vi" ? "Mua Trả Phí (Net)" : "Paid Purchases (Net)"}</span>
+            <span className="p-2 bg-white/5 text-zinc-400 rounded-lg"><ShoppingBag className="size-4" /></span>
+          </div>
+          <div className="mt-2 space-y-1">
+            <div className="flex justify-between items-baseline">
+              <span className="text-[26px] font-black text-white tracking-tight">{(a.selectedPeriod.netPurchases ?? 0).toLocaleString()}</span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-1">
+              <span>Gross: <strong className="text-zinc-200">{a.selectedPeriod.grossPurchases ?? 0}</strong></span>
+              <span className="text-zinc-600">•</span>
+              <span>Free: <strong className="text-sky-400">{a.selectedPeriod.freeClaims ?? 0}</strong></span>
             </div>
           </div>
         </Card>
@@ -274,6 +292,7 @@ export default function AnalyticsTab() {
               <tr className="border-b border-white/5 text-zinc-500 font-semibold uppercase tracking-wider">
                 <th className="py-3 px-2">{locale === "vi" ? "Thời gian" : "Time period"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Doanh thu" : "Revenue"}</th>
+                <th className="py-3 px-2 text-right">{locale === "vi" ? "Lượt mua" : "Purchases"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Lượt tải" : "Downloads"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Chơi thử" : "Demo Plays"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Đăng ký mới" : "Registrations"}</th>
@@ -282,7 +301,7 @@ export default function AnalyticsTab() {
             <tbody className="divide-y divide-white/5 font-medium">
               {trendData.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-zinc-600 italic">
+                  <td colSpan={6} className="py-8 text-center text-zinc-600 italic">
                     {locale === "vi" ? "Không có dữ liệu xu hướng trong khoảng thời gian này" : "No trend data available for this range"}
                   </td>
                 </tr>
@@ -303,6 +322,7 @@ export default function AnalyticsTab() {
                           </div>
                         </div>
                       </td>
+                      <td className="py-3 px-2 text-right text-emerald-300 font-mono">{pt.purchases ?? 0}</td>
                       <td className="py-3 px-2 text-right">
                         <div className="flex flex-col items-end gap-1">
                           <span className="text-zinc-300">{pt.downloads}</span>
@@ -489,6 +509,9 @@ export default function AnalyticsTab() {
                 <th className="py-3 px-2">{locale === "vi" ? "Tựa Game" : "Game Title"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Giá gốc" : "Base Price"}</th>
                 <th className="py-3 px-2 text-center">{locale === "vi" ? "Trạng thái" : "Status"}</th>
+                <th className="py-3 px-2 text-right">{locale === "vi" ? "Mua (Net/Gross)" : "Paid (Net/Gross)"}</th>
+                <th className="py-3 px-2 text-right">{locale === "vi" ? "Nhận Free" : "Free"}</th>
+                <th className="py-3 px-2 text-right">{locale === "vi" ? "Sở hữu" : "Owners"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Lượt tải" : "Downloads"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Lượt chơi thử" : "Demo Plays"}</th>
                 <th className="py-3 px-2 text-right">{locale === "vi" ? "Yêu thích" : "Wishlist"}</th>
@@ -499,7 +522,7 @@ export default function AnalyticsTab() {
             <tbody className="divide-y divide-white/5 font-medium">
               {a.gameStats.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-zinc-500 italic">
+                  <td colSpan={11} className="py-6 text-center text-zinc-500 italic">
                     {locale === "vi" ? "Chưa có dữ liệu trò chơi" : "No game data available"}
                   </td>
                 </tr>
@@ -517,6 +540,9 @@ export default function AnalyticsTab() {
                           {g.status}
                         </span>
                       </td>
+                      <td className="py-3 px-2 text-right font-mono text-emerald-300">{g.netPurchases ?? 0} / {g.grossPurchases ?? 0}</td>
+                      <td className="py-3 px-2 text-right font-mono text-sky-400">{g.freeClaims ?? 0}</td>
+                      <td className="py-3 px-2 text-right font-mono text-zinc-200">{g.ownershipCount ?? 0}</td>
                       <td className="py-3 px-2 text-right font-mono">{g.downloads.toLocaleString()}</td>
                       <td className="py-3 px-2 text-right font-mono text-zinc-300">{g.demoPlays.toLocaleString()}</td>
                       <td className="py-3 px-2 text-right font-mono text-zinc-350">{g.wishlistCount.toLocaleString()}</td>

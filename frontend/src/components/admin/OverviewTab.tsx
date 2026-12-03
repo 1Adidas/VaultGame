@@ -74,49 +74,19 @@ export default function OverviewTab() {
     }
   };
 
-  const handleResetData = async () => {
-    const confirmMsg = locale === "vi"
-      ? "CẢNH BÁO: Hành động này sẽ xóa toàn bộ trò chơi, đơn hàng, nhận xét, lượt tải... trên hệ thống. Bạn có thực sự muốn tiếp tục?"
-      : "WARNING: This will wipe all game data, orders, reviews, downloads, etc. Do you want to continue?";
-
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      await api.post("/admin/reset-data");
-      alert(locale === "vi" ? "Đã đặt lại dữ liệu thành công!" : "Data reset successful!");
-      refetchStats();
-    } catch (error) {
-      console.error(error);
-      alert("Failed to reset data.");
-    }
-  };
-
-  const handleResetDemoPlays = async () => {
-    const confirmMsg = locale === "vi"
-      ? "CẢNH BÁO: Hành động này sẽ xóa toàn bộ lịch sử chơi thử và đặt số lượt chơi thử của tất cả game về 0. Bạn có muốn tiếp tục?"
-      : "WARNING: This will delete all demo play history and reset the demo play count of all games to 0. Do you want to continue?";
-
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      await api.post("/admin/reset-demo-plays");
-      alert(locale === "vi" ? "Đã xóa toàn bộ lượt chơi thử thành công!" : "Demo plays reset successfully!");
-      refetchStats();
-    } catch (error) {
-      console.error(error);
-      alert("Failed to reset demo plays.");
-    }
-  };
-
   if (isLoading) return <p className="text-zinc-500">Đang tải dữ liệu thống kê...</p>;
 
   const s = stats as any;
+  const pendingLate = s.pendingLatePayments ?? 0;
+  const pendingRefunds = s.pendingRefunds ?? 0;
   const cards = [
     { label: "Tổng Doanh Thu", value: formatPrice(s.totalRevenue ?? 0), color: "text-violet-400" },
+    { label: "Lượt Mua Trả Phí", value: s.totalPurchases ?? 0, color: "text-emerald-400" },
+    { label: "Lượt Nhận Miễn Phí", value: s.totalFreeClaims ?? 0, color: "text-sky-400" },
     { label: "Đơn Hàng Hoàn Tất", value: s.totalOrders ?? 0, color: "text-green-400" },
+    { label: "Lượt Tải Hợp Lệ", value: s.totalDownloads ?? 0, color: "text-teal-400" },
+    { label: "Chờ Đối Soát / Hoàn Tiền", value: `${pendingLate} trễ · ${pendingRefunds} hoàn`, color: pendingLate + pendingRefunds > 0 ? "text-amber-400" : "text-zinc-300" },
     { label: "Người Dùng Đăng Ký", value: s.totalUsers ?? 0, color: "text-blue-400" },
-    { label: "Trò Chơi Đã Đăng", value: s.totalGames ?? 0, color: "text-amber-400" },
-    { label: "Lượt Tải Game", value: s.totalDownloads ?? 0, color: "text-emerald-400" },
     { label: "Lượt Chơi Thử WebGL", value: s.totalDemoPlays ?? 0, color: "text-pink-400" },
   ];
 
@@ -127,15 +97,15 @@ export default function OverviewTab() {
           Tổng Quan Bảng Điều Khiển
         </h1>
         <p className="text-sm text-zinc-400 mt-1">
-          Thống kê thời gian thực toàn bộ hoạt động của cửa hàng GameVault.
+          Thống kê thời gian thực toàn bộ hoạt động của cửa hàng GameVault ({s.totalGames ?? 0} trò chơi).
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((c, i) => (
           <Card key={i} className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur flex flex-col justify-between h-32">
             <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider">{c.label}</span>
-            <span className={`text-3xl font-bold ${c.color} mt-2`}>{c.value}</span>
+            <span className={`text-2xl font-bold ${c.color} mt-2`}>{c.value}</span>
           </Card>
         ))}
       </div>
@@ -143,12 +113,14 @@ export default function OverviewTab() {
       {/* Top Games & Actions */}
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2 p-6 bg-zinc-900/40 border-white/5 backdrop-blur">
-          <h3 className="text-lg font-bold text-white mb-4">Top Trò Chơi Tải Nhiều Nhất</h3>
+          <h3 className="text-lg font-bold text-white mb-4">Top Trò Chơi Nổi Bật</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm text-zinc-400">
               <thead>
                 <tr className="border-b border-white/5 text-zinc-500 font-semibold">
                   <th className="py-2">Tên Trò Chơi</th>
+                  <th className="py-2 text-right">Lượt Mua</th>
+                  <th className="py-2 text-right">Doanh Thu</th>
                   <th className="py-2 text-right">Lượt Tải Về</th>
                 </tr>
               </thead>
@@ -156,7 +128,9 @@ export default function OverviewTab() {
                 {(s.topGames ?? []).map((game: any) => (
                   <tr key={game.id} className="hover:text-white transition">
                     <td className="py-3 font-medium text-zinc-200">{game.title}</td>
-                    <td className="py-3 text-right">{game.downloadCount}</td>
+                    <td className="py-3 text-right text-zinc-300">{game.purchaseCount ?? 0}</td>
+                    <td className="py-3 text-right font-mono text-emerald-400">{formatPrice(game.revenue ?? 0)}</td>
+                    <td className="py-3 text-right">{game.downloadCount ?? 0}</td>
                   </tr>
                 ))}
               </tbody>
@@ -164,14 +138,14 @@ export default function OverviewTab() {
           </div>
         </Card>
 
-        {/* Dangerous & System Operations */}
+        {/* System Operations */}
         <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur flex flex-col justify-between">
           <div>
             <h3 className="text-base font-semibold text-white tracking-tight">
-              Thao tác hệ thống & đồng bộ
+              Đồng bộ lưu trữ media
             </h3>
             <p className="text-xs text-zinc-400 leading-relaxed mt-1">
-              Đồng bộ hóa các tệp media giữa máy chủ cục bộ và Google Drive, hoặc khôi phục dữ liệu ban đầu.
+              Đồng bộ hóa các tệp media giữa máy chủ cục bộ và Google Drive (bộ cài được lưu bảo mật ngoài vùng công khai).
             </p>
           </div>
           <div className="space-y-2.5 mt-5">
@@ -188,18 +162,6 @@ export default function OverviewTab() {
               className="w-full py-2.5 px-4 rounded-xl text-xs font-medium text-white bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-40 border border-white/[0.08] transition active:scale-[0.98] cursor-pointer"
             >
               {isSyncingFromDrive ? "Đang tải xuống..." : "Đồng bộ Google Drive về máy chủ"}
-            </button>
-            <button
-              onClick={handleResetDemoPlays}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-medium text-zinc-400 hover:text-orange-300 hover:bg-orange-500/10 border border-white/[0.04] hover:border-orange-500/20 transition active:scale-[0.98] cursor-pointer"
-            >
-              Xóa lịch sử chơi thử WebGL
-            </button>
-            <button
-              onClick={handleResetData}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-medium text-zinc-400 hover:text-red-300 hover:bg-red-500/10 border border-white/[0.04] hover:border-red-500/20 transition active:scale-[0.98] cursor-pointer"
-            >
-              Khôi phục dữ liệu trò chơi ban đầu
             </button>
           </div>
         </Card>

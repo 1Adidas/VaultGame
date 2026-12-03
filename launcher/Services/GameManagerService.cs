@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.RegularExpressions;
 using GameVault.Launcher.Models;
@@ -15,7 +16,6 @@ public class GameManagerService
     private readonly DrmShieldService _drmShield;
     private readonly HttpClient _downloadClient;
     private readonly ConcurrentDictionary<Guid, (Process Process, string ExecutablePath)> _runningGames = new();
-    public const string DRM_AUTH_ARGUMENT = "--gv-auth-key=GameVaultSecret2026";
 
     public GameManagerService(StorageService storageService)
     {
@@ -152,14 +152,34 @@ public class GameManagerService
         }
     }
 
-    private async Task<HttpResponseMessage> SendDownloadRequestAsync(string resolvedUrl, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendDownloadRequestAsync(string resolvedUrl, string? backendBaseUrl, string? bearerAccessToken, CancellationToken ct)
     {
-        var response = await _downloadClient.GetAsync(resolvedUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var req = new HttpRequestMessage(HttpMethod.Get, resolvedUrl);
+        if (!string.IsNullOrWhiteSpace(bearerAccessToken) &&
+            !string.IsNullOrWhiteSpace(backendBaseUrl) &&
+            Uri.TryCreate(resolvedUrl, UriKind.Absolute, out var dlUri) &&
+            Uri.TryCreate(backendBaseUrl, UriKind.Absolute, out var apiUri) &&
+            string.Equals(dlUri.Authority, apiUri.Authority, StringComparison.OrdinalIgnoreCase))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerAccessToken);
+        }
+
+        var response = await _downloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
         {
             var code = (int)response.StatusCode;
             var reason = response.ReasonPhrase;
+            string body = string.Empty;
+            try { body = await response.Content.ReadAsStringAsync(ct); } catch { }
             response.Dispose();
+            if (body.Contains("AUTH_INACTIVE", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AccountLockedException("Tài khoản của bạn đã bị khóa.");
+            }
+            if (code == 401)
+            {
+                throw new ApiSessionExpiredException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+            }
             throw new HttpRequestException($"Máy chủ trả về lỗi HTTP {code} ({reason}) khi tải tệp game.");
         }
 
@@ -247,7 +267,8 @@ public class GameManagerService
         string backendBaseUrl,
         string? targetInstallFolder,
         IProgress<(double progressPercent, string statusText)> progress,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? bearerAccessToken = null)
     {
         // 1. Resolve full download URL
         var resolvedUrl = ResolveDownloadUrl(downloadUrl, backendBaseUrl);
@@ -291,7 +312,7 @@ public class GameManagerService
         try
         {
             // 2. Stream download with throttled progress tracking (0% -> 90%)
-            using (var response = await SendDownloadRequestAsync(resolvedUrl, ct))
+            using (var response = await SendDownloadRequestAsync(resolvedUrl, backendBaseUrl, bearerAccessToken, ct))
             {
                 var totalBytes = response.Content.Headers.ContentLength ?? -1L;
                 await using var contentStream = await response.Content.ReadAsStreamAsync(ct);
@@ -489,7 +510,7 @@ public class GameManagerService
         }
     }
 
-    public Process LaunchGame(InstalledGameMetadata metadata, string? gameTitle = null)
+    public Process LaunchGame(InstalledGameMetadata metadata, string? gameTitle = null, string? launchToken = null)
     {
         if (!File.Exists(metadata.ExecutablePath) && !_drmShield.HasEncryptedPayload(metadata.ExecutablePath))
         {
@@ -523,11 +544,14 @@ public class GameManagerService
 
         try
         {
-            // DRM Protection: Pass secret token so DRM-aware games also verify Launcher origin
+            var launchArgs = string.IsNullOrWhiteSpace(launchToken)
+                ? string.Empty
+                : $"--gv-launch-token={launchToken} --gv-game-id={metadata.GameId}";
+
             var psi = new ProcessStartInfo
             {
                 FileName = metadata.ExecutablePath,
-                Arguments = DRM_AUTH_ARGUMENT,
+                Arguments = launchArgs,
                 WorkingDirectory = Path.GetDirectoryName(metadata.ExecutablePath) ?? string.Empty,
                 UseShellExecute = !isExe
             };
@@ -617,12 +641,12 @@ echo.
 echo Dang kiem tra xac thuc ban quyen tu Launcher...
 
 set ""ARG1=%~1""
-if not ""%ARG1%""==""{DRM_AUTH_ARGUMENT}"" (
+if ""%ARG1%""=="""" (
     echo.
     echo [CANH BAO BAO MAT DRM]
     echo ----------------------------------------------------
     echo Tro choi nay bat buoc phai duoc khoi chay thong qua
-    echo ung dung GameVault Launcher!
+    echo ung dung GameVault Launcher voi phien xac thuc hop le!
     echo Vui long mo Launcher va bam 'Choi ngay'.
     echo ----------------------------------------------------
     echo.

@@ -38,6 +38,7 @@ public static class DependencyInjection
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<ILibraryService, LibraryService>();
         services.AddScoped<IAiService, AiService>();
+        services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IAdminService, AdminService>();
         services.AddScoped<IGoogleDriveService, GoogleDriveService>();
         services.AddScoped<INotificationService, NotificationService>();
@@ -71,7 +72,40 @@ public static class DependencyInjection
             await AddColumnIfNotExistsAsync(conn, "Users", "IsPurchaseHistoryPublic", "TINYINT(1) NOT NULL DEFAULT 0");
             await AddColumnIfNotExistsAsync(conn, "Orders", "CancelReason", "VARCHAR(500) NULL");
             await AddColumnIfNotExistsAsync(conn, "Orders", "AdminNote", "VARCHAR(1000) NULL");
+            await AddColumnIfNotExistsAsync(conn, "Orders", "RefundMethod", "VARCHAR(100) NULL");
+            await AddColumnIfNotExistsAsync(conn, "Orders", "RefundReference", "VARCHAR(150) NULL");
+            await AddColumnIfNotExistsAsync(conn, "Orders", "RefundedAt", "DATETIME(6) NULL");
             await AddColumnIfNotExistsAsync(conn, "DemoPlayHistories", "PlayDurationSeconds", "INT NULL");
+            await AddColumnIfNotExistsAsync(conn, "Users", "TokenVersion", "INT NOT NULL DEFAULT 1");
+            await AddColumnIfNotExistsAsync(conn, "Games", "PurchaseCount", "INT NOT NULL DEFAULT 0");
+            await AddColumnIfNotExistsAsync(conn, "Games", "FreeClaimCount", "INT NOT NULL DEFAULT 0");
+            await AddColumnIfNotExistsAsync(conn, "Games", "IsDistributionRevoked", "TINYINT(1) NOT NULL DEFAULT 0");
+            await AddColumnIfNotExistsAsync(conn, "Games", "RevokeReason", "VARCHAR(500) NULL");
+            await AddColumnIfNotExistsAsync(conn, "UserGames", "Id", "CHAR(36) NULL");
+            await AddColumnIfNotExistsAsync(conn, "UserGames", "IsHidden", "TINYINT(1) NOT NULL DEFAULT 0");
+
+            try
+            {
+                using var fixUgIdCmd = conn.CreateCommand();
+                fixUgIdCmd.CommandText = @"
+                    UPDATE `UserGames` SET `Id` = UUID() WHERE `Id` IS NULL OR `Id` = '';
+                    ALTER TABLE `UserGames` MODIFY COLUMN `Id` CHAR(36) NOT NULL;";
+                await fixUgIdCmd.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { Console.WriteLine($"Failed UserGames.Id backfill: {ex.Message}"); }
+
+            try
+            {
+                using var idxCheck = conn.CreateCommand();
+                idxCheck.CommandText = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'UserGames' AND INDEX_NAME = 'UQ_UserGames_Id';";
+                if (Convert.ToInt32(await idxCheck.ExecuteScalarAsync()) == 0)
+                {
+                    using var addIdx = conn.CreateCommand();
+                    addIdx.CommandText = "ALTER TABLE `UserGames` ADD UNIQUE INDEX `UQ_UserGames_Id` (`Id`);";
+                    await addIdx.ExecuteNonQueryAsync();
+                }
+            }
+            catch (Exception ex) { Console.WriteLine($"Failed adding UQ_UserGames_Id: {ex.Message}"); }
 
             // 2. Modify Reviews.Rating to TINYINT NULL
             using (var cmdRating = conn.CreateCommand())
@@ -141,12 +175,32 @@ public static class DependencyInjection
             try
             {
                 using var alterCmd = conn.CreateCommand();
-                alterCmd.CommandText = "ALTER TABLE `Notifications` ADD CONSTRAINT `CHK_Notifications_Type` CHECK (Type IN ('OrderPaid', 'PaymentFailed', 'ReviewApproved', 'System', 'Promo', 'CancellationRequest', 'CancellationApproved'));";
+                alterCmd.CommandText = "ALTER TABLE `Notifications` ADD CONSTRAINT `CHK_Notifications_Type` CHECK (Type IN ('OrderPaid', 'PaymentFailed', 'ReviewApproved', 'System', 'Promo', 'CancellationRequest', 'CancellationApproved', 'LatePayment', 'RefundCompleted'));";
                 await alterCmd.ExecuteNonQueryAsync();
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Failed updating CHK_Notifications_Type: {ex.Message}");
+            }
+
+            // 3.3. Recreate CHK_Payments_Status to ensure Expired & Refunded are allowed
+            try
+            {
+                using var dropCmd = conn.CreateCommand();
+                dropCmd.CommandText = "ALTER TABLE `Payments` DROP CHECK `CHK_Payments_Status`;";
+                await dropCmd.ExecuteNonQueryAsync();
+            }
+            catch {}
+
+            try
+            {
+                using var alterCmd = conn.CreateCommand();
+                alterCmd.CommandText = "ALTER TABLE `Payments` ADD CONSTRAINT `CHK_Payments_Status` CHECK (Status IN ('Pending', 'Success', 'Failed', 'Expired', 'Refunded'));";
+                await alterCmd.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed updating CHK_Payments_Status: {ex.Message}");
             }
 
             // 4. Drop unique constraint UQ_Reviews_UserId_GameId if it exists
@@ -286,6 +340,219 @@ public static class DependencyInjection
                         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
                     await createCmd.ExecuteNonQueryAsync();
                 }
+            }
+
+            // 11. Create AuthVerificationTokens table
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS `AuthVerificationTokens` (
+                      `Id` CHAR(36) NOT NULL,
+                      `Email` VARCHAR(255) NOT NULL,
+                      `Purpose` VARCHAR(50) NOT NULL,
+                      `CodeHash` VARCHAR(255) NOT NULL,
+                      `ExpiresAt` DATETIME(6) NOT NULL,
+                      `FailedAttempts` INT NOT NULL DEFAULT 0,
+                      `MaxAttempts` INT NOT NULL DEFAULT 5,
+                      `IsUsed` TINYINT(1) NOT NULL DEFAULT 0,
+                      `CreatedAt` DATETIME(6) NOT NULL,
+                      PRIMARY KEY (`Id`),
+                      KEY `IX_AuthVerificationTokens_Email_Purpose` (`Email`, `Purpose`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 12. Create LatePaymentTransactions table
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS `LatePaymentTransactions` (
+                      `Id` CHAR(36) NOT NULL,
+                      `OrderId` CHAR(36) NOT NULL,
+                      `PaymentId` CHAR(36) NULL,
+                      `TransactionId` VARCHAR(255) NOT NULL,
+                      `Amount` DECIMAL(18,2) NOT NULL,
+                      `OrderAmount` DECIMAL(18,2) NOT NULL,
+                      `ProviderPaidAt` DATETIME(6) NOT NULL,
+                      `ReceivedAt` DATETIME(6) NOT NULL,
+                      `Status` VARCHAR(50) NOT NULL,
+                      `Reason` VARCHAR(500) NOT NULL,
+                      `RawPayload` LONGTEXT NULL,
+                      `ReviewedByAdminId` CHAR(36) NULL,
+                      `ReviewedAt` DATETIME(6) NULL,
+                      `AdminNote` VARCHAR(1000) NULL,
+                      PRIMARY KEY (`Id`),
+                      KEY `IX_LatePaymentTransactions_TransactionId` (`TransactionId`),
+                      KEY `IX_LatePaymentTransactions_OrderId_Status` (`OrderId`, `Status`),
+                      CONSTRAINT `FK_LatePaymentTransactions_Orders_OrderId` FOREIGN KEY (`OrderId`) REFERENCES `Orders` (`Id`) ON DELETE CASCADE,
+                      CONSTRAINT `FK_LatePaymentTransactions_Payments_PaymentId` FOREIGN KEY (`PaymentId`) REFERENCES `Payments` (`Id`) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 13. Create OrderCancellationRequests table
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS `OrderCancellationRequests` (
+                      `Id` CHAR(36) NOT NULL,
+                      `OrderId` CHAR(36) NOT NULL,
+                      `UserId` CHAR(36) NOT NULL,
+                      `Reason` VARCHAR(1000) NOT NULL,
+                      `Status` VARCHAR(50) NOT NULL,
+                      `AdminNote` VARCHAR(1000) NULL,
+                      `RefundMethod` VARCHAR(100) NULL,
+                      `RefundReference` VARCHAR(150) NULL,
+                      `ReviewedByAdminId` CHAR(36) NULL,
+                      `ReviewedAt` DATETIME(6) NULL,
+                      `RefundedByAdminId` CHAR(36) NULL,
+                      `RefundedAt` DATETIME(6) NULL,
+                      `CreatedAt` DATETIME(6) NOT NULL,
+                      PRIMARY KEY (`Id`),
+                      KEY `IX_OrderCancellationRequests_OrderId_Status` (`OrderId`, `Status`),
+                      CONSTRAINT `FK_OrderCancellationRequests_Orders_OrderId` FOREIGN KEY (`OrderId`) REFERENCES `Orders` (`Id`) ON DELETE CASCADE,
+                      CONSTRAINT `FK_OrderCancellationRequests_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 14. Create DownloadHistories table
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS `DownloadHistories` (
+                      `Id` CHAR(36) NOT NULL,
+                      `RequestId` CHAR(36) NOT NULL,
+                      `UserId` CHAR(36) NOT NULL,
+                      `GameId` CHAR(36) NOT NULL,
+                      `UserGameId` CHAR(36) NULL,
+                      `DownloadedAt` DATETIME(6) NOT NULL,
+                      `CompletedAt` DATETIME(6) NULL,
+                      `DownloadStatus` VARCHAR(50) NOT NULL,
+                      PRIMARY KEY (`Id`),
+                      UNIQUE KEY `UQ_DownloadHistories_RequestId` (`RequestId`),
+                      KEY `IX_DownloadHistories_GameId_DownloadedAt` (`GameId`, `DownloadedAt`),
+                      KEY `IX_DownloadHistories_UserId_GameId` (`UserId`, `GameId`),
+                      CONSTRAINT `FK_DownloadHistories_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE CASCADE,
+                      CONSTRAINT `FK_DownloadHistories_Games_GameId` FOREIGN KEY (`GameId`) REFERENCES `Games` (`Id`) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 15. Create AdminAuditLogs table
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS `AdminAuditLogs` (
+                      `Id` CHAR(36) NOT NULL,
+                      `AdminUserId` CHAR(36) NULL,
+                      `AdminEmail` VARCHAR(255) NOT NULL,
+                      `Action` VARCHAR(100) NOT NULL,
+                      `TargetEntityType` VARCHAR(100) NOT NULL,
+                      `TargetEntityId` VARCHAR(255) NULL,
+                      `Details` LONGTEXT NULL,
+                      `IpAddress` VARCHAR(100) NULL,
+                      `CreatedAt` DATETIME(6) NOT NULL,
+                      PRIMARY KEY (`Id`),
+                      KEY `IX_AdminAuditLogs_CreatedAt` (`CreatedAt`)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 16. Backfill OrderCancellationRequests for legacy orders
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    INSERT INTO `OrderCancellationRequests` (`Id`, `OrderId`, `UserId`, `Reason`, `Status`, `AdminNote`, `RefundMethod`, `RefundReference`, `ReviewedAt`, `RefundedAt`, `CreatedAt`)
+                    SELECT UUID(), o.`Id`, o.`UserId`, COALESCE(NULLIF(o.`CancelReason`, ''), 'Legacy cancellation request'),
+                           CASE
+                             WHEN o.`Status` = 'CancellationPending' THEN 'Pending'
+                             WHEN o.`Status` = 'CancellationApproved' THEN 'Approved'
+                             ELSE 'Refunded'
+                           END,
+                           o.`AdminNote`, o.`RefundMethod`, o.`RefundReference`,
+                           CASE WHEN o.`Status` IN ('CancellationApproved', 'Refunded') THEN COALESCE(o.`CompletedAt`, o.`CreatedAt`) ELSE NULL END,
+                           o.`RefundedAt`, o.`CreatedAt`
+                    FROM `Orders` o
+                    WHERE o.`Status` IN ('CancellationPending', 'CancellationApproved', 'Refunded')
+                      AND NOT EXISTS (SELECT 1 FROM `OrderCancellationRequests` r WHERE r.`OrderId` = o.`Id`);";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            // 17. Backfill PurchaseCount and FreeClaimCount once if still 0
+            using (var cmdCheck = conn.CreateCommand())
+            {
+                cmdCheck.CommandText = "SELECT COUNT(*) FROM `Games` WHERE `PurchaseCount` > 0 OR `FreeClaimCount` > 0;";
+                if (Convert.ToInt32(await cmdCheck.ExecuteScalarAsync()) == 0)
+                {
+                    using var cmdBackfill = conn.CreateCommand();
+                    cmdBackfill.CommandText = @"
+                        UPDATE `Games` g
+                        SET
+                          g.`PurchaseCount` = COALESCE((
+                            SELECT COUNT(*)
+                            FROM `OrderItems` oi
+                            INNER JOIN `Orders` o ON o.`Id` = oi.`OrderId`
+                            WHERE oi.`GameId` = g.`Id`
+                              AND oi.`LineTotal` > 0
+                              AND o.`Status` IN ('Paid', 'CancellationPending', 'CancellationApproved', 'Refunded')
+                          ), 0),
+                          g.`FreeClaimCount` = COALESCE((
+                            SELECT COUNT(*)
+                            FROM `OrderItems` oi
+                            INNER JOIN `Orders` o ON o.`Id` = oi.`OrderId`
+                            WHERE oi.`GameId` = g.`Id`
+                              AND oi.`LineTotal` = 0
+                              AND o.`Status` = 'Paid'
+                          ), 0);";
+                    await cmdBackfill.ExecuteNonQueryAsync();
+                }
+            }
+
+            // 18. Migrate local installers out of wwwroot/uploads into PrivateStorage
+            try
+            {
+                var uploadsRoot = GoogleDriveService.ResolveLocalUploadsRoot();
+                var privateRoot = GoogleDriveService.ResolvePrivateStorageRoot();
+                var gamesUploadsDir = Path.Combine(uploadsRoot, "games");
+                if (Directory.Exists(gamesUploadsDir))
+                {
+                    foreach (var gameDir in Directory.GetDirectories(gamesUploadsDir))
+                    {
+                        var installerDir = Path.Combine(gameDir, "installer");
+                        if (!Directory.Exists(installerDir)) continue;
+                        var slug = Path.GetFileName(gameDir);
+                        var targetDir = Path.Combine(privateRoot, "games", slug, "installer");
+                        Directory.CreateDirectory(targetDir);
+
+                        foreach (var srcFile in Directory.GetFiles(installerDir))
+                        {
+                            var destFile = Path.Combine(targetDir, Path.GetFileName(srcFile));
+                            if (!System.IO.File.Exists(destFile))
+                                System.IO.File.Move(srcFile, destFile);
+                            else
+                                System.IO.File.Delete(srcFile);
+                        }
+
+                        try
+                        {
+                            if (!Directory.EnumerateFileSystemEntries(installerDir).Any())
+                                Directory.Delete(installerDir);
+                        }
+                        catch { }
+                    }
+                }
+
+                using var updateUrls = conn.CreateCommand();
+                updateUrls.CommandText = @"
+                    UPDATE `GameFiles`
+                    SET `DownloadUrl` = CONCAT('private://', SUBSTRING(`DownloadUrl`, 10))
+                    WHERE `DownloadUrl` LIKE '/uploads/%';";
+                await updateUrls.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed migrating local installers to PrivateStorage: {ex.Message}");
             }
 
             if (!alreadyOpen) await conn.CloseAsync();

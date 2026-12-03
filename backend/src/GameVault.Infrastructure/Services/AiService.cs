@@ -917,7 +917,8 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
                     g.AvgRating,
                     0, false, primaryImage, "", g.MinAge,
                     g.DownloadCount,
-                    g.UnityDemo is { IsActive: true });
+                    g.UnityDemo is { IsActive: true },
+                    g.PurchaseCount);
             })
             .ToList();
     }

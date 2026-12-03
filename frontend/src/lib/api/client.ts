@@ -103,6 +103,16 @@ api.interceptors.response.use(
       });
     }
 
+    if (error.response?.status === 403 && error.response?.data?.error?.code === "AUTH_INACTIVE" && !isAuthAttempt) {
+      setTokens(null, null);
+      if (typeof window !== "undefined") {
+        import("@/lib/auth/store").then(({ useAuthStore }) => {
+          useAuthStore.setState({ user: null, isHydrated: true });
+        }).catch(() => {});
+      }
+      return Promise.reject(error);
+    }
+
     if (error.response?.status === 401 && refreshToken && !original?._retry && !isAuthAttempt) {
       original._retry = true;
       try {

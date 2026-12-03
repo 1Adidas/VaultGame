@@ -14,6 +14,7 @@ public interface IAuthService
     Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default);
     Task<AuthResponse> LoginWithGoogleAsync(GoogleLoginRequest request, CancellationToken ct = default);
     Task ResendVerificationEmailAsync(ResendVerificationRequest request, CancellationToken ct = default);
+    Task<AuthResponse> VerifyEmailAsync(VerifyEmailRequest request, CancellationToken ct = default);
     Task<bool> VerifyResetCodeAsync(string email, string code, CancellationToken ct = default);
 }
 
@@ -21,8 +22,8 @@ public interface IGameService
 {
     Task<PagedResult<GameListDto>> GetGamesAsync(GameFilterRequest filter, string locale = "vi", CancellationToken ct = default);
     Task<GameDetailDto?> GetBySlugAsync(string slug, Guid? userId, string locale = "vi", CancellationToken ct = default);
-    Task<Guid> IncrementDemoPlayAsync(string slug, Guid? userId, CancellationToken ct = default);
-    Task UpdateDemoPlayDurationAsync(Guid historyId, int durationSeconds, CancellationToken ct = default);
+    Task<DemoPlaySessionDto> IncrementDemoPlayAsync(string slug, Guid? userId, CancellationToken ct = default);
+    Task UpdateDemoPlayDurationAsync(Guid historyId, UpdateDemoDurationRequest request, Guid? userId, CancellationToken ct = default);
     Task<IReadOnlyList<CategoryDto>> GetCategoriesAsync(CancellationToken ct = default);
     Task<IReadOnlyList<TagDto>> GetTagsAsync(CancellationToken ct = default);
 }
@@ -62,8 +63,13 @@ public interface IPaymentService
 
 public interface ILibraryService
 {
-    Task<IReadOnlyList<LibraryGameDto>> GetLibraryAsync(Guid userId, CancellationToken ct = default);
+    Task<IReadOnlyList<LibraryGameDto>> GetLibraryAsync(Guid userId, bool includeHidden = false, bool isPublicView = false, CancellationToken ct = default);
     Task<DownloadLinkDto> GetDownloadLinkAsync(Guid userId, Guid gameId, CancellationToken ct = default);
+    Task<(Stream Stream, string FileName, string ContentType, long FileSizeBytes)> OpenInstallerStreamAsync(Guid userId, Guid gameId, Guid requestId, CancellationToken ct = default);
+    Task UpdateDownloadStatusAsync(Guid userId, Guid gameId, Guid requestId, string status, CancellationToken ct = default);
+    Task<LaunchAuthorizeDto> AuthorizeLaunchAsync(Guid userId, Guid gameId, CancellationToken ct = default);
+    Task HideGameAsync(Guid userId, Guid gameId, CancellationToken ct = default);
+    Task RestoreGameAsync(Guid userId, Guid gameId, CancellationToken ct = default);
     Task RemoveFromLibraryAsync(Guid userId, Guid gameId, CancellationToken ct = default);
 }
 
@@ -80,30 +86,46 @@ public interface IAdminService
     Task<GameDetailDto> UpdateGameAsync(Guid id, UpdateGameRequest request, CancellationToken ct = default);
     Task DeleteGameAsync(Guid id, CancellationToken ct = default);
     Task PublishGameAsync(Guid id, CancellationToken ct = default);
+    Task SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default);
     Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default);
-    Task ResetDataAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default);
     Task ToggleUserActiveAsync(Guid userId, CancellationToken ct = default);
     Task<AdminRevenueDto> GetRevenueDetailsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default);
     Task CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct = default);
-    Task DeleteOrderAsync(Guid orderId, CancellationToken ct = default);
     Task DeleteUserAsync(Guid userId, CancellationToken ct = default);
-    Task ResetDemoPlaysAsync(CancellationToken ct = default);
     Task<AdminAnalyticsDto> GetAnalyticsAsync(string? range, DateTime? startDate, DateTime? endDate, CancellationToken ct = default);
-    Task ApproveCancellationAsync(Guid orderId, string? adminNote, CancellationToken ct = default);
-    Task RejectCancellationAsync(Guid orderId, string? adminNote, CancellationToken ct = default);
+    Task ApproveCancellationAsync(Guid orderId, ApproveCancellationRequest request, CancellationToken ct = default);
+    Task RejectCancellationAsync(Guid orderId, RejectCancellationRequest request, CancellationToken ct = default);
+    Task CompleteRefundAsync(Guid orderId, CompleteRefundRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<LatePaymentDto>> GetLatePaymentsAsync(CancellationToken ct = default);
+    Task ReconcileLatePaymentAsync(Guid latePaymentId, ReconcileLatePaymentRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<AdminAuditLogDto>> GetAuditLogsAsync(int limit = 100, CancellationToken ct = default);
     Task<TranslateGameTextResponse> TranslateGameTextAsync(TranslateGameTextRequest request, CancellationToken ct = default);
+}
+
+public interface IAuditLogService
+{
+    Task LogAsync(Guid? adminUserId, string adminEmail, string action, string targetEntityType, string? targetEntityId = null, string? details = null, string? ipAddress = null, CancellationToken ct = default);
+}
+
+public interface ICurrentUserContext
+{
+    Guid? UserId { get; }
+    string? Email { get; }
+    string? IpAddress { get; }
 }
 
 public interface IGoogleDriveService
 {
-    Task<(string FileId, string Url)> UploadAsync(Stream stream, string fileName, string mimeType, string folder, CancellationToken ct = default);
+    Task<(string FileId, string Url)> UploadAsync(Stream stream, string fileName, string mimeType, string folder, CancellationToken ct = default, bool makePublic = true);
     Task<string> GetDownloadUrlAsync(string fileId, CancellationToken ct = default);
+    Task<(Stream Stream, long? ContentLength, string? ContentType)> OpenDownloadStreamAsync(string fileId, string? fallbackLocalOrUrl = null, CancellationToken ct = default);
     Task DeleteAsync(string fileId, CancellationToken ct = default);
     /// <summary>Downloads a file from Google Drive to the local wwwroot/uploads folder. Returns the local relative URL path.</summary>
     Task<string?> DownloadFileToLocalAsync(string driveFileId, string localRelativePath, CancellationToken ct = default);
+    Task<string?> DownloadFileToPrivateAsync(string driveFileId, string privateRelativePath, CancellationToken ct = default);
 }
 
 public interface INotificationService
@@ -116,7 +138,7 @@ public interface INotificationService
 
 public interface IJwtTokenService
 {
-    string GenerateAccessToken(UserDto user);
+    string GenerateAccessToken(UserDto user, int tokenVersion = 1);
     string GenerateRefreshToken();
     (string Hash, DateTime ExpiresAt) HashRefreshToken(string token);
 }

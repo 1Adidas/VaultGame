@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Text.Json;
+using GameVault.Application.Common;
 using GameVault.Application.DTOs;
 using GameVault.Application.Interfaces;
 using GameVault.Domain.Entities;
@@ -43,10 +44,78 @@ public class NotificationService(AppDbContext db) : INotificationService
     }
 }
 
-public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveService drive, GroqClient groq, ICacheService cache) : IAdminService
+public class AdminService(
+    AppDbContext db,
+    IEmailService email,
+    IGoogleDriveService drive,
+    GroqClient groq,
+    ICacheService cache,
+    INotificationService notifications,
+    IAuditLogService auditLog,
+    ICurrentUserContext currentUser) : IAdminService
 {
+    private Guid? CurrentAdminId => currentUser.UserId;
+    private string CurrentAdminEmail => currentUser.Email ?? "admin";
+
+    private async Task ValidateGameFieldsAsync(
+        string title,
+        decimal price,
+        decimal? discountPrice,
+        int minAge,
+        string? status,
+        IReadOnlyList<Guid>? categoryIds,
+        IReadOnlyList<Guid>? tagIds,
+        string? slug,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            throw new AppException("INVALID_TITLE", "Tên trò chơi không được để trống.", 400);
+        if (price < 0)
+            throw new AppException("INVALID_PRICE", "Giá trò chơi phải lớn hơn hoặc bằng 0.", 400);
+        if (discountPrice.HasValue && (discountPrice.Value < 0 || discountPrice.Value > price))
+            throw new AppException("INVALID_DISCOUNT_PRICE", "Giá khuyến mãi phải nằm trong khoảng từ 0 đến giá gốc.", 400);
+        if (minAge < 0 || minAge > 21)
+            throw new AppException("INVALID_MIN_AGE", "Độ tuổi tối thiểu phải nằm trong khoảng 0 - 21.", 400);
+
+        if (!string.IsNullOrWhiteSpace(status) &&
+            status != GameStatus.Draft &&
+            status != GameStatus.Published &&
+            status != GameStatus.Archived)
+        {
+            throw new AppException("INVALID_STATUS", "Trạng thái game không hợp lệ (Draft, Published hoặc Archived).", 400);
+        }
+
+        if (slug != null)
+        {
+            var cleanSlug = slug.Trim();
+            if (string.IsNullOrWhiteSpace(cleanSlug))
+                throw new AppException("INVALID_SLUG", "Slug trò chơi không được để trống.", 400);
+            if (await db.Games.AnyAsync(g => g.Slug == cleanSlug, ct))
+                throw new AppException("SLUG_EXISTS", $"Slug '{cleanSlug}' đã tồn tại trên hệ thống.", 409);
+        }
+
+        if (categoryIds is { Count: > 0 })
+        {
+            var distinctCats = categoryIds.Distinct().ToList();
+            var validCats = await db.Categories.CountAsync(c => distinctCats.Contains(c.Id), ct);
+            if (validCats != distinctCats.Count)
+                throw new AppException("INVALID_CATEGORY", "Một hoặc nhiều thể loại được chọn không tồn tại.", 400);
+        }
+
+        if (tagIds is { Count: > 0 })
+        {
+            var distinctTags = tagIds.Distinct().ToList();
+            var validTags = await db.Tags.CountAsync(t => distinctTags.Contains(t.Id), ct);
+            if (validTags != distinctTags.Count)
+                throw new AppException("INVALID_TAG", "Một hoặc nhiều thẻ (tag) được chọn không tồn tại.", 400);
+        }
+    }
+
     public async Task<GameDetailDto> CreateGameAsync(CreateGameRequest request, CancellationToken ct = default)
     {
+        var effectiveStatus = string.IsNullOrWhiteSpace(request.Status) ? GameStatus.Draft : request.Status.Trim();
+        await ValidateGameFieldsAsync(request.Title, request.Price, request.DiscountPrice, request.MinAge, effectiveStatus, request.CategoryIds, request.TagIds, request.Slug, ct);
+
         var titleEn = string.IsNullOrWhiteSpace(request.TitleEn) ? request.Title : request.TitleEn;
         var titleZh = string.IsNullOrWhiteSpace(request.TitleZh) ? request.Title : request.TitleZh;
         var descEn = request.DescriptionEn;
@@ -79,24 +148,28 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
 
         var game = new Game
         {
-            Title = request.Title, Slug = request.Slug, Description = request.Description,
+            Title = request.Title.Trim(),
+            Slug = request.Slug.Trim(),
+            Description = request.Description,
             ShortDescription = request.ShortDescription,
             TitleEn = titleEn, DescriptionEn = descEn, ShortDescriptionEn = shortEn,
             TitleZh = titleZh, DescriptionZh = descZh, ShortDescriptionZh = shortZh,
             Developer = request.Developer, Publisher = request.Publisher, ReleaseDate = request.ReleaseDate,
             Price = request.Price, DiscountPrice = request.DiscountPrice, MinAge = request.MinAge,
             IsFeatured = request.IsFeatured, SystemRequirements = request.SystemRequirements,
-            Status = request.Status ?? GameStatus.Draft,
-            PublishedAt = (request.Status == GameStatus.Published) ? DateTime.UtcNow : null
+            Status = effectiveStatus,
+            PublishedAt = (effectiveStatus == GameStatus.Published) ? DateTime.UtcNow : null
         };
         if (request.CategoryIds is not null)
-            foreach (var catId in request.CategoryIds)
+            foreach (var catId in request.CategoryIds.Distinct())
                 game.GameCategories.Add(new GameCategory { CategoryId = catId });
         if (request.TagIds is not null)
-            foreach (var tagId in request.TagIds)
+            foreach (var tagId in request.TagIds.Distinct())
                 game.GameTags.Add(new GameTag { TagId = tagId });
         db.Games.Add(game);
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Create", "Game", game.Id.ToString(),
+            $"Created '{game.Title}' (Slug={game.Slug}, Price={game.Price:N0}, Status={game.Status})", ct: ct);
         cache.InvalidateGames();
         var loaded = await db.Games.Include(g => g.GameCategories).ThenInclude(gc => gc.Category).Include(g => g.Images).Include(g => g.Videos).Include(g => g.Files)
             .Include(g => g.UnityDemo).Include(g => g.GameTags).ThenInclude(gt => gt.Tag)
@@ -107,9 +180,14 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
     public async Task<GameDetailDto> UpdateGameAsync(Guid id, UpdateGameRequest request, CancellationToken ct = default)
     {
         var game = await db.Games.Include(g => g.GameTags).Include(g => g.GameCategories).FirstOrDefaultAsync(g => g.Id == id, ct)
-            ?? throw new Application.Common.AppException("GAME_NOT_FOUND", "Game not found", 404);
+            ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
 
-        // Price comparison logic for discount notifications
+        var targetStatus = string.IsNullOrWhiteSpace(request.Status) ? game.Status : request.Status.Trim();
+        await ValidateGameFieldsAsync(request.Title, request.Price, request.DiscountPrice, request.MinAge, targetStatus, request.CategoryIds, request.TagIds, null, ct);
+
+        if (game.IsDistributionRevoked && targetStatus == GameStatus.Published)
+            throw new AppException("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối, cần gỡ thu hồi trước khi chuyển sang Published.", 400);
+
         var oldActivePrice = game.DiscountPrice ?? game.Price;
         var newActivePrice = request.DiscountPrice ?? request.Price;
         bool isDiscounted = newActivePrice < oldActivePrice;
@@ -144,7 +222,7 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                 shortZh = await TranslateTextAsync(genShort, "zh-CN", "vi", ct);
         }
 
-        game.Title = request.Title; game.Description = request.Description;
+        game.Title = request.Title.Trim(); game.Description = request.Description;
         game.ShortDescription = request.ShortDescription;
         game.TitleEn = titleEn; game.DescriptionEn = descEn;
         game.ShortDescriptionEn = shortEn;
@@ -153,8 +231,8 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         game.Developer = request.Developer; game.Publisher = request.Publisher;
         game.ReleaseDate = request.ReleaseDate; game.Price = request.Price;
         game.DiscountPrice = request.DiscountPrice; game.MinAge = request.MinAge;
-        game.IsFeatured = request.IsFeatured; game.Status = request.Status;
-        if (request.Status == GameStatus.Published && game.PublishedAt is null)
+        game.IsFeatured = request.IsFeatured; game.Status = targetStatus;
+        if (targetStatus == GameStatus.Published && game.PublishedAt is null)
         {
             game.PublishedAt = DateTime.UtcNow;
         }
@@ -163,15 +241,14 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         if (request.CategoryIds is not null)
         {
             game.GameCategories.Clear();
-            foreach (var catId in request.CategoryIds) game.GameCategories.Add(new GameCategory { CategoryId = catId });
+            foreach (var catId in request.CategoryIds.Distinct()) game.GameCategories.Add(new GameCategory { CategoryId = catId });
         }
         if (request.TagIds is not null)
         {
             game.GameTags.Clear();
-            foreach (var tagId in request.TagIds) game.GameTags.Add(new GameTag { TagId = tagId });
+            foreach (var tagId in request.TagIds.Distinct()) game.GameTags.Add(new GameTag { TagId = tagId });
         }
 
-        // If discounted, notify wishlisted users
         if (isDiscounted)
         {
             var wishlistedUsers = await db.Wishlists
@@ -188,7 +265,7 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                     UserId = userId,
                     Type = NotificationType.Promo,
                     Title = "Game trong danh sách ước đang giảm giá! / Game in Wishlist is Discounted!",
-                    Message = $"Tựa game '{game.Title}' mà bạn quan tâm hiện đang giảm giá chỉ còn {formattedPrice}! / The game '{game.Title}' you are interested in is now discounted to {formattedPrice}!",
+                    Message = $"Tựa game '{game.Title}' mà bạn quan tâm hiện đang giảm giá chỉ còn {formattedPrice}!",
                     RelatedEntityId = id,
                     RelatedEntityType = "Game"
                 });
@@ -196,6 +273,8 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         }
 
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Update", "Game", id.ToString(),
+            $"Updated '{game.Title}' (Price={game.Price:N0}, Discount={game.DiscountPrice}, Status={game.Status})", ct: ct);
         cache.InvalidateGames();
         var loaded = await db.Games.Include(g => g.GameCategories).ThenInclude(gc => gc.Category).Include(g => g.Images).Include(g => g.Videos).Include(g => g.Files)
             .Include(g => g.UnityDemo).Include(g => g.GameTags).ThenInclude(gt => gt.Tag)
@@ -214,17 +293,26 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
             .Include(g => g.UnityDemo)
             .Include(g => g.Reviews)
             .Include(g => g.Wishlists)
-            .Include(g => g.OrderItems)
-            .Include(g => g.UserGames)
             .FirstOrDefaultAsync(g => g.Id == id, ct)
-            ?? throw new Application.Common.AppException("GAME_NOT_FOUND", "Game not found", 404);
+            ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
 
-        // Fetch owners and wishlist users before deleting related entities
-        var owners = await db.UserGames
-            .AsNoTracking()
-            .Where(ug => ug.GameId == id)
-            .Select(ug => ug.UserId)
-            .ToListAsync(ct);
+        var hasOrders = await db.OrderItems.AnyAsync(oi => oi.GameId == id, ct);
+        var hasOwners = await db.UserGames.AnyAsync(ug => ug.GameId == id, ct);
+        if (hasOrders || hasOwners)
+        {
+            throw new AppException(
+                "GAME_HAS_ORDERS",
+                "Không thể xóa trò chơi đã phát sinh đơn hàng hoặc đã có người sở hữu. Vui lòng chuyển sang trạng thái Archived (Ngừng kinh doanh).",
+                400);
+        }
+
+        if (game.Status == GameStatus.Published)
+        {
+            throw new AppException(
+                "GAME_MUST_UNPUBLISH_BEFORE_DELETE",
+                "Trò chơi đang ở trạng thái Published (công khai). Vui lòng chuyển về Draft hoặc Archived trước khi xóa.",
+                400);
+        }
 
         var wishlists = await db.Wishlists
             .AsNoTracking()
@@ -232,50 +320,28 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
             .Select(w => w.UserId)
             .ToListAsync(ct);
 
-        // Notify owners
-        foreach (var userId in owners)
-        {
-            db.Notifications.Add(new Notification
-            {
-                UserId = userId,
-                Type = NotificationType.System,
-                Title = "Game đã bị gỡ khỏi cửa hàng / Game removed from store",
-                Message = $"Tựa game '{game.Title}' bạn sở hữu đã bị gỡ khỏi cửa hàng GameVault. / The game '{game.Title}' you own has been removed from the GameVault store.",
-                RelatedEntityId = null,
-                RelatedEntityType = "System"
-            });
-        }
-
-        // Notify wishlisted users
         foreach (var userId in wishlists)
         {
             db.Notifications.Add(new Notification
             {
                 UserId = userId,
                 Type = NotificationType.System,
-                Title = "Game trong danh sách ước đã bị gỡ / Wishlisted game removed",
-                Message = $"Tựa game '{game.Title}' trong danh sách ước của bạn đã bị gỡ khỏi cửa hàng GameVault. / The game '{game.Title}' in your wishlist has been removed from the GameVault store.",
+                Title = "Game trong danh sách ước đã bị gỡ",
+                Message = $"Tựa game '{game.Title}' trong danh sách ước của bạn đã bị gỡ khỏi cửa hàng GameVault.",
                 RelatedEntityId = null,
                 RelatedEntityType = "System"
             });
         }
 
-        // Xóa tất cả thực thể liên kết trong DB trước
-        // 1. Xóa lịch sử chơi thử WebGL Demo
         var demoPlayHistories = await db.DemoPlayHistories.Where(d => d.GameId == id).ToListAsync(ct);
-        if (demoPlayHistories.Count > 0)
-        {
-            db.DemoPlayHistories.RemoveRange(demoPlayHistories);
-        }
+        if (demoPlayHistories.Count > 0) db.DemoPlayHistories.RemoveRange(demoPlayHistories);
 
-        // 2. Gỡ bỏ ngữ cảnh game khỏi lịch sử AI Chat
+        var downloadHistories = await db.DownloadHistories.Where(d => d.GameId == id).ToListAsync(ct);
+        if (downloadHistories.Count > 0) db.DownloadHistories.RemoveRange(downloadHistories);
+
         var aiChatHistories = await db.AIChatHistories.Where(a => a.GameContextId == id).ToListAsync(ct);
-        foreach (var chat in aiChatHistories)
-        {
-            chat.GameContextId = null;
-        }
+        foreach (var chat in aiChatHistories) chat.GameContextId = null;
 
-        // 3. Xóa đánh giá (xóa reply con trước để tránh lỗi ràng buộc quan hệ cha-con)
         if (game.Reviews.Count > 0)
         {
             var childReviews = game.Reviews.Where(r => r.ParentId != null).ToList();
@@ -284,7 +350,6 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
             db.Reviews.RemoveRange(parentReviews);
         }
 
-        // 4. Thu thập danh sách ID tệp Google Drive để dọn dẹp sau khi xóa DB
         var driveFileIds = new List<string>();
         foreach (var img in game.Images.Where(i => !string.IsNullOrEmpty(i.GoogleDriveFileId)))
             driveFileIds.Add(img.GoogleDriveFileId!);
@@ -295,84 +360,151 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         if (game.UnityDemo != null && !string.IsNullOrEmpty(game.UnityDemo.GoogleDriveFileId))
             driveFileIds.Add(game.UnityDemo.GoogleDriveFileId);
 
-        // 5. Xóa các quan hệ bảng còn lại
         db.GameTags.RemoveRange(game.GameTags);
         db.GameCategories.RemoveRange(game.GameCategories);
         db.GameImages.RemoveRange(game.Images);
         db.GameVideos.RemoveRange(game.Videos);
         db.GameFiles.RemoveRange(game.Files);
-        if (game.UnityDemo != null)
-        {
-            db.UnityDemos.Remove(game.UnityDemo);
-        }
+        if (game.UnityDemo != null) db.UnityDemos.Remove(game.UnityDemo);
         db.Wishlists.RemoveRange(game.Wishlists);
-        db.OrderItems.RemoveRange(game.OrderItems);
-        db.UserGames.RemoveRange(game.UserGames);
 
-        // 6. Xóa game chính
+        var deletedTitle = game.Title;
+        var deletedSlug = game.Slug;
         db.Games.Remove(game);
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Delete", "Game", id.ToString(),
+            $"Deleted game '{deletedTitle}' (Slug={deletedSlug})", ct: ct);
         cache.InvalidateGames();
 
-        // 7. Xóa thư mục chứa tệp vật lý của game trong wwwroot
         var uploadsRoot = GoogleDriveService.ResolveLocalUploadsRoot();
+        var privateRoot = GoogleDriveService.ResolvePrivateStorageRoot();
         var gameFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id.ToString() };
-        if (!string.IsNullOrWhiteSpace(game.Slug)) gameFolders.Add(game.Slug);
-        foreach (var folder in gameFolders)
+        if (!string.IsNullOrWhiteSpace(deletedSlug)) gameFolders.Add(deletedSlug);
+        foreach (var rootDir in new[] { uploadsRoot, privateRoot })
         {
-            var physicalFolder = Path.Combine(uploadsRoot, "games", folder);
-            if (Directory.Exists(physicalFolder))
+            foreach (var folder in gameFolders)
             {
-                try
+                var physicalFolder = Path.Combine(rootDir, "games", folder);
+                if (Directory.Exists(physicalFolder))
                 {
-                    Directory.Delete(physicalFolder, recursive: true);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Failed to delete physical game folder {folder}: {ex.Message}");
+                    try { Directory.Delete(physicalFolder, recursive: true); } catch { }
                 }
             }
         }
 
-        // 8. Dọn dẹp tệp trên Google Drive
         foreach (var fileId in driveFileIds)
         {
-            try
-            {
-                await drive.DeleteAsync(fileId, ct);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Failed to delete Google Drive file {fileId}: {ex.Message}");
-            }
+            try { await drive.DeleteAsync(fileId, ct); } catch { }
         }
     }
 
     public async Task PublishGameAsync(Guid id, CancellationToken ct = default)
     {
-        var game = await db.Games.FindAsync([id], ct) ?? throw new Application.Common.AppException("GAME_NOT_FOUND", "Game not found", 404);
+        var game = await db.Games.FindAsync([id], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
+        if (game.IsDistributionRevoked)
+            throw new AppException("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối nên không thể công khai.", 400);
+
         game.Status = GameStatus.Published;
         game.PublishedAt = DateTime.UtcNow;
+        game.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Publish", "Game", id.ToString(),
+            $"Published '{game.Title}'", ct: ct);
         cache.InvalidateGames();
     }
 
+    public async Task SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default)
+    {
+        var game = await db.Games.FindAsync([id], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
+        var reason = request.Reason?.Trim();
+        if (request.Revoke && string.IsNullOrWhiteSpace(reason))
+            throw new AppException("REVOKE_REASON_REQUIRED", "Vui lòng nhập lý do thu hồi quyền phân phối.", 400);
 
+        game.IsDistributionRevoked = request.Revoke;
+        game.RevokeReason = request.Revoke ? reason : null;
+        if (request.Revoke && game.Status == GameStatus.Published)
+        {
+            game.Status = GameStatus.Archived;
+        }
+        game.UpdatedAt = DateTime.UtcNow;
+
+        if (request.Revoke)
+        {
+            var owners = await db.UserGames.AsNoTracking()
+                .Where(ug => ug.GameId == id)
+                .Select(ug => ug.UserId)
+                .ToListAsync(ct);
+            foreach (var ownerId in owners)
+            {
+                db.Notifications.Add(new Notification
+                {
+                    UserId = ownerId,
+                    Type = NotificationType.System,
+                    Title = $"Thông báo thu hồi phân phối: {game.Title}",
+                    Message = $"Quyền phân phối trò chơi '{game.Title}' đã bị thu hồi theo quy định pháp lý/bản quyền. Lý do: {reason}",
+                    RelatedEntityId = id,
+                    RelatedEntityType = "Game"
+                });
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail,
+            request.Revoke ? "Game.RevokeDistribution" : "Game.RestoreDistribution",
+            "Game", id.ToString(),
+            $"{(request.Revoke ? "Revoked" : "Restored")} distribution for '{game.Title}'. Reason: {reason ?? "-"}", ct: ct);
+        cache.InvalidateGames();
+    }
 
     public async Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default)
     {
-        var revenue = await db.Orders.Where(o => o.Status == OrderStatus.Paid).SumAsync(o => o.TotalAmount, ct);
-        var orders = await db.Orders.CountAsync(o => o.Status == OrderStatus.Paid, ct);
-        var users = await db.Users.CountAsync(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin), ct);
-        var games = await db.Games.CountAsync(g => g.Status == GameStatus.Published, ct);
-        var downloads = await db.UserGames.CountAsync(ug => !ug.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && ug.LastDownloadAt != null, ct);
-        var demos = await db.DemoPlayHistories.CountAsync(d => d.User == null || !d.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin), ct);
-        var top = await db.Games.OrderByDescending(g => g.DownloadCount).Take(5)
-            .Select(g => new TopGameDto(g.Id, g.Title, g.DownloadCount, 0)).ToListAsync(ct);
+        var adminUserIds = await db.UserRoles.AsNoTracking()
+            .Where(ur => ur.Role.Name == RoleNames.Admin)
+            .Select(ur => ur.UserId)
+            .ToHashSetAsync(ct);
+
+        var revenue = await db.Orders.Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0).SumAsync(o => o.TotalAmount, ct);
+        var paidOrdersCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.Paid, ct);
+        var usersCount = await db.Users.CountAsync(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin), ct);
+        var gamesCount = await db.Games.CountAsync(g => g.Status == GameStatus.Published && !g.IsDistributionRevoked, ct);
+
+        var totalDownloadsFromHistory = await db.DownloadHistories.CountAsync(d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled, ct);
+        var totalDownloadsFromGames = await db.Games.SumAsync(g => g.DownloadCount, ct);
+        var downloadsCount = Math.Max(totalDownloadsFromHistory, totalDownloadsFromGames);
+
+        var demosCount = await db.DemoPlayHistories.CountAsync(d => d.UserId == null || !adminUserIds.Contains(d.UserId.Value), ct);
+        var totalPurchases = await db.Games.SumAsync(g => g.PurchaseCount, ct);
+        var totalFreeClaims = await db.Games.SumAsync(g => g.FreeClaimCount, ct);
+        var pendingLatePayments = await db.LatePaymentTransactions.CountAsync(lp => lp.Status == LatePaymentStatus.PendingReview, ct);
+        var pendingRefunds = await db.Orders.CountAsync(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved, ct);
+
+        var revenueByGameId = await db.OrderItems.AsNoTracking()
+            .Where(oi => oi.Order.Status == OrderStatus.Paid && oi.LineTotal > 0)
+            .GroupBy(oi => oi.GameId)
+            .Select(g => new { GameId = g.Key, Revenue = g.Sum(oi => oi.LineTotal) })
+            .ToDictionaryAsync(x => x.GameId, x => x.Revenue, ct);
+
+        var allGames = await db.Games.AsNoTracking()
+            .Select(g => new { g.Id, g.Title, g.DownloadCount, g.PurchaseCount })
+            .ToListAsync(ct);
+
+        var top = allGames
+            .Select(g => new TopGameDto(
+                g.Id,
+                g.Title,
+                g.DownloadCount,
+                revenueByGameId.TryGetValue(g.Id, out var r) ? r : 0m,
+                g.PurchaseCount))
+            .OrderByDescending(x => x.Revenue)
+            .ThenByDescending(x => x.PurchaseCount)
+            .ThenByDescending(x => x.DownloadCount)
+            .Take(5)
+            .ToList();
+
         var recentDemos = await db.DemoPlayHistories.AsNoTracking()
             .Include(d => d.Game)
             .Include(d => d.User)
-            .Where(d => d.User == null || !d.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+            .Where(d => d.UserId == null || !adminUserIds.Contains(d.UserId.Value))
             .OrderByDescending(d => d.PlayedAt)
             .Take(20)
             .Select(d => new DemoPlayHistoryDto(
@@ -381,81 +513,90 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                 d.User != null ? d.User.FullName : null,
                 d.User != null ? d.User.Email : null,
                 d.PlayedAt,
-                d.PlayDurationSeconds
-            ))
+                d.PlayDurationSeconds))
             .ToListAsync(ct);
-        return new AdminStatsDto(revenue, orders, users, games, downloads, demos, top, recentDemos);
-    }
 
-    public async Task ResetDataAsync(CancellationToken ct = default)
-    {
-        db.DemoPlayHistories.RemoveRange(db.DemoPlayHistories);
-        db.AIChatHistories.RemoveRange(db.AIChatHistories);
-        db.Notifications.RemoveRange(db.Notifications);
-        db.UserGames.RemoveRange(db.UserGames);
-        db.Payments.RemoveRange(db.Payments);
-        db.OrderItems.RemoveRange(db.OrderItems);
-        db.Orders.RemoveRange(db.Orders);
-        db.Wishlists.RemoveRange(db.Wishlists);
-        db.Reviews.RemoveRange(db.Reviews);
-        db.UnityDemos.RemoveRange(db.UnityDemos);
-        db.GameFiles.RemoveRange(db.GameFiles);
-        db.GameVideos.RemoveRange(db.GameVideos);
-        db.GameImages.RemoveRange(db.GameImages);
-        db.GameTags.RemoveRange(db.GameTags);
-        db.GameCategories.RemoveRange(db.GameCategories);
-        db.Games.RemoveRange(db.Games);
-        await db.SaveChangesAsync(ct);
+        return new AdminStatsDto(
+            revenue, paidOrdersCount, usersCount, gamesCount, downloadsCount, demosCount,
+            top, recentDemos, totalPurchases, totalFreeClaims, pendingLatePayments, pendingRefunds);
     }
 
     public async Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default)
     {
-        return await db.Orders.AsNoTracking()
+        var orders = await db.Orders.AsNoTracking()
             .Include(o => o.User)
             .Include(o => o.Items).ThenInclude(i => i.Game)
+            .Include(o => o.CancellationRequests)
             .OrderByDescending(o => o.CreatedAt)
-            .Select(o => new AdminOrderDto(
-                o.Id,
-                o.OrderCode,
-                o.User.Email,
-                o.User.FullName,
-                o.TotalAmount,
-                o.Status,
-                o.CreatedAt,
-                o.Items.Select(i => new AdminOrderItemDto(i.Game.Title, i.UnitPrice, i.LineTotal)).ToList(),
-                o.CancelReason,
-                o.AdminNote
-            ))
             .ToListAsync(ct);
+
+        return orders.Select(o => new AdminOrderDto(
+            o.Id,
+            o.OrderCode,
+            o.User.Email,
+            o.User.FullName,
+            o.TotalAmount,
+            o.Status,
+            o.CreatedAt,
+            o.Items.Select(i => new AdminOrderItemDto(i.Game.Title, i.UnitPrice, i.LineTotal)).ToList(),
+            o.CancelReason,
+            o.AdminNote,
+            o.CompletedAt,
+            o.RefundMethod,
+            o.RefundReference,
+            o.RefundedAt,
+            o.CancellationRequests
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new OrderCancellationRequestDto(
+                    r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
+                    r.CreatedAt, r.ReviewedAt, r.RefundedAt))
+                .ToList()
+        )).ToList();
     }
 
     public async Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default)
     {
-        return await db.Users.AsNoTracking()
+        var orderUserIds = await db.Orders.AsNoTracking().Select(o => o.UserId).Distinct().ToHashSetAsync(ct);
+        var ownerUserIds = await db.UserGames.AsNoTracking().Select(ug => ug.UserId).Distinct().ToHashSetAsync(ct);
+
+        var users = await db.Users.AsNoTracking()
             .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
             .OrderByDescending(u => u.CreatedAt)
-            .Select(u => new AdminUserDto(
-                u.Id,
-                u.Email,
-                u.FullName,
-                u.DateOfBirth,
-                u.CreatedAt,
-                u.IsActive,
-                u.UserRoles.Select(ur => ur.Role.Name).ToList()
-            ))
             .ToListAsync(ct);
+
+        return users.Select(u =>
+        {
+            var roles = u.UserRoles.Select(ur => ur.Role.Name).ToList();
+            var isAdmin = roles.Contains(RoleNames.Admin);
+            var canHardDelete = !isAdmin && !orderUserIds.Contains(u.Id) && !ownerUserIds.Contains(u.Id);
+            return new AdminUserDto(u.Id, u.Email, u.FullName, u.DateOfBirth, u.CreatedAt, u.IsActive, roles, canHardDelete);
+        }).ToList();
     }
 
     public async Task ToggleUserActiveAsync(Guid userId, CancellationToken ct = default)
     {
-        var user = await db.Users.FindAsync([userId], ct) ?? throw new Application.Common.AppException("USER_NOT_FOUND", "User not found", 404);
+        var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role).FirstOrDefaultAsync(u => u.Id == userId, ct)
+            ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
+
         user.IsActive = !user.IsActive;
+        user.TokenVersion++;
+        if (!user.IsActive)
+        {
+            user.RefreshTokenHash = null;
+            user.RefreshTokenExpiresAt = null;
+        }
+        user.UpdatedAt = DateTime.UtcNow;
+
         await db.SaveChangesAsync(ct);
+        cache.Remove($"auth:user:{user.Id}");
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail,
+            user.IsActive ? "User.Unlock" : "User.Lock",
+            "User", userId.ToString(),
+            $"{(user.IsActive ? "Unlocked" : "Locked")} user {user.Email}", ct: ct);
     }
 
     public async Task<AdminRevenueDto> GetRevenueDetailsAsync(CancellationToken ct = default)
     {
-        // Only paid orders with non-zero monetary amount belong in revenue audit breakdowns
         var paidOrders = await db.Orders.AsNoTracking()
             .Include(o => o.Items).ThenInclude(i => i.Game)
             .Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0)
@@ -496,191 +637,204 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
 
     public async Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default)
     {
-        return await db.Games.AsNoTracking()
+        var gameIdsWithOrders = await db.OrderItems.AsNoTracking().Select(oi => oi.GameId).Distinct().ToHashSetAsync(ct);
+        var gameIdsWithOwners = await db.UserGames.AsNoTracking().Select(ug => ug.GameId).Distinct().ToHashSetAsync(ct);
+
+        var games = await db.Games.AsNoTracking()
             .Include(g => g.GameCategories).ThenInclude(gc => gc.Category)
             .Include(g => g.Files)
             .Include(g => g.Wishlists)
             .Include(g => g.Images)
+            .Include(g => g.Videos)
             .Include(g => g.UnityDemo)
             .OrderByDescending(g => g.CreatedAt)
-            .Select(g => new AdminGameListDto(
-                g.Id,
-                g.Title,
-                g.Slug,
-                g.Price,
-                g.Status,
-                g.Files.Any(f => f.IsActive),
-                g.DownloadCount,
-                g.Wishlists.Count,
-                g.AvgRating,
-                g.ReviewCount,
-                string.Join(", ", g.GameCategories.Select(gc => gc.Category.Name)),
-                g.Images.Where(i => i.IsPrimary).Select(i => i.Url).FirstOrDefault()
-                    ?? g.Images.Select(i => i.Url).FirstOrDefault(),
-                g.DemoPlayCount,
-                g.Images.Any(),
-                g.Videos.Any(),
-                g.UnityDemo != null && g.UnityDemo.IsActive
-            ))
             .ToListAsync(ct);
+
+        return games.Select(g => new AdminGameListDto(
+            g.Id,
+            g.Title,
+            g.Slug,
+            g.Price,
+            g.Status,
+            g.Files.Any(f => f.IsActive),
+            g.DownloadCount,
+            g.Wishlists.Count,
+            g.AvgRating,
+            g.ReviewCount,
+            string.Join(", ", g.GameCategories.Select(gc => gc.Category.Name)),
+            g.Images.Where(i => i.IsPrimary).Select(i => i.Url).FirstOrDefault()
+                ?? g.Images.Select(i => i.Url).FirstOrDefault(),
+            g.DemoPlayCount,
+            g.Images.Any(),
+            g.Videos.Any(),
+            g.UnityDemo != null && g.UnityDemo.IsActive,
+            g.PurchaseCount,
+            g.FreeClaimCount,
+            gameIdsWithOrders.Contains(g.Id) || gameIdsWithOwners.Contains(g.Id),
+            g.IsDistributionRevoked
+        )).ToList();
     }
 
     public async Task CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct = default)
     {
-        var order = await db.Orders.Include(o => o.Items).Include(o => o.Payment).FirstOrDefaultAsync(o => o.Id == orderId, ct)
-            ?? throw new Application.Common.AppException("ORDER_NOT_FOUND", "Order not found", 404);
+        var order = await db.Orders.Include(o => o.Payment).FirstOrDefaultAsync(o => o.Id == orderId, ct)
+            ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
 
-        if (order.Status == OrderStatus.Cancelled)
-            throw new Application.Common.AppException("ORDER_ALREADY_CANCELLED", "Order is already cancelled", 400);
-
-        if (order.Status == OrderStatus.Paid)
+        if (order.Status != OrderStatus.Pending && order.Status != OrderStatus.Expired)
         {
-            var itemGameIds = order.Items.Select(oi => oi.GameId).ToList();
-            var userGames = await db.UserGames.Where(ug => ug.UserId == order.UserId && itemGameIds.Contains(ug.GameId)).ToListAsync(ct);
-            if (userGames.Count > 0)
-            {
-                db.UserGames.RemoveRange(userGames);
-            }
-            await RevokeReviewsForCancelledOrderAsync(order.UserId, itemGameIds, ct);
+            throw new AppException(
+                "CANNOT_DIRECT_CANCEL_ORDER",
+                "Không thể hủy trực tiếp đơn hàng đã thanh toán hoặc đang hoàn tiền. Chỉ có thể hủy đơn Pending hoặc Expired.",
+                400);
         }
 
         order.Status = OrderStatus.Cancelled;
-        order.CancelReason = reason;
-        if (order.Payment is not null)
+        order.CancelReason = reason?.Trim();
+        order.UpdatedAt = DateTime.UtcNow;
+        if (order.Payment is not null && order.Payment.Status == PaymentStatus.Pending)
         {
             order.Payment.Status = PaymentStatus.Failed;
         }
 
         var msgVi = $"Đơn hàng {order.OrderCode} đã bị hủy bởi quản trị viên.{(string.IsNullOrWhiteSpace(reason) ? "" : $" Lý do: {reason}")}";
-        var msgEn = $"Order {order.OrderCode} was cancelled by administrator.{(string.IsNullOrWhiteSpace(reason) ? "" : $" Reason: {reason}")}";
-        var message = $"{msgVi} / {msgEn}";
-
         db.Notifications.Add(new Notification
         {
             UserId = order.UserId,
             Type = NotificationType.System,
             Title = "Đơn hàng bị hủy / Order Cancelled",
-            Message = message,
+            Message = msgVi,
             RelatedEntityId = order.Id,
             RelatedEntityType = "Order"
         });
 
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.Cancel", "Order", orderId.ToString(),
+            $"Cancelled order {order.OrderCode}. Reason: {reason ?? "-"}", ct: ct);
 
-        // Send order cancellation email
         try
         {
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
                 var reasonHtml = string.IsNullOrWhiteSpace(reason)
-                    ? "<p>Không có lý do cụ thể. / No specific reason provided.</p>"
-                    : $"<p><strong>Lý do / Reason:</strong> {reason}</p>";
-
-                _ = email.SendAsync(user.Email, $"Đơn hàng {order.OrderCode} đã bị hủy / Order #{order.OrderCode} Cancelled", $"""
+                    ? "<p>Không có lý do cụ thể.</p>"
+                    : $"<p><strong>Lý do:</strong> {reason}</p>";
+                _ = email.TrySendAsync(user.Email, $"Đơn hàng {order.OrderCode} đã bị hủy", $"""
                     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: linear-gradient(135deg, #ef4444, #f43f5e); padding: 32px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0; font-size: 28px;">🎮 GameVault</h1>
-                        <p style="color: rgba(255,255,255,0.85); margin: 8px 0 0;">Đơn hàng đã bị hủy / Order Cancelled ❌</p>
+                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
+                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
                       </div>
                       <div style="padding: 32px 24px;">
-                        <h2 style="color: #fda4af; margin: 0 0 16px;">Xin chào {user.FullName},</h2>
-                        <p>Chúng tôi rất tiếc phải thông báo rằng đơn hàng <strong style="color:#a78bfa;">#{order.OrderCode}</strong> của bạn đã bị hủy bởi quản trị viên.</p>
-                        <div style="background: #271a3c; border-left: 4px solid #ef4444; padding: 16px; margin: 16px 0; border-radius: 4px;">
-                          {reasonHtml}
-                        </div>
-                        <p>Nếu bạn có bất kỳ thắc mắc nào, vui lòng liên hệ với bộ phận hỗ trợ khách hàng. / If you have any questions, please contact customer support.</p>
+                        <p>Xin chào {user.FullName}, đơn hàng <strong>#{order.OrderCode}</strong> đã bị hủy bởi quản trị viên.</p>
+                        {reasonHtml}
                       </div>
                     </div>
-                    """, ct);
+                    """, CancellationToken.None);
             }
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Failed to send order cancellation email: {ex.Message}");
-        }
+        catch { }
     }
 
-    public async Task ApproveCancellationAsync(Guid orderId, string? adminNote, CancellationToken ct = default)
+    public async Task ApproveCancellationAsync(Guid orderId, ApproveCancellationRequest request, CancellationToken ct = default)
     {
-        var order = await db.Orders.Include(o => o.Items).Include(o => o.Payment).FirstOrDefaultAsync(o => o.Id == orderId, ct)
-            ?? throw new Application.Common.AppException("ORDER_NOT_FOUND", "Order not found", 404);
+        if (string.IsNullOrWhiteSpace(request.AdminNote))
+            throw new AppException("ADMIN_NOTE_REQUIRED", "Vui lòng nhập ghi chú đối soát bắt buộc (AdminNote) khi duyệt hoàn tiền.", 400);
+
+        var order = await db.Orders
+            .Include(o => o.Items)
+            .Include(o => o.Payment)
+            .Include(o => o.CancellationRequests)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct)
+            ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
 
         if (order.Status != OrderStatus.CancellationPending)
-            throw new Application.Common.AppException("ORDER_NOT_PENDING_CANCELLATION", "Order is not pending cancellation", 400);
+            throw new AppException("ORDER_NOT_PENDING_CANCELLATION", "Đơn hàng không ở trạng thái chờ duyệt hoàn tiền.", 400);
 
-        // If the order was Paid, remove games from user's library
+        var note = request.AdminNote.Trim();
+        var method = request.RefundMethod?.Trim();
+        var reference = request.RefundReference?.Trim();
+
+        // Revoke only licenses strictly tied to this order
         var previousItems = order.Items.Select(oi => oi.GameId).ToList();
-        var userGames = await db.UserGames.Where(ug => ug.UserId == order.UserId && previousItems.Contains(ug.GameId)).ToListAsync(ct);
+        var userGames = await db.UserGames.Where(ug => ug.UserId == order.UserId && ug.OrderId == orderId).ToListAsync(ct);
         if (userGames.Count > 0)
         {
             db.UserGames.RemoveRange(userGames);
         }
+        await db.SaveChangesAsync(ct);
         await RevokeReviewsForCancelledOrderAsync(order.UserId, previousItems, ct);
 
+        // Two-step workflow: Admin approval moves Order to CancellationApproved (NOT Refunded yet until actual money transfer is confirmed!)
         order.Status = OrderStatus.CancellationApproved;
-        order.AdminNote = adminNote;
+        order.AdminNote = note;
+        order.RefundMethod = method;
+        order.RefundReference = reference;
         order.UpdatedAt = DateTime.UtcNow;
-        if (order.Payment is not null)
-        {
-            order.Payment.Status = PaymentStatus.Refunded;
-        }
 
-        // Notify the customer
-        var noteText = string.IsNullOrWhiteSpace(adminNote) ? "" : $"\nLời nhắn từ Admin: {adminNote}";
-        var msgVi = $"Yêu cầu hủy đơn hàng #{order.OrderCode} của bạn đã được xử lý thành công.{noteText}";
-        var msgEn = $"Your cancellation request for order #{order.OrderCode} has been processed successfully.";
+        var pendingReq = order.CancellationRequests
+            .Where(r => r.Status == CancellationRequestStatus.Pending)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefault();
+        if (pendingReq != null)
+        {
+            pendingReq.Status = CancellationRequestStatus.Approved;
+            pendingReq.AdminNote = note;
+            pendingReq.RefundMethod = method;
+            pendingReq.RefundReference = reference;
+            pendingReq.ReviewedByAdminId = CurrentAdminId;
+            pendingReq.ReviewedAt = DateTime.UtcNow;
+        }
 
         db.Notifications.Add(new Notification
         {
             UserId = order.UserId,
             Type = NotificationType.CancellationApproved,
-            Title = $"Đã xử lý yêu cầu hủy đơn #{order.OrderCode} / Cancellation Approved",
-            Message = $"{msgVi} / {msgEn}",
+            Title = $"Đã duyệt yêu cầu hoàn tiền #{order.OrderCode}",
+            Message = $"Yêu cầu hoàn tiền đơn hàng #{order.OrderCode} đã được duyệt và đang chờ xác nhận chuyển khoản hoàn tiền. Ghi chú: {note}",
             RelatedEntityId = order.Id,
             RelatedEntityType = "Order"
         });
 
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.ApproveCancellation", "Order", orderId.ToString(),
+            $"Approved cancellation for {order.OrderCode}. Method={method ?? "-"}, Note={note}", ct: ct);
 
-        // Send order cancellation approval email
         try
         {
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
-                var noteHtml = string.IsNullOrWhiteSpace(adminNote)
-                    ? ""
-                    : $"<div style=\"background: #1e293b; border-left: 4px solid #10b981; padding: 16px; margin: 16px 0; border-radius: 4px; color: #e2e8f0;\"><strong>Lời nhắn từ Admin / Admin Note:</strong> {adminNote}</div>";
-
-                _ = email.SendAsync(user.Email, $"Yêu cầu hủy đơn {order.OrderCode} đã được duyệt / Order #{order.OrderCode} Cancellation Approved", $"""
+                _ = email.TrySendAsync(user.Email, $"Yêu cầu hoàn tiền #{order.OrderCode} đã được duyệt", $"""
                     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: linear-gradient(135deg, #10b981, #059669); padding: 32px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0; font-size: 28px;">🎮 GameVault</h1>
-                        <p style="color: rgba(255,255,255,0.85); margin: 8px 0 0;">Yêu cầu hủy đơn hàng đã được duyệt / Cancellation Approved ✅</p>
+                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
+                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
                       </div>
                       <div style="padding: 32px 24px;">
-                        <h2 style="color: #a7f3d0; margin: 0 0 16px;">Xin chào {user.FullName},</h2>
-                        <p>Yêu cầu hủy đơn hàng và hoàn tiền cho đơn hàng <strong style="color:#a78bfa;">#{order.OrderCode}</strong> của bạn đã được phê duyệt thành công.</p>
-                        {noteHtml}
-                        <p>Các sản phẩm trong đơn hàng này đã được thu hồi và tiền thanh toán sẽ được hoàn trả lại cho bạn. Vui lòng kiểm tra tài khoản của mình. / The games in this order have been revoked and your payment will be refunded. Please check your account.</p>
+                        <p>Xin chào {user.FullName}, yêu cầu hoàn tiền cho đơn hàng <strong>#{order.OrderCode}</strong> đã được duyệt.</p>
+                        <p><strong>Ghi chú từ Admin:</strong> {note}</p>
+                        <p>Bản quyền game trong đơn hàng đã được thu hồi. Bộ phận tài chính sẽ xác nhận hoàn tất khi tiền được chuyển trả về tài khoản của bạn.</p>
                       </div>
                     </div>
-                    """, ct);
+                    """, CancellationToken.None);
             }
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Failed to send order cancellation approval email: {ex.Message}");
-        }
+        catch { }
     }
 
     private async Task RevokeReviewsForCancelledOrderAsync(Guid userId, List<Guid> gameIds, CancellationToken ct)
     {
         if (gameIds.Count == 0) return;
 
+        var stillOwnedGameIds = await db.UserGames.AsNoTracking()
+            .Where(ug => ug.UserId == userId && gameIds.Contains(ug.GameId))
+            .Select(ug => ug.GameId)
+            .ToHashSetAsync(ct);
+
+        var revokedGameIds = gameIds.Where(gid => !stillOwnedGameIds.Contains(gid)).ToList();
+        if (revokedGameIds.Count == 0) return;
+
         var reviews = await db.Reviews
-            .Where(r => r.UserId == userId && gameIds.Contains(r.GameId) && (r.IsVerifiedPurchase || r.Rating != null))
+            .Where(r => r.UserId == userId && revokedGameIds.Contains(r.GameId) && (r.IsVerifiedPurchase || r.Rating != null))
             .ToListAsync(ct);
 
         if (reviews.Count == 0) return;
@@ -692,7 +846,7 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         }
         await db.SaveChangesAsync(ct);
 
-        var games = await db.Games.Where(g => gameIds.Contains(g.Id)).ToListAsync(ct);
+        var games = await db.Games.Where(g => revokedGameIds.Contains(g.Id)).ToListAsync(ct);
         foreach (var game in games)
         {
             var ratedReviews = await db.Reviews
@@ -700,149 +854,355 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                 .Select(r => r.Rating!.Value)
                 .ToListAsync(ct);
 
-            game.ReviewCount = await db.Reviews.CountAsync(r => r.GameId == game.Id && r.IsApproved && r.ParentId == null, ct);
+            game.ReviewCount = ratedReviews.Count;
             game.AvgRating = ratedReviews.Count > 0 ? Math.Round((decimal)ratedReviews.Average(r => (int)r), 2) : 0;
         }
     }
 
-    public async Task RejectCancellationAsync(Guid orderId, string? adminNote, CancellationToken ct = default)
+    public async Task RejectCancellationAsync(Guid orderId, RejectCancellationRequest request, CancellationToken ct = default)
     {
-        var order = await db.Orders.Include(o => o.Payment).FirstOrDefaultAsync(o => o.Id == orderId, ct)
-            ?? throw new Application.Common.AppException("ORDER_NOT_FOUND", "Order not found", 404);
+        if (string.IsNullOrWhiteSpace(request.AdminNote))
+            throw new AppException("ADMIN_NOTE_REQUIRED", "Vui lòng nhập lý do từ chối yêu cầu hoàn tiền.", 400);
+
+        var order = await db.Orders
+            .Include(o => o.Payment)
+            .Include(o => o.CancellationRequests)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct)
+            ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
 
         if (order.Status != OrderStatus.CancellationPending)
-            throw new Application.Common.AppException("ORDER_NOT_PENDING_CANCELLATION", "Order is not pending cancellation", 400);
+            throw new AppException("ORDER_NOT_PENDING_CANCELLATION", "Đơn hàng không ở trạng thái chờ duyệt hoàn tiền.", 400);
 
-        // Transition back to Paid or Pending based on payment status
-        order.Status = (order.Payment != null && order.Payment.Status == PaymentStatus.Success) ? OrderStatus.Paid : OrderStatus.Pending;
-        order.AdminNote = adminNote;
+        var note = request.AdminNote.Trim();
+        order.Status = (order.Payment != null && order.Payment.Status == PaymentStatus.Success) || order.CompletedAt != null
+            ? OrderStatus.Paid
+            : OrderStatus.Pending;
+        order.AdminNote = note;
         order.UpdatedAt = DateTime.UtcNow;
 
-        // Notify the customer
-        var noteText = string.IsNullOrWhiteSpace(adminNote) ? "" : $"\nLời nhắn từ Admin: {adminNote}";
-        var msgVi = $"Yêu cầu hủy đơn hàng #{order.OrderCode} của bạn đã bị từ chối.{noteText}";
-        var msgEn = $"Your cancellation request for order #{order.OrderCode} has been rejected.";
+        var pendingReq = order.CancellationRequests
+            .Where(r => r.Status == CancellationRequestStatus.Pending)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefault();
+        if (pendingReq != null)
+        {
+            pendingReq.Status = CancellationRequestStatus.Rejected;
+            pendingReq.AdminNote = note;
+            pendingReq.ReviewedByAdminId = CurrentAdminId;
+            pendingReq.ReviewedAt = DateTime.UtcNow;
+        }
 
         db.Notifications.Add(new Notification
         {
             UserId = order.UserId,
             Type = NotificationType.System,
-            Title = $"Yêu cầu hủy đơn #{order.OrderCode} bị từ chối / Cancellation Request Rejected",
-            Message = $"{msgVi} / {msgEn}",
+            Title = $"Yêu cầu hoàn tiền #{order.OrderCode} bị từ chối",
+            Message = $"Yêu cầu hoàn tiền đơn hàng #{order.OrderCode} đã bị từ chối. Lý do: {note}. Bạn vẫn có thể gửi lại yêu cầu kèm thông tin bổ sung nếu còn trong giới hạn hỗ trợ.",
             RelatedEntityId = order.Id,
             RelatedEntityType = "Order"
         });
 
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.RejectCancellation", "Order", orderId.ToString(),
+            $"Rejected cancellation for {order.OrderCode}. Note={note}", ct: ct);
 
-        // Send order cancellation rejection email
         try
         {
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
             if (user != null)
             {
-                var noteHtml = string.IsNullOrWhiteSpace(adminNote)
-                    ? ""
-                    : $"<div style=\"background: #1e293b; border-left: 4px solid #ef4444; padding: 16px; margin: 16px 0; border-radius: 4px; color: #e2e8f0;\"><strong>Lý do từ chối / Rejection Reason:</strong> {adminNote}</div>";
-
-                _ = email.SendAsync(user.Email, $"Yêu cầu hủy đơn {order.OrderCode} bị từ chối / Order #{order.OrderCode} Cancellation Rejected", $"""
+                _ = email.TrySendAsync(user.Email, $"Yêu cầu hoàn tiền #{order.OrderCode} bị từ chối", $"""
                     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
-                      <div style="background: linear-gradient(135deg, #ef4444, #dc2626); padding: 32px 24px; text-align: center;">
-                        <h1 style="color: #fff; margin: 0; font-size: 28px;">🎮 GameVault</h1>
-                        <p style="color: rgba(255,255,255,0.85); margin: 8px 0 0;">Yêu cầu hủy đơn hàng bị từ chối / Cancellation Rejected ❌</p>
+                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
+                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
                       </div>
                       <div style="padding: 32px 24px;">
-                        <h2 style="color: #fca5a5; margin: 0 0 16px;">Xin chào {user.FullName},</h2>
-                        <p>Yêu cầu hủy đơn hàng và hoàn tiền cho đơn hàng <strong style="color:#a78bfa;">#{order.OrderCode}</strong> của bạn đã bị từ chối.</p>
-                        {noteHtml}
-                        <p>Đơn hàng của bạn vẫn có hiệu lực và các tựa game vẫn nằm trong thư viện của bạn. / Your order remains valid and the games are still available in your library.</p>
+                        <p>Xin chào {user.FullName}, yêu cầu hoàn tiền cho đơn hàng <strong>#{order.OrderCode}</strong> đã bị từ chối.</p>
+                        <p><strong>Lý do:</strong> {note}</p>
+                        <p>Nếu có thông tin bổ sung, bạn có thể gửi lại yêu cầu trong trang Lịch sử đơn hàng (tối đa 3 lần).</p>
                       </div>
                     </div>
-                    """, ct);
+                    """, CancellationToken.None);
             }
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Failed to send order cancellation rejection email: {ex.Message}");
-        }
+        catch { }
     }
 
-    public async Task DeleteOrderAsync(Guid orderId, CancellationToken ct = default)
+    public async Task CompleteRefundAsync(Guid orderId, CompleteRefundRequest request, CancellationToken ct = default)
     {
-        var order = await db.Orders.Include(o => o.Items).Include(o => o.Payment).FirstOrDefaultAsync(o => o.Id == orderId, ct)
-            ?? throw new Application.Common.AppException("ORDER_NOT_FOUND", "Order not found", 404);
+        if (string.IsNullOrWhiteSpace(request.RefundReference))
+            throw new AppException("REFUND_REFERENCE_REQUIRED", "Vui lòng nhập mã giao dịch hoàn tiền (RefundReference) để xác nhận tiền đã được hoàn.", 400);
 
-        var userGames = await db.UserGames.Where(ug => ug.OrderId == orderId).ToListAsync(ct);
-        if (userGames.Count > 0)
+        var order = await db.Orders
+            .Include(o => o.Payment)
+            .Include(o => o.CancellationRequests)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct)
+            ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
+
+        if (order.Status != OrderStatus.CancellationApproved)
+            throw new AppException("ORDER_NOT_APPROVED_FOR_REFUND", "Chỉ có thể xác nhận hoàn tiền cho đơn hàng đã được Admin duyệt hoàn (CancellationApproved).", 400);
+
+        var now = DateTime.UtcNow;
+        var reference = request.RefundReference.Trim();
+        var method = string.IsNullOrWhiteSpace(request.RefundMethod) ? (order.RefundMethod ?? "Chuyển khoản thủ công") : request.RefundMethod.Trim();
+
+        order.Status = OrderStatus.Refunded;
+        order.RefundReference = reference;
+        order.RefundMethod = method;
+        order.RefundedAt = now;
+        if (!string.IsNullOrWhiteSpace(request.AdminNote))
         {
-            db.UserGames.RemoveRange(userGames);
+            order.AdminNote = request.AdminNote.Trim();
+        }
+        order.UpdatedAt = now;
+
+        if (order.Payment != null)
+        {
+            order.Payment.Status = PaymentStatus.Refunded;
         }
 
-        db.Orders.Remove(order);
+        var approvedReq = order.CancellationRequests
+            .Where(r => r.Status == CancellationRequestStatus.Approved)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefault();
+        if (approvedReq != null)
+        {
+            approvedReq.Status = CancellationRequestStatus.Refunded;
+            approvedReq.RefundReference = reference;
+            approvedReq.RefundMethod = method;
+            approvedReq.RefundedByAdminId = CurrentAdminId;
+            approvedReq.RefundedAt = now;
+        }
+
+        db.Notifications.Add(new Notification
+        {
+            UserId = order.UserId,
+            Type = NotificationType.RefundCompleted,
+            Title = $"Đã hoàn tiền thành công #{order.OrderCode}",
+            Message = $"Số tiền {order.TotalAmount:N0} {order.Currency} cho đơn hàng #{order.OrderCode} đã được hoàn qua {method} (Mã tham chiếu: {reference}).",
+            RelatedEntityId = order.Id,
+            RelatedEntityType = "Order"
+        });
+
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.CompleteRefund", "Order", orderId.ToString(),
+            $"Completed refund for {order.OrderCode}. Method={method}, Ref={reference}", ct: ct);
+
+        try
+        {
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
+            if (user != null)
+            {
+                _ = email.TrySendAsync(user.Email, $"Hoàn tất hoàn tiền đơn hàng #{order.OrderCode}", $"""
+                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #1a1a2e; color: #e0e0e0; border-radius: 12px; overflow: hidden;">
+                      <div style="background: #141824; border-bottom: 1px solid #2b3248; padding: 28px 24px; text-align: center;">
+                        <h1 style="color: #fff; margin: 0;">GameVault</h1>
+                      </div>
+                      <div style="padding: 32px 24px;">
+                        <p>Xin chào {user.FullName}, khoản hoàn tiền <strong>{order.TotalAmount:N0} {order.Currency}</strong> cho đơn hàng <strong>#{order.OrderCode}</strong> đã được chuyển trả.</p>
+                        <p><strong>Phương thức:</strong> {method}<br/><strong>Mã tham chiếu giao dịch:</strong> {reference}</p>
+                      </div>
+                    </div>
+                    """, CancellationToken.None);
+            }
+        }
+        catch { }
+    }
+
+    public async Task<IReadOnlyList<LatePaymentDto>> GetLatePaymentsAsync(CancellationToken ct = default)
+    {
+        return await db.LatePaymentTransactions.AsNoTracking()
+            .Include(lp => lp.Order).ThenInclude(o => o.User)
+            .OrderByDescending(lp => lp.Status == LatePaymentStatus.PendingReview)
+            .ThenByDescending(lp => lp.ReceivedAt)
+            .Select(lp => new LatePaymentDto(
+                lp.Id,
+                lp.OrderId,
+                lp.Order.OrderCode,
+                lp.Order.User.Email,
+                lp.Order.User.FullName,
+                lp.TransactionId,
+                lp.Amount,
+                lp.OrderAmount,
+                lp.ProviderPaidAt,
+                lp.ReceivedAt,
+                lp.Status,
+                lp.Reason,
+                lp.AdminNote,
+                lp.ReviewedAt
+            ))
+            .ToListAsync(ct);
+    }
+
+    public async Task ReconcileLatePaymentAsync(Guid latePaymentId, ReconcileLatePaymentRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.AdminNote))
+            throw new AppException("ADMIN_NOTE_REQUIRED", "Vui lòng nhập ghi chú đối soát giao dịch.", 400);
+
+        var late = await db.LatePaymentTransactions
+            .Include(lp => lp.Order).ThenInclude(o => o.Items).ThenInclude(i => i.Game)
+            .Include(lp => lp.Order).ThenInclude(o => o.Payment)
+            .FirstOrDefaultAsync(lp => lp.Id == latePaymentId, ct)
+            ?? throw new AppException("LATE_PAYMENT_NOT_FOUND", "Không tìm thấy bản ghi giao dịch trễ.", 404);
+
+        if (late.Status != LatePaymentStatus.PendingReview)
+            throw new AppException("ALREADY_RECONCILED", "Giao dịch này đã được đối soát trước đó.", 400);
+
+        var action = request.Action?.Trim();
+        var note = request.AdminNote.Trim();
+        var order = late.Order;
+
+        if (action == LatePaymentStatus.ApprovedToPaid || action == "ApproveToPaid")
+        {
+            if (late.Amount < order.TotalAmount)
+                throw new AppException("INSUFFICIENT_AMOUNT", "Số tiền thực nhận nhỏ hơn tổng giá trị đơn hàng, không thể kích hoạt Paid.", 400);
+            if (order.Status == OrderStatus.Paid || order.Status == OrderStatus.CancellationApproved || order.Status == OrderStatus.Refunded)
+                throw new AppException("ORDER_ALREADY_FINALIZED", $"Đơn hàng hiện ở trạng thái {order.Status}, không thể kích hoạt lại.", 400);
+
+            order.Status = OrderStatus.Paid;
+            order.CompletedAt = DateTime.UtcNow;
+            order.AdminNote = note;
+            order.UpdatedAt = DateTime.UtcNow;
+
+            if (order.Payment != null)
+            {
+                order.Payment.Status = PaymentStatus.Success;
+                order.Payment.PaidAt = late.ProviderPaidAt;
+                order.Payment.TransactionId = late.TransactionId;
+            }
+
+            foreach (var item in order.Items)
+            {
+                if (!await db.UserGames.AnyAsync(ug => ug.UserId == order.UserId && ug.GameId == item.GameId, ct))
+                {
+                    db.UserGames.Add(new UserGame { UserId = order.UserId, GameId = item.GameId, OrderId = order.Id });
+                }
+                if (item.Game != null)
+                {
+                    if (item.LineTotal > 0) item.Game.PurchaseCount++;
+                    else item.Game.FreeClaimCount++;
+                }
+            }
+
+            late.Status = LatePaymentStatus.ApprovedToPaid;
+            await notifications.CreateAsync(order.UserId, NotificationType.OrderPaid,
+                $"Đơn hàng #{order.OrderCode} đã được đối soát kích hoạt",
+                $"Admin đã xác nhận giao dịch {late.TransactionId} và cấp quyền trò chơi cho đơn hàng #{order.OrderCode}.",
+                order.Id, "Order", null, ct);
+        }
+        else if (action == LatePaymentStatus.MarkedForRefund)
+        {
+            late.Status = LatePaymentStatus.MarkedForRefund;
+            await notifications.CreateAsync(order.UserId, NotificationType.RefundCompleted,
+                $"Hoàn trả giao dịch trễ đơn #{order.OrderCode}",
+                $"Giao dịch {late.TransactionId} ({late.Amount:N0} VND) đã được đối soát hoàn trả cho bạn. Ghi chú: {note}" +
+                (string.IsNullOrWhiteSpace(request.RefundReference) ? "" : $" (Mã tham chiếu: {request.RefundReference.Trim()})"),
+                order.Id, "Order", null, ct);
+        }
+        else if (action == LatePaymentStatus.Ignored)
+        {
+            late.Status = LatePaymentStatus.Ignored;
+        }
+        else
+        {
+            throw new AppException("INVALID_RECONCILE_ACTION", "Hành động đối soát không hợp lệ (ApproveToPaid, MarkedForRefund hoặc Ignored).", 400);
+        }
+
+        late.AdminNote = note + (string.IsNullOrWhiteSpace(request.RefundReference) ? "" : $" [Ref: {request.RefundReference.Trim()}]");
+        late.ReviewedByAdminId = CurrentAdminId;
+        late.ReviewedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "LatePayment.Reconcile", "LatePaymentTransaction",
+            latePaymentId.ToString(), $"Action={action}, Order={order.OrderCode}, Tx={late.TransactionId}, Note={note}", ct: ct);
     }
 
     public async Task DeleteUserAsync(Guid userId, CancellationToken ct = default)
     {
         var user = await db.Users
-            .Include(u => u.UserRoles)
+            .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
             .Include(u => u.Reviews)
             .Include(u => u.Wishlists)
-            .Include(u => u.UserGames)
             .Include(u => u.AIChatHistories)
             .Include(u => u.Notifications)
-            .Include(u => u.Orders)
             .FirstOrDefaultAsync(u => u.Id == userId, ct)
-            ?? throw new Application.Common.AppException("USER_NOT_FOUND", "User not found", 404);
+            ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
 
-        // Delete DemoPlayHistories related to this user
+        if (user.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+            throw new AppException("CANNOT_DELETE_ADMIN", "Không thể xóa tài khoản Quản trị viên (Admin).", 400);
+
+        var hasOrders = await db.Orders.AnyAsync(o => o.UserId == userId, ct);
+        var hasOwnedGames = await db.UserGames.AnyAsync(ug => ug.UserId == userId, ct);
+        var hasDownloads = await db.DownloadHistories.AnyAsync(dh => dh.UserId == userId, ct);
+        if (hasOrders || hasOwnedGames || hasDownloads)
+        {
+            throw new AppException(
+                "CANNOT_DELETE_USER_WITH_HISTORY",
+                "Không thể xóa tài khoản đã có đơn hàng, lịch sử giao dịch hoặc quyền sở hữu game. Vui lòng sử dụng chức năng Khóa tài khoản.",
+                400);
+        }
+
         var demoPlayHistories = await db.DemoPlayHistories.Where(d => d.UserId == userId).ToListAsync(ct);
         db.DemoPlayHistories.RemoveRange(demoPlayHistories);
 
-        // Delete Orders, OrderItems, Payments related to this user
-        var orderIds = user.Orders.Select(o => o.Id).ToList();
-        if (orderIds.Count > 0)
+        var tokens = await db.AuthVerificationTokens.Where(t => t.Email == user.Email).ToListAsync(ct);
+        db.AuthVerificationTokens.RemoveRange(tokens);
+
+        // Delete child replies targeting this user's reviews before removing reviews
+        var userReviewIds = user.Reviews.Select(r => r.Id).ToList();
+        var affectedGameIds = user.Reviews.Select(r => r.GameId).Distinct().ToList();
+        if (userReviewIds.Count > 0)
         {
-            var payments = await db.Payments.Where(p => orderIds.Contains(p.OrderId)).ToListAsync(ct);
-            var orderItems = await db.OrderItems.Where(oi => orderIds.Contains(oi.OrderId)).ToListAsync(ct);
-            db.Payments.RemoveRange(payments);
-            db.OrderItems.RemoveRange(orderItems);
-            db.Orders.RemoveRange(user.Orders);
+            var repliesToUser = await db.Reviews.Where(r => r.ParentId != null && userReviewIds.Contains(r.ParentId.Value) && r.UserId != userId).ToListAsync(ct);
+            db.Reviews.RemoveRange(repliesToUser);
         }
 
-        // Delete other navigation entities
         db.UserRoles.RemoveRange(user.UserRoles);
         db.Reviews.RemoveRange(user.Reviews);
         db.Wishlists.RemoveRange(user.Wishlists);
-        db.UserGames.RemoveRange(user.UserGames);
         db.AIChatHistories.RemoveRange(user.AIChatHistories);
         db.Notifications.RemoveRange(user.Notifications);
 
-        // Finally, delete the User
+        var deletedEmail = user.Email;
         db.Users.Remove(user);
-
         await db.SaveChangesAsync(ct);
-    }
 
-    public async Task ResetDemoPlaysAsync(CancellationToken ct = default)
-    {
-        // Delete all DemoPlayHistories
-        db.DemoPlayHistories.RemoveRange(db.DemoPlayHistories);
-
-        // Reset DemoPlayCount to 0 for all games
-        var games = await db.Games.ToListAsync(ct);
-        foreach (var game in games)
+        if (affectedGameIds.Count > 0)
         {
-            game.DemoPlayCount = 0;
+            var affectedGames = await db.Games.Where(g => affectedGameIds.Contains(g.Id)).ToListAsync(ct);
+            foreach (var g in affectedGames)
+            {
+                var rated = await db.Reviews
+                    .Where(r => r.GameId == g.Id && r.IsApproved && r.ParentId == null && r.Rating.HasValue)
+                    .Select(r => r.Rating!.Value)
+                    .ToListAsync(ct);
+                g.ReviewCount = rated.Count;
+                g.AvgRating = rated.Count > 0 ? Math.Round((decimal)rated.Average(r => (int)r), 2) : 0;
+            }
+            await db.SaveChangesAsync(ct);
         }
 
-        await db.SaveChangesAsync(ct);
+        cache.Remove($"auth:user:{userId}");
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "User.Delete", "User", userId.ToString(),
+            $"Deleted user {deletedEmail} (no order/ownership history)", ct: ct);
+    }
+
+    public async Task<IReadOnlyList<AdminAuditLogDto>> GetAuditLogsAsync(int limit = 100, CancellationToken ct = default)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, 500);
+        return await db.AdminAuditLogs.AsNoTracking()
+            .OrderByDescending(l => l.CreatedAt)
+            .Take(clampedLimit)
+            .Select(l => new AdminAuditLogDto(
+                l.Id, l.AdminEmail, l.Action, l.TargetEntityType, l.TargetEntityId,
+                l.Details, l.IpAddress, l.CreatedAt))
+            .ToListAsync(ct);
     }
 
     public async Task<AdminAnalyticsDto> GetAnalyticsAsync(
-        string? range, 
-        DateTime? startDate, 
-        DateTime? endDate, 
+        string? range,
+        DateTime? startDate,
+        DateTime? endDate,
         CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -891,37 +1251,60 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
             end = now;
         }
 
+        var adminUserIds = await db.UserRoles.AsNoTracking()
+            .Where(ur => ur.Role.Name == RoleNames.Admin)
+            .Select(ur => ur.UserId)
+            .ToHashSetAsync(ct);
+
         var duration = end - start;
         var prevStart = start - duration;
         var prevEnd = start;
 
-        var selectedPeriod = await GetSummaryForRangeAsync(start, end, ct);
-        var previousPeriod = await GetSummaryForRangeAsync(prevStart, prevEnd, ct);
+        var selectedPeriod = await GetSummaryForRangeAsync(start, end, adminUserIds, ct);
+        var previousPeriod = await GetSummaryForRangeAsync(prevStart, prevEnd, adminUserIds, ct);
 
-        // Filter daily/weekly/monthly trends in range
-        var dailyOrders = await db.Orders
-            .AsNoTracking()
-            .Where(o => o.Status == OrderStatus.Paid && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
-            .Select(o => new { Date = (o.CompletedAt ?? o.CreatedAt).Date, Amount = o.TotalAmount })
+        // Batched period queries (eliminates N+1 loops)
+        var periodOrders = await db.Orders.AsNoTracking()
+            .Include(o => o.Items)
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded)
+                && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
+            .Select(o => new
+            {
+                o.Id,
+                o.UserId,
+                o.Status,
+                o.TotalAmount,
+                Date = (o.CompletedAt ?? o.CreatedAt).Date,
+                Items = o.Items.Select(i => new { i.GameId, i.LineTotal }).ToList()
+            })
             .ToListAsync(ct);
 
-        var dailyUserGames = await db.UserGames
-            .AsNoTracking()
-            .Where(ug => !ug.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && ug.LastDownloadAt != null && ug.LastDownloadAt >= start && ug.LastDownloadAt <= end)
-            .Select(ug => ug.LastDownloadAt!.Value.Date)
+        var periodDownloads = await db.DownloadHistories.AsNoTracking()
+            .Where(d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt <= end)
+            .Select(d => new { d.GameId, d.UserId, Date = d.DownloadedAt.Date })
             .ToListAsync(ct);
 
-        var dailyUsers = await db.Users
-            .AsNoTracking()
-            .Where(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && u.CreatedAt >= start && u.CreatedAt <= end)
+        var periodNewUsers = await db.Users.AsNoTracking()
+            .Where(u => !adminUserIds.Contains(u.Id) && u.CreatedAt >= start && u.CreatedAt <= end)
             .Select(u => u.CreatedAt.Date)
             .ToListAsync(ct);
 
-        var dailyDemos = await db.DemoPlayHistories
-            .AsNoTracking()
-            .Where(d => (d.User == null || !d.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin)) && d.PlayedAt >= start && d.PlayedAt <= end)
-            .Select(d => d.PlayedAt.Date)
+        var periodDemos = await db.DemoPlayHistories.AsNoTracking()
+            .Where(d => (d.UserId == null || !adminUserIds.Contains(d.UserId.Value)) && d.PlayedAt >= start && d.PlayedAt <= end)
+            .Select(d => new { d.GameId, d.UserId, Date = d.PlayedAt.Date, d.PlayDurationSeconds })
             .ToListAsync(ct);
+
+        var periodUserGames = await db.UserGames.AsNoTracking()
+            .Where(ug => !adminUserIds.Contains(ug.UserId) && ug.AcquiredAt >= start && ug.AcquiredAt <= end)
+            .Select(ug => new { ug.GameId, ug.UserId })
+            .ToListAsync(ct);
+
+        var periodWishlists = await db.Wishlists.AsNoTracking()
+            .Where(w => !adminUserIds.Contains(w.UserId) && w.AddedAt >= start && w.AddedAt <= end)
+            .Select(w => new { w.GameId, w.UserId })
+            .ToListAsync(ct);
+
+        var netPaidOrders = periodOrders.Where(o => o.Status == OrderStatus.Paid).ToList();
 
         var dailyTrend = new List<AnalyticsTrendPointDto>();
         var weeklyTrend = new List<AnalyticsTrendPointDto>();
@@ -929,18 +1312,17 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
 
         if (duration.TotalDays <= 31)
         {
-            var daysCount = (int)Math.Ceiling(duration.TotalDays);
-            if (daysCount < 1) daysCount = 1;
+            var daysCount = Math.Max(1, (int)Math.Ceiling(duration.TotalDays));
             for (int i = daysCount; i >= 0; i--)
             {
                 var date = end.Date.AddDays(-i);
                 if (date < start.Date) continue;
-                var dateStr = date.ToString("yyyy-MM-dd");
-                var rev = dailyOrders.Where(o => o.Date == date).Sum(o => o.Amount);
-                var dls = dailyUserGames.Count(d => d == date);
-                var regs = dailyUsers.Count(d => d == date);
-                var plays = dailyDemos.Count(d => d == date);
-                dailyTrend.Add(new AnalyticsTrendPointDto(dateStr, rev, dls, regs, plays));
+                var rev = netPaidOrders.Where(o => o.Date == date && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+                var purchases = netPaidOrders.Where(o => o.Date == date).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
+                var dls = periodDownloads.Count(d => d.Date == date);
+                var regs = periodNewUsers.Count(d => d == date);
+                var plays = periodDemos.Count(d => d.Date == date);
+                dailyTrend.Add(new AnalyticsTrendPointDto(date.ToString("yyyy-MM-dd"), rev, dls, regs, plays, purchases));
             }
         }
         else if (duration.TotalDays <= 365)
@@ -953,11 +1335,12 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                 var nextMonday = monday.AddDays(7);
                 var label = $"{monday:MM-dd} to {monday.AddDays(6):MM-dd}";
 
-                var rev = dailyOrders.Where(o => o.Date >= monday && o.Date < nextMonday).Sum(o => o.Amount);
-                var dls = dailyUserGames.Count(d => d >= monday && d < nextMonday);
-                var regs = dailyUsers.Count(d => d >= monday && d < nextMonday);
-                var plays = dailyDemos.Count(d => d >= monday && d < nextMonday);
-                weeklyTrend.Add(new AnalyticsTrendPointDto(label, rev, dls, regs, plays));
+                var rev = netPaidOrders.Where(o => o.Date >= monday && o.Date < nextMonday && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+                var purchases = netPaidOrders.Where(o => o.Date >= monday && o.Date < nextMonday).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
+                var dls = periodDownloads.Count(d => d.Date >= monday && d.Date < nextMonday);
+                var regs = periodNewUsers.Count(d => d >= monday && d < nextMonday);
+                var plays = periodDemos.Count(d => d.Date >= monday && d.Date < nextMonday);
+                weeklyTrend.Add(new AnalyticsTrendPointDto(label, rev, dls, regs, plays, purchases));
             }
         }
         else
@@ -970,81 +1353,77 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                 var firstOfNextMonth = firstOfMonth.AddMonths(1);
                 var label = firstOfMonth.ToString("yyyy-MM");
 
-                var rev = dailyOrders.Where(o => o.Date >= firstOfMonth && o.Date < firstOfNextMonth).Sum(o => o.Amount);
-                var dlsCount = dailyUserGames.Count(d => d >= firstOfMonth && d < firstOfNextMonth);
-                var regs = dailyUsers.Count(d => d >= firstOfMonth && d < firstOfNextMonth);
-                var plays = dailyDemos.Count(d => d >= firstOfMonth && d < firstOfNextMonth);
-                monthlyTrend.Add(new AnalyticsTrendPointDto(label, rev, dlsCount, regs, plays));
+                var rev = netPaidOrders.Where(o => o.Date >= firstOfMonth && o.Date < firstOfNextMonth && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+                var purchases = netPaidOrders.Where(o => o.Date >= firstOfMonth && o.Date < firstOfNextMonth).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
+                var dlsCount = periodDownloads.Count(d => d.Date >= firstOfMonth && d.Date < firstOfNextMonth);
+                var regs = periodNewUsers.Count(d => d >= firstOfMonth && d < firstOfNextMonth);
+                var plays = periodDemos.Count(d => d.Date >= firstOfMonth && d.Date < firstOfNextMonth);
+                monthlyTrend.Add(new AnalyticsTrendPointDto(label, rev, dlsCount, regs, plays, purchases));
             }
         }
 
-        // User Stats (calculated in period)
-        var users = await db.Users
-            .AsNoTracking()
-            .Where(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+        // User Stats (batched in-memory aggregation)
+        var nonAdminUsers = await db.Users.AsNoTracking()
+            .Where(u => !adminUserIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.Email, u.FullName, u.CreatedAt })
             .ToListAsync(ct);
-        var userStatsList = new List<DetailedUserStatDto>();
 
-        foreach (var u in users)
+        var ownershipCountByUser = periodUserGames.GroupBy(ug => ug.UserId).ToDictionary(g => g.Key, g => g.Count());
+        var spentByUser = netPaidOrders.GroupBy(o => o.UserId).ToDictionary(g => g.Key, g => g.Sum(x => x.TotalAmount));
+        var demoCountByUser = periodDemos.Where(d => d.UserId.HasValue).GroupBy(d => d.UserId!.Value).ToDictionary(g => g.Key, g => g.Count());
+
+        var userStatsList = nonAdminUsers.Select(u =>
         {
-            var purchasedCount = await db.UserGames
-                .CountAsync(ug => ug.UserId == u.Id && ug.AcquiredAt >= start && ug.AcquiredAt <= end, ct);
-            var spent = await db.Orders
-                .Where(o => o.UserId == u.Id && o.Status == OrderStatus.Paid && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
-                .SumAsync(o => o.TotalAmount, ct);
-            var demoPlaysCount = await db.DemoPlayHistories
-                .CountAsync(d => d.UserId == u.Id && d.PlayedAt >= start && d.PlayedAt <= end, ct);
+            var purchasedCount = ownershipCountByUser.GetValueOrDefault(u.Id, 0);
+            var spent = spentByUser.GetValueOrDefault(u.Id, 0m);
+            var demoPlaysCount = demoCountByUser.GetValueOrDefault(u.Id, 0);
 
             string segment = "New";
-            if (spent > 500000 || purchasedCount >= 3)
-            {
-                segment = "VIP";
-            }
-            else if (purchasedCount > 0)
-            {
-                segment = "Active";
-            }
-            else if (demoPlaysCount > 0)
-            {
-                segment = "Trial";
-            }
+            if (spent > 500000 || purchasedCount >= 3) segment = "VIP";
+            else if (purchasedCount > 0) segment = "Active";
+            else if (demoPlaysCount > 0) segment = "Trial";
 
-            userStatsList.Add(new DetailedUserStatDto(u.Id, u.Email, u.FullName, u.CreatedAt, purchasedCount, spent, demoPlaysCount, segment));
-        }
-        userStatsList = userStatsList.OrderByDescending(us => us.TotalSpent).ThenByDescending(us => us.GamesPurchased).ToList();
+            return new DetailedUserStatDto(u.Id, u.Email, u.FullName, u.CreatedAt, purchasedCount, spent, demoPlaysCount, segment);
+        })
+        .OrderByDescending(us => us.TotalSpent)
+        .ThenByDescending(us => us.GamesPurchased)
+        .ToList();
 
-        // Game Stats (calculated in period)
+        // Game Stats (batched in-memory aggregation)
         var allGames = await db.Games.AsNoTracking().ToListAsync(ct);
+        var totalOwnershipByGame = await db.UserGames.AsNoTracking()
+            .Where(ug => !adminUserIds.Contains(ug.UserId))
+            .GroupBy(ug => ug.GameId)
+            .Select(g => new { GameId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.GameId, x => x.Count, ct);
+
+        var periodOrderItemsFlat = periodOrders.SelectMany(o => o.Items.Select(i => new { o.Status, i.GameId, i.LineTotal })).ToList();
         var gameStatsList = new List<DetailedGameStatDto>();
+        var gameConversions = new List<GameConversionDto>();
 
         foreach (var g in allGames)
         {
-            var wishlistCount = await db.Wishlists
-                .CountAsync(w => !w.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && w.GameId == g.Id && w.AddedAt >= start && w.AddedAt <= end, ct);
-            var totalRev = await db.OrderItems
-                .Where(oi => oi.GameId == g.Id && oi.Order.Status == OrderStatus.Paid && (oi.Order.CompletedAt ?? oi.Order.CreatedAt) >= start && (oi.Order.CompletedAt ?? oi.Order.CreatedAt) <= end)
-                .SumAsync(oi => oi.LineTotal, ct);
-            var downloadsCount = await db.UserGames
-                .CountAsync(ug => !ug.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && ug.GameId == g.Id && ug.LastDownloadAt != null && ug.LastDownloadAt >= start && ug.LastDownloadAt <= end, ct);
-            var demoPlaysCount = await db.DemoPlayHistories
-                .CountAsync(d => (d.User == null || !d.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin)) && d.GameId == g.Id && d.PlayedAt >= start && d.PlayedAt <= end, ct);
+            var wishlistCount = periodWishlists.Count(w => w.GameId == g.Id);
+            var gItems = periodOrderItemsFlat.Where(i => i.GameId == g.Id).ToList();
+            var grossPurchases = gItems.Count(i => i.LineTotal > 0);
+            var netPurchases = gItems.Count(i => i.LineTotal > 0 && i.Status == OrderStatus.Paid);
+            var freeClaims = gItems.Count(i => i.LineTotal == 0 && i.Status == OrderStatus.Paid);
+            var totalRev = gItems.Where(i => i.LineTotal > 0 && i.Status == OrderStatus.Paid).Sum(i => i.LineTotal);
+            var downloadsCount = periodDownloads.Count(d => d.GameId == g.Id);
+            var gameDemos = periodDemos.Where(d => d.GameId == g.Id).ToList();
+            var demoPlaysCount = gameDemos.Count;
+            var ownershipCount = totalOwnershipByGame.GetValueOrDefault(g.Id, 0);
 
-            var demoUsersCount = await db.DemoPlayHistories
-                .Where(d => d.GameId == g.Id && d.UserId != null && !d.User!.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && d.PlayedAt >= start && d.PlayedAt <= end)
-                .Select(d => d.UserId)
-                .Distinct()
-                .CountAsync(ct);
+            var demoUserSet = gameDemos.Where(d => d.UserId.HasValue).Select(d => d.UserId!.Value).ToHashSet();
+            var gameOwnersSet = periodUserGames.Where(ug => ug.GameId == g.Id).Select(ug => ug.UserId).ToHashSet();
+            double playToPurchaseRate = demoUserSet.Count > 0
+                ? Math.Round((double)demoUserSet.Count(uid => gameOwnersSet.Contains(uid)) / demoUserSet.Count * 100, 2)
+                : 0;
 
-            double playToPurchaseRate = 0;
-            if (demoUsersCount > 0)
-            {
-                var convertedDemoUsers = await db.UserGames
-                    .Where(ug => !ug.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && ug.GameId == g.Id && ug.AcquiredAt >= start && ug.AcquiredAt <= end && db.DemoPlayHistories.Any(d => d.GameId == g.Id && d.UserId == ug.UserId && d.PlayedAt >= start && d.PlayedAt <= end))
-                    .Select(ug => ug.UserId)
-                    .Distinct()
-                    .CountAsync(ct);
-                playToPurchaseRate = Math.Round((double)convertedDemoUsers / demoUsersCount * 100, 2);
-            }
+            var wishlistUserSet = periodWishlists.Where(w => w.GameId == g.Id).Select(w => w.UserId).ToHashSet();
+            double wishlistToPurchaseRate = wishlistUserSet.Count > 0
+                ? Math.Round((double)wishlistUserSet.Count(uid => gameOwnersSet.Contains(uid)) / wishlistUserSet.Count * 100, 2)
+                : 0;
 
             gameStatsList.Add(new DetailedGameStatDto(
                 g.Id,
@@ -1055,12 +1434,16 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
                 demoPlaysCount,
                 wishlistCount,
                 totalRev,
-                playToPurchaseRate
-            ));
-        }
-        gameStatsList = gameStatsList.OrderByDescending(gs => gs.TotalRevenue).ThenByDescending(gs => gs.Downloads).ToList();
+                playToPurchaseRate,
+                grossPurchases,
+                netPurchases,
+                freeClaims,
+                ownershipCount));
 
-        // Top Downloaded & Demo played in range
+            gameConversions.Add(new GameConversionDto(g.Id, g.Title, playToPurchaseRate, wishlistToPurchaseRate));
+        }
+
+        gameStatsList = gameStatsList.OrderByDescending(gs => gs.TotalRevenue).ThenByDescending(gs => gs.Downloads).ToList();
         var topDownloadedGames = gameStatsList
             .OrderByDescending(g => g.Downloads)
             .Take(10)
@@ -1070,38 +1453,18 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
         var topDemoPlayedGames = gameStatsList
             .OrderByDescending(g => g.DemoPlays)
             .Take(10)
-            .Select(g => new GameDemoStatDto(
-                g.Id,
-                g.Title,
-                g.DemoPlays,
-                (int)(db.DemoPlayHistories.Where(d => (d.User == null || !d.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin)) && d.GameId == g.Id && d.PlayedAt >= start && d.PlayedAt <= end).Average(d => d.PlayDurationSeconds) ?? 0)
-            ))
+            .Select(g =>
+            {
+                var durations = periodDemos.Where(d => d.GameId == g.Id && d.PlayDurationSeconds.HasValue).Select(d => d.PlayDurationSeconds!.Value).ToList();
+                var avgSec = durations.Count > 0 ? (int)durations.Average() : 0;
+                return new GameDemoStatDto(g.Id, g.Title, g.DemoPlays, avgSec);
+            })
             .ToList();
 
-        // Game Conversions in range
-        var gameConversions = gameStatsList
+        var orderedConversions = gameStatsList
             .OrderByDescending(g => g.Downloads)
             .Take(15)
-            .Select(g => {
-                var wishlistUsersCount = db.Wishlists
-                    .Where(w => !w.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && w.GameId == g.Id && w.AddedAt >= start && w.AddedAt <= end)
-                    .Select(w => w.UserId)
-                    .Distinct()
-                    .Count();
-
-                double wishlistToPurchaseRate = 0;
-                if (wishlistUsersCount > 0)
-                {
-                    var convertedWishlistUsers = db.UserGames
-                        .Where(ug => !ug.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && ug.GameId == g.Id && ug.AcquiredAt >= start && ug.AcquiredAt <= end && db.Wishlists.Any(w => w.GameId == g.Id && w.UserId == ug.UserId && w.AddedAt >= start && w.AddedAt <= end))
-                        .Select(ug => ug.UserId)
-                        .Distinct()
-                        .Count();
-                    wishlistToPurchaseRate = Math.Round((double)convertedWishlistUsers / wishlistUsersCount * 100, 2);
-                }
-
-                return new GameConversionDto(g.Id, g.Title, g.DemoToPurchaseRate, wishlistToPurchaseRate);
-            })
+            .Join(gameConversions, gs => gs.Id, gc => gc.GameId, (_, gc) => gc)
             .ToList();
 
         return new AdminAnalyticsDto(
@@ -1112,35 +1475,39 @@ public class AdminService(AppDbContext db, IEmailService email, IGoogleDriveServ
             monthlyTrend,
             topDownloadedGames,
             topDemoPlayedGames,
-            gameConversions,
+            orderedConversions,
             userStatsList,
-            gameStatsList
-        );
+            gameStatsList);
     }
 
-    private async Task<AnalyticsTimeSummaryDto> GetSummaryForRangeAsync(DateTime start, DateTime end, CancellationToken ct)
+    private async Task<AnalyticsTimeSummaryDto> GetSummaryForRangeAsync(DateTime start, DateTime end, HashSet<Guid> adminUserIds, CancellationToken ct)
     {
-        var revenue = await db.Orders
-            .Where(o => o.Status == OrderStatus.Paid && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
-            .SumAsync(o => o.TotalAmount, ct);
+        var periodOrders = await db.Orders.AsNoTracking()
+            .Include(o => o.Items)
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded)
+                && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
+            .Select(o => new { o.Status, o.TotalAmount, Items = o.Items.Select(i => i.LineTotal).ToList() })
+            .ToListAsync(ct);
 
-        var orders = await db.Orders
-            .Where(o => o.Status == OrderStatus.Paid && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
-            .CountAsync(ct);
+        var revenue = periodOrders.Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+        var ordersCount = periodOrders.Count(o => o.Status == OrderStatus.Paid);
+        var grossPurchases = periodOrders.SelectMany(o => o.Items).Count(lt => lt > 0);
+        var netPurchases = periodOrders.Where(o => o.Status == OrderStatus.Paid).SelectMany(o => o.Items).Count(lt => lt > 0);
+        var freeClaims = periodOrders.Where(o => o.Status == OrderStatus.Paid).SelectMany(o => o.Items).Count(lt => lt == 0);
 
-        var downloads = await db.UserGames
-            .Where(ug => !ug.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && ug.LastDownloadAt != null && ug.LastDownloadAt >= start && ug.LastDownloadAt <= end)
-            .CountAsync(ct);
+        var downloads = await db.DownloadHistories.CountAsync(
+            d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt <= end,
+            ct);
 
-        var registrations = await db.Users
-            .Where(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) && u.CreatedAt >= start && u.CreatedAt <= end)
-            .CountAsync(ct);
+        var registrations = await db.Users.CountAsync(
+            u => !adminUserIds.Contains(u.Id) && u.CreatedAt >= start && u.CreatedAt <= end,
+            ct);
 
-        var demoPlays = await db.DemoPlayHistories
-            .Where(d => (d.User == null || !d.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin)) && d.PlayedAt >= start && d.PlayedAt <= end)
-            .CountAsync(ct);
+        var demoPlays = await db.DemoPlayHistories.CountAsync(
+            d => (d.UserId == null || !adminUserIds.Contains(d.UserId.Value)) && d.PlayedAt >= start && d.PlayedAt <= end,
+            ct);
 
-        return new AnalyticsTimeSummaryDto(revenue, orders, downloads, registrations, demoPlays);
+        return new AnalyticsTimeSummaryDto(revenue, ordersCount, downloads, registrations, demoPlays, grossPurchases, netPurchases, freeClaims);
     }
 
     public async Task<TranslateGameTextResponse> TranslateGameTextAsync(TranslateGameTextRequest request, CancellationToken ct = default)

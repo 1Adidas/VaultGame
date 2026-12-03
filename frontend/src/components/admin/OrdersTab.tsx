@@ -1,25 +1,19 @@
 "use client";
 
-import { useState, useEffect, useRef, Fragment } from "react";
-import Link from "next/link";
-import { useTranslations, useLocale } from "next-intl";
-import { useAdminStats, useCategories } from "@/hooks/useGames";
-import { useAuthStore } from "@/lib/auth/store";
+import { useState } from "react";
+import { useLocale } from "next-intl";
 import { api, type ApiResponse } from "@/lib/api/client";
-import { formatPrice, formatDate, formatDateTime, resolveImageUrl } from "@/lib/utils";
-import { Button, Card, Input } from "@/components/ui/button";
+import { formatPrice, formatDateTime } from "@/lib/utils";
+import { Button, Card } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
-import {
-  LayoutDashboard, Gamepad2, ShoppingBag, Users as UsersIcon,
-  DollarSign, HelpCircle, Upload, Trash2, Edit, CheckCircle2,
-  XCircle, ToggleLeft, ToggleRight, Info, PlusCircle, Save, ExternalLink,
-  Bot, AlertTriangle, BarChart3, TrendingUp, Clock, ArrowUpRight, Download, Settings,
-  Sparkles, Globe, Loader2, Languages, Image as ImageIcon, Film, HardDrive,
-  Package, CreditCard, Shield, RefreshCw
-} from "lucide-react";
+import { CheckCircle2, XCircle, AlertTriangle, Clock, CreditCard, History } from "lucide-react";
+
+type OrderFilter = "all" | "normal" | "cancellation" | "late";
 
 export default function OrdersTab() {
   const locale = useLocale();
+  const isVi = locale === "vi";
+
   const { data: ordersList, isLoading, refetch: refetchOrders } = useQuery({
     queryKey: ["admin-orders-list"],
     queryFn: async () => {
@@ -28,36 +22,50 @@ export default function OrdersTab() {
     }
   });
 
+  const { data: latePaymentsList, isLoading: loadingLate, refetch: refetchLatePayments } = useQuery({
+    queryKey: ["admin-late-payments"],
+    queryFn: async () => {
+      const { data } = await api.get<ApiResponse<any[]>>("/admin/late-payments");
+      return data.data;
+    }
+  });
+
+  const [statusFilter, setStatusFilter] = useState<OrderFilter>("all");
+
+  // Direct cancel (Pending / Expired only)
   const [cancelingOrder, setCancelingOrder] = useState<{ id: string; code: string } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [submittingCancel, setSubmittingCancel] = useState(false);
 
-  const [deletingOrder, setDeletingOrder] = useState<{ id: string; code: string } | null>(null);
-  const [submittingDelete, setSubmittingDelete] = useState(false);
-
+  // Step 1 Refund Approval
   const [approvingOrder, setApprovingOrder] = useState<{ id: string; code: string } | null>(null);
   const [adminNote, setAdminNote] = useState("");
+  const [refundMethod, setRefundMethod] = useState("BankTransfer");
+  const [refundReference, setRefundReference] = useState("");
   const [submittingApprove, setSubmittingApprove] = useState(false);
 
+  // Reject Cancellation
   const [rejectingOrder, setRejectingOrder] = useState<{ id: string; code: string } | null>(null);
   const [submittingReject, setSubmittingReject] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<"all" | "normal" | "cancellation">("all");
 
-  const submitDeleteOrder = async () => {
-    if (!deletingOrder) return;
-    setSubmittingDelete(true);
-    try {
-      await api.delete(`/admin/orders/${deletingOrder.id}`);
-      alert(locale === "vi" ? "Xóa đơn hàng thành công!" : "Order deleted successfully!");
-      setDeletingOrder(null);
-      refetchOrders();
-    } catch (err: any) {
-      console.error("Failed to delete order", err);
-      alert(locale === "vi" ? "Xóa đơn hàng thất bại." : "Failed to delete order.");
-    } finally {
-      setSubmittingDelete(false);
-    }
-  };
+  // Step 2 Complete Refund -> Refunded
+  const [completingRefundOrder, setCompletingRefundOrder] = useState<{ id: string; code: string; refundMethod?: string } | null>(null);
+  const [completeRefundRef, setCompleteRefundRef] = useState("");
+  const [completeRefundMethod, setCompleteRefundMethod] = useState("BankTransfer");
+  const [completeRefundNote, setCompleteRefundNote] = useState("");
+  const [submittingCompleteRefund, setSubmittingCompleteRefund] = useState(false);
+
+  // Late Payment Reconciliation
+  const [reconcilingLate, setReconcilingLate] = useState<any | null>(null);
+  const [reconcileAction, setReconcileAction] = useState<"ApprovedToPaid" | "MarkedForRefund" | "Ignored">("ApprovedToPaid");
+  const [reconcileNote, setReconcileNote] = useState("");
+  const [reconcileRef, setReconcileRef] = useState("");
+  const [submittingReconcile, setSubmittingReconcile] = useState(false);
+
+  const [expandedHistoryOrderId, setExpandedHistoryOrderId] = useState<string | null>(null);
+
+  const extractErr = (err: any, fallback: string) =>
+    err?.response?.data?.error?.message || err?.response?.data?.message || fallback;
 
   const submitCancelOrder = async () => {
     if (!cancelingOrder) return;
@@ -66,13 +74,12 @@ export default function OrdersTab() {
       await api.post(`/admin/orders/${cancelingOrder.id}/cancel`, null, {
         params: { reason: cancelReason.trim() || undefined }
       });
-      alert(locale === "vi" ? "Hủy đơn hàng thành công!" : "Order cancelled successfully!");
+      alert(isVi ? "Đã hủy đơn hàng!" : "Order cancelled successfully!");
       setCancelingOrder(null);
       setCancelReason("");
       refetchOrders();
     } catch (err: any) {
-      console.error("Failed to cancel order", err);
-      alert(locale === "vi" ? "Hủy đơn hàng thất bại." : "Failed to cancel order.");
+      alert(extractErr(err, isVi ? "Hủy đơn hàng thất bại." : "Failed to cancel order."));
     } finally {
       setSubmittingCancel(false);
     }
@@ -80,18 +87,24 @@ export default function OrdersTab() {
 
   const submitApproveCancellation = async () => {
     if (!approvingOrder) return;
+    if (!adminNote.trim()) {
+      alert(isVi ? "Ghi chú đối soát (AdminNote) là bắt buộc khi duyệt hủy." : "Admin note is required to approve cancellation.");
+      return;
+    }
     setSubmittingApprove(true);
     try {
       await api.post(`/admin/orders/${approvingOrder.id}/approve-cancellation`, {
-        adminNote: adminNote.trim() || undefined
+        adminNote: adminNote.trim(),
+        refundMethod: refundMethod || "BankTransfer",
+        refundReference: refundReference.trim() || undefined,
       });
-      alert(locale === "vi" ? "Duyệt yêu cầu hủy đơn hàng thành công!" : "Order cancellation approved successfully!");
+      alert(isVi ? "Đã duyệt hủy và thu hồi license. Vui lòng hoàn tiền thật và xác nhận Bước 2." : "Cancellation approved. Complete transfer then confirm refund.");
       setApprovingOrder(null);
       setAdminNote("");
+      setRefundReference("");
       refetchOrders();
     } catch (err: any) {
-      console.error("Failed to approve cancellation", err);
-      alert(locale === "vi" ? "Duyệt yêu cầu hủy thất bại." : "Failed to approve cancellation.");
+      alert(extractErr(err, isVi ? "Duyệt yêu cầu hủy thất bại." : "Failed to approve cancellation."));
     } finally {
       setSubmittingApprove(false);
     }
@@ -99,391 +112,668 @@ export default function OrdersTab() {
 
   const submitRejectCancellation = async () => {
     if (!rejectingOrder) return;
+    if (!adminNote.trim()) {
+      alert(isVi ? "Vui lòng nhập lý do từ chối gửi khách hàng." : "Rejection note is required.");
+      return;
+    }
     setSubmittingReject(true);
     try {
       await api.post(`/admin/orders/${rejectingOrder.id}/reject-cancellation`, {
-        adminNote: adminNote.trim() || undefined
+        adminNote: adminNote.trim(),
       });
-      alert(locale === "vi" ? "Từ chối yêu cầu hủy đơn hàng thành công!" : "Order cancellation request rejected successfully!");
+      alert(isVi ? "Đã từ chối yêu cầu hoàn tiền. Khách có thể gửi lại nếu bổ sung lý do." : "Request rejected.");
       setRejectingOrder(null);
       setAdminNote("");
       refetchOrders();
     } catch (err: any) {
-      console.error("Failed to reject cancellation", err);
-      alert(locale === "vi" ? "Từ chối yêu cầu hủy thất bại." : "Failed to reject cancellation request.");
+      alert(extractErr(err, isVi ? "Từ chối yêu cầu hủy thất bại." : "Failed to reject request."));
     } finally {
       setSubmittingReject(false);
+    }
+  };
+
+  const submitCompleteRefund = async () => {
+    if (!completingRefundOrder) return;
+    if (!completeRefundRef.trim()) {
+      alert(isVi ? "Mã tham chiếu hoàn tiền (RefundReference) là bắt buộc." : "Refund reference is required.");
+      return;
+    }
+    setSubmittingCompleteRefund(true);
+    try {
+      await api.post(`/admin/orders/${completingRefundOrder.id}/complete-refund`, {
+        refundReference: completeRefundRef.trim(),
+        refundMethod: completeRefundMethod || "BankTransfer",
+        adminNote: completeRefundNote.trim() || undefined,
+      });
+      alert(isVi ? "Đã xác nhận hoàn tiền thành công! Đơn hàng chuyển sang Refunded." : "Order marked as Refunded.");
+      setCompletingRefundOrder(null);
+      setCompleteRefundRef("");
+      setCompleteRefundNote("");
+      refetchOrders();
+    } catch (err: any) {
+      alert(extractErr(err, isVi ? "Không thể hoàn tất hoàn tiền." : "Failed to complete refund."));
+    } finally {
+      setSubmittingCompleteRefund(false);
+    }
+  };
+
+  const submitReconcileLatePayment = async () => {
+    if (!reconcilingLate) return;
+    if (!reconcileNote.trim()) {
+      alert(isVi ? "Vui lòng nhập ghi chú đối soát bắt buộc." : "Admin reconciliation note is required.");
+      return;
+    }
+    setSubmittingReconcile(true);
+    try {
+      await api.post(`/admin/late-payments/${reconcilingLate.id}/reconcile`, {
+        action: reconcileAction,
+        adminNote: reconcileNote.trim(),
+        refundReference: reconcileRef.trim() || undefined,
+      });
+      alert(isVi ? "Đã đối soát giao dịch trễ thành công!" : "Late payment reconciled!");
+      setReconcilingLate(null);
+      setReconcileNote("");
+      setReconcileRef("");
+      refetchLatePayments();
+      refetchOrders();
+    } catch (err: any) {
+      alert(extractErr(err, isVi ? "Đối soát thất bại." : "Reconciliation failed."));
+    } finally {
+      setSubmittingReconcile(false);
     }
   };
 
   if (isLoading) return <p className="text-zinc-500">Đang tải danh sách đơn hàng...</p>;
 
   const orders = ordersList ?? [];
+  const latePayments = latePaymentsList ?? [];
+  const pendingLateCount = latePayments.filter((lp: any) => lp.status === "PendingReview").length;
+  const pendingCancelCount = orders.filter((o: any) => o.status === "CancellationPending" || o.status === "CancellationApproved").length;
 
   const filteredOrders = orders.filter((o: any) => {
     if (statusFilter === "all") return true;
-    if (statusFilter === "cancellation") return o.status === "CancellationPending";
+    if (statusFilter === "cancellation") return o.status === "CancellationPending" || o.status === "CancellationApproved" || o.status === "Refunded";
     if (statusFilter === "normal") return o.status !== "CancellationPending" && o.status !== "CancellationApproved";
     return true;
   });
+
+  const getStatusStyle = (status: string) => {
+    switch (status) {
+      case "Paid": return "bg-green-500/10 text-green-400 border-green-500/20";
+      case "Pending": return "bg-yellow-500/10 text-yellow-400 border-yellow-500/20";
+      case "Expired": return "bg-zinc-500/15 text-zinc-300 border-zinc-500/30";
+      case "Cancelled": return "bg-red-500/10 text-red-400 border-red-500/20";
+      case "CancellationPending": return "bg-amber-500/10 text-amber-400 border-amber-500/20";
+      case "CancellationApproved": return "bg-teal-500/10 text-teal-400 border-teal-500/20";
+      case "Refunded": return "bg-emerald-500/10 text-emerald-300 border-emerald-500/25";
+      default: return "bg-zinc-500/10 text-zinc-400 border-zinc-500/20";
+    }
+  };
+
+  const getStatusLabel = (status: string) => {
+    if (isVi) {
+      switch (status) {
+        case "Paid": return "Đã thanh toán";
+        case "Pending": return "Chờ thanh toán";
+        case "Expired": return "Hết hạn QR";
+        case "Cancelled": return "Đã hủy";
+        case "CancellationPending": return "Chờ duyệt hủy";
+        case "CancellationApproved": return "Chờ hoàn tiền";
+        case "Refunded": return "Đã hoàn tiền";
+        default: return status;
+      }
+    }
+    return status;
+  };
 
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-white">Quản Lý Đơn Hàng</h1>
-          <p className="text-sm text-zinc-400 mt-1">Theo dõi toàn bộ đơn hàng, đối soát trạng thái giao dịch và phê duyệt yêu cầu hủy đơn.</p>
+          <h1 className="text-3xl font-bold text-white">Quản Lý Đơn Hàng & Đối Soát</h1>
+          <p className="text-sm text-zinc-400 mt-1">Theo dõi giao dịch, quy trình hoàn tiền 2 bước và đối soát thanh toán QR quá hạn.</p>
         </div>
 
-        {/* Filters */}
-        <div className="flex gap-2.5">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setStatusFilter("all")}
-            className={`px-4 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
               statusFilter === "all"
-                ? "bg-violet-600 border-violet-500 text-white shadow-lg shadow-violet-900/20"
+                ? "bg-violet-600 border-violet-500 text-white"
                 : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
             }`}
           >
-            Tất cả đơn hàng
+            Tất cả ({orders.length})
           </button>
           <button
             onClick={() => setStatusFilter("normal")}
-            className={`px-4 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
               statusFilter === "normal"
-                ? "bg-violet-600 border-violet-500 text-white shadow-lg shadow-violet-900/20"
+                ? "bg-violet-600 border-violet-500 text-white"
                 : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
             }`}
           >
-            Đơn hàng thông thường
+            Đơn thường
           </button>
           <button
             onClick={() => setStatusFilter("cancellation")}
-            className={`px-4 py-2 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${
               statusFilter === "cancellation"
-                ? "bg-violet-600 border-violet-500 text-white shadow-lg shadow-violet-900/20"
+                ? "bg-violet-600 border-violet-500 text-white"
                 : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
             }`}
           >
-            Đơn hàng chờ duyệt hủy
-            {orders.some((o: any) => o.status === "CancellationPending") && (
-              <span className="px-1.5 py-0.5 text-[10px] bg-amber-500 text-zinc-950 font-bold rounded-full animate-pulse">
-                {orders.filter((o: any) => o.status === "CancellationPending").length}
+            Hủy & Hoàn tiền
+            {pendingCancelCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] bg-amber-500 text-zinc-950 font-bold rounded-full">
+                {pendingCancelCount}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => setStatusFilter("late")}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${
+              statusFilter === "late"
+                ? "bg-violet-600 border-violet-500 text-white"
+                : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
+            }`}
+          >
+            Giao dịch trễ (QR hết hạn)
+            {pendingLateCount > 0 && (
+              <span className="px-1.5 py-0.5 text-[10px] bg-rose-500 text-white font-bold rounded-full">
+                {pendingLateCount}
               </span>
             )}
           </button>
         </div>
       </div>
 
-      <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-zinc-400">
-            <thead>
-              <tr className="border-b border-white/5 text-zinc-500 font-semibold">
-                <th className="py-3 px-2">Mã Đơn Hàng</th>
-                <th className="py-3 px-2">Khách Hàng</th>
-                <th className="py-3 px-2">Trò Chơi Đã Mua</th>
-                <th className="py-3 px-2">Tổng Thanh Toán</th>
-                <th className="py-3 px-2">Trạng Thái</th>
-                <th className="py-3 px-2">Thời Gian Mua</th>
-                <th className="py-3 px-2 text-right">Thao Tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {filteredOrders.map((o: any) => {
-                const statusColors =
-                  o.status === "Paid" ? "bg-green-500/10 text-green-400 border-green-500/20" :
-                    o.status === "Pending" ? "bg-yellow-500/10 text-yellow-400 border-yellow-500/20" :
-                      o.status === "Cancelled" ? "bg-red-500/10 text-red-400 border-red-500/20" :
-                        o.status === "CancellationPending" ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
-                          o.status === "CancellationApproved" ? "bg-teal-500/10 text-teal-400 border-teal-500/20" :
-                            "bg-zinc-500/10 text-zinc-400 border-zinc-500/20";
-
-                const getStatusLabel = (status: string) => {
-                  if (locale === "vi") {
-                    switch (status) {
-                      case "Paid": return "Đã thanh toán";
-                      case "Pending": return "Chờ thanh toán";
-                      case "Cancelled": return "Đã hủy trực tiếp";
-                      case "CancellationPending": return "Chờ duyệt hủy";
-                      case "CancellationApproved": return "Đã duyệt hủy";
-                      default: return status;
-                    }
-                  } else {
-                    switch (status) {
-                      case "Paid": return "Paid";
-                      case "Pending": return "Pending";
-                      case "Cancelled": return "Cancelled";
-                      case "CancellationPending": return "Cancellation Pending";
-                      case "CancellationApproved": return "Cancellation Approved";
-                      default: return status;
-                    }
-                  }
-                };
-
-                return (
-                  <tr key={o.id} className="hover:text-white transition">
-                    <td className="py-4 font-mono font-semibold text-zinc-200">{o.orderCode}</td>
-                    <td className="py-4">
-                      <div className="flex flex-col">
-                        <span className="font-medium text-zinc-300">{o.buyerFullName}</span>
-                        <span className="text-xs text-zinc-500">{o.buyerEmail}</span>
-                      </div>
-                    </td>
-                    <td className="py-4 max-w-[280px]">
-                      <div className="flex flex-col gap-1">
-                        {o.items?.map((item: any, i: number) => (
-                          <span key={i} className="text-xs text-zinc-300 truncate" title={item.gameTitle}>
-                            • {item.gameTitle}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-4 font-bold text-violet-300">{formatPrice(o.totalAmount)}</td>
-                    <td className="py-4">
-                      <div className="flex flex-col items-start gap-1">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${statusColors}`}>
-                          {getStatusLabel(o.status)}
-                        </span>
-                        {o.status === "CancellationPending" && o.cancelReason && (
-                          <span className="text-[10px] text-zinc-400 mt-1 max-w-[200px] leading-relaxed break-words font-medium">
-                            {locale === "vi" ? "Lý do: " : "Reason: "}{o.cancelReason}
-                          </span>
-                        )}
-                        {o.status === "CancellationApproved" && (
-                          <div className="flex flex-col mt-1 max-w-[200px] gap-0.5 text-[10px] leading-relaxed break-words font-medium text-zinc-400">
-                            {o.cancelReason && <span>{locale === "vi" ? "Lý do: " : "Reason: "}{o.cancelReason}</span>}
-                            {o.adminNote && <span>Ghi chú: {o.adminNote}</span>}
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-4 text-xs text-zinc-500">{formatDateTime(o.createdAt)}</td>
-                    <td className="py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {o.status === "CancellationPending" && (
-                          <>
-                            <button
-                              onClick={() => setApprovingOrder({ id: o.id, code: o.orderCode })}
-                              className="rounded bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-2 py-1 text-xs transition border border-emerald-500/25 font-semibold cursor-pointer"
-                            >
-                              {locale === "vi" ? "Duyệt hủy" : "Approve"}
-                            </button>
-                            <button
-                              onClick={() => setRejectingOrder({ id: o.id, code: o.orderCode })}
-                              className="rounded bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white px-2 py-1 text-xs transition border border-rose-500/25 font-semibold cursor-pointer"
-                            >
-                              {locale === "vi" ? "Từ chối" : "Reject"}
-                            </button>
-                          </>
-                        )}
-                        {(o.status === "Paid" || o.status === "Pending") && (
-                          <button
-                            onClick={() => setCancelingOrder({ id: o.id, code: o.orderCode })}
-                            className="rounded bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white px-2 py-1 text-xs transition border border-red-500/25 font-semibold cursor-pointer"
-                          >
-                            {locale === "vi" ? "Hủy đơn" : "Cancel"}
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setDeletingOrder({ id: o.id, code: o.orderCode })}
-                          className="rounded bg-zinc-800 text-zinc-400 hover:bg-red-600 hover:text-white p-1.5 text-xs transition border border-white/5 cursor-pointer flex items-center justify-center"
-                          title={locale === "vi" ? "Xóa vĩnh viễn" : "Delete permanently"}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </div>
-                    </td>
+      {statusFilter === "late" ? (
+        <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur overflow-hidden">
+          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+            <Clock className="size-4 text-amber-400" />
+            Danh sách giao dịch webhook nhận sau khi QR hết hạn / bất thường
+          </h3>
+          {loadingLate ? (
+            <p className="text-sm text-zinc-500">Đang tải dữ liệu giao dịch trễ...</p>
+          ) : latePayments.length === 0 ? (
+            <p className="text-sm text-zinc-500 py-6 text-center">Không có giao dịch trễ nào cần đối soát.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm text-zinc-400">
+                <thead>
+                  <tr className="border-b border-white/5 text-zinc-500 font-semibold">
+                    <th className="py-3 px-2">Mã Đơn</th>
+                    <th className="py-3 px-2">Khách Hàng</th>
+                    <th className="py-3 px-2">Mã GD Ngân Hàng</th>
+                    <th className="py-3 px-2">Thực Nhận / Giá Trị Đơn</th>
+                    <th className="py-3 px-2">Thời Điểm GD / Nhận Webhook</th>
+                    <th className="py-3 px-2">Trạng Thái</th>
+                    <th className="py-3 px-2 text-right">Thao Tác</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {latePayments.map((lp: any) => (
+                    <tr key={lp.id} className="hover:text-white transition">
+                      <td className="py-4 px-2 font-mono font-semibold text-zinc-200">{lp.orderCode}</td>
+                      <td className="py-4 px-2">
+                        <div className="flex flex-col">
+                          <span className="text-zinc-200 font-medium">{lp.buyerFullName}</span>
+                          <span className="text-xs text-zinc-500">{lp.buyerEmail}</span>
+                        </div>
+                      </td>
+                      <td className="py-4 px-2 font-mono text-xs text-zinc-300">{lp.transactionId}</td>
+                      <td className="py-4 px-2">
+                        <div className="text-xs">
+                          <span className="font-bold text-emerald-400">{formatPrice(lp.amount)}</span>
+                          <span className="text-zinc-500"> / {formatPrice(lp.orderAmount)}</span>
+                        </div>
+                      </td>
+                      <td className="py-4 px-2 text-xs text-zinc-400">
+                        <div>Trả: {formatDateTime(lp.providerPaidAt)}</div>
+                        <div className="text-zinc-500">Nhận: {formatDateTime(lp.receivedAt)}</div>
+                      </td>
+                      <td className="py-4 px-2">
+                        <div className="flex flex-col gap-1 items-start">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                            lp.status === "PendingReview" ? "bg-amber-500/15 text-amber-300 border-amber-500/30" :
+                            lp.status === "ApprovedToPaid" ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" :
+                            lp.status === "MarkedForRefund" ? "bg-rose-500/15 text-rose-300 border-rose-500/30" :
+                            "bg-zinc-500/15 text-zinc-300 border-zinc-500/30"
+                          }`}>
+                            {lp.status}
+                          </span>
+                          <span className="text-[11px] text-zinc-400 max-w-[220px]">{lp.reason}</span>
+                          {lp.adminNote && <span className="text-[10px] text-zinc-500">Note: {lp.adminNote}</span>}
+                        </div>
+                      </td>
+                      <td className="py-4 px-2 text-right">
+                        {lp.status === "PendingReview" ? (
+                          <button
+                            onClick={() => {
+                              setReconcilingLate(lp);
+                              setReconcileAction("ApprovedToPaid");
+                              setReconcileNote("");
+                              setReconcileRef("");
+                            }}
+                            className="rounded bg-violet-600/20 text-violet-300 hover:bg-violet-600 hover:text-white px-2.5 py-1 text-xs font-semibold border border-violet-500/25 cursor-pointer"
+                          >
+                            Đối soát
+                          </button>
+                        ) : (
+                          <span className="text-xs text-zinc-500">
+                            {lp.reviewedAt ? formatDateTime(lp.reviewedAt) : "Đã xử lý"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : (
+        <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-zinc-400">
+              <thead>
+                <tr className="border-b border-white/5 text-zinc-500 font-semibold">
+                  <th className="py-3 px-2">Mã Đơn Hàng</th>
+                  <th className="py-3 px-2">Khách Hàng</th>
+                  <th className="py-3 px-2">Trò Chơi Đã Mua</th>
+                  <th className="py-3 px-2">Tổng Thanh Toán</th>
+                  <th className="py-3 px-2">Trạng Thái & Chi Tiết</th>
+                  <th className="py-3 px-2">Thời Gian</th>
+                  <th className="py-3 px-2 text-right">Thao Tác</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {filteredOrders.map((o: any) => {
+                  const historyCount = o.cancellationRequests?.length ?? 0;
+                  const isExpanded = expandedHistoryOrderId === o.id;
+                  return (
+                    <tr key={o.id} className="hover:text-white transition align-top">
+                      <td className="py-4 px-2 font-mono font-semibold text-zinc-200">{o.orderCode}</td>
+                      <td className="py-4 px-2">
+                        <div className="flex flex-col">
+                          <span className="font-medium text-zinc-300">{o.buyerFullName}</span>
+                          <span className="text-xs text-zinc-500">{o.buyerEmail}</span>
+                        </div>
+                      </td>
+                      <td className="py-4 px-2 max-w-[240px]">
+                        <div className="flex flex-col gap-1">
+                          {o.items?.map((item: any, i: number) => (
+                            <span key={i} className="text-xs text-zinc-300 truncate" title={item.gameTitle}>
+                              • {item.gameTitle}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-4 px-2 font-bold text-violet-300 whitespace-nowrap">{formatPrice(o.totalAmount)}</td>
+                      <td className="py-4 px-2">
+                        <div className="flex flex-col items-start gap-1 max-w-[260px]">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${getStatusStyle(o.status)}`}>
+                            {getStatusLabel(o.status)}
+                          </span>
+                          {o.cancelReason && (
+                            <span className="text-[10px] text-zinc-400 break-words">
+                              Lý do: {o.cancelReason}
+                            </span>
+                          )}
+                          {o.adminNote && (
+                            <span className="text-[10px] text-zinc-400 break-words">
+                              Admin: {o.adminNote}
+                            </span>
+                          )}
+                          {o.refundReference && (
+                            <span className="text-[10px] text-emerald-400 font-mono break-all">
+                              Ref: {o.refundReference} ({o.refundMethod || "Manual"})
+                            </span>
+                          )}
+                          {historyCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedHistoryOrderId(isExpanded ? null : o.id)}
+                              className="inline-flex items-center gap-1 text-[10px] text-violet-400 hover:underline mt-0.5 cursor-pointer"
+                            >
+                              <History className="size-3" />
+                              {isExpanded ? "Ẩn lịch sử hoàn tiền" : `Xem lịch sử yêu cầu (${historyCount})`}
+                            </button>
+                          )}
+                          {isExpanded && historyCount > 0 && (
+                            <div className="mt-1 space-y-1.5 w-full rounded-lg border border-white/5 bg-zinc-950/80 p-2 text-[10px]">
+                              {o.cancellationRequests.map((req: any, idx: number) => (
+                                <div key={req.id || idx} className="border-b border-white/5 last:border-0 pb-1 last:pb-0">
+                                  <div className="flex justify-between text-zinc-300 font-semibold">
+                                    <span>Lần #{req.attemptNumber}: {req.status}</span>
+                                    <span className="text-zinc-500">{formatDateTime(req.createdAt)}</span>
+                                  </div>
+                                  <div className="text-zinc-400">Lý do: {req.reason}</div>
+                                  {req.adminNote && <div className="text-zinc-400">Admin: {req.adminNote}</div>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-4 px-2 text-xs text-zinc-500 whitespace-nowrap">
+                        <div>Tạo: {formatDateTime(o.createdAt)}</div>
+                        {o.completedAt && <div className="text-emerald-500/80">Xong: {formatDateTime(o.completedAt)}</div>}
+                        {o.refundedAt && <div className="text-teal-400/80">Hoàn: {formatDateTime(o.refundedAt)}</div>}
+                      </td>
+                      <td className="py-4 px-2 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-2">
+                          {o.status === "CancellationPending" && (
+                            <>
+                              <button
+                                onClick={() => {
+                                  setApprovingOrder({ id: o.id, code: o.orderCode });
+                                  setAdminNote("");
+                                  setRefundMethod("BankTransfer");
+                                  setRefundReference("");
+                                }}
+                                className="rounded bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-2.5 py-1 text-xs transition border border-emerald-500/25 font-semibold cursor-pointer"
+                              >
+                                {isVi ? "Duyệt hủy" : "Approve"}
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRejectingOrder({ id: o.id, code: o.orderCode });
+                                  setAdminNote("");
+                                }}
+                                className="rounded bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white px-2.5 py-1 text-xs transition border border-rose-500/25 font-semibold cursor-pointer"
+                              >
+                                {isVi ? "Từ chối" : "Reject"}
+                              </button>
+                            </>
+                          )}
+                          {o.status === "CancellationApproved" && (
+                            <button
+                              onClick={() => {
+                                setCompletingRefundOrder({ id: o.id, code: o.orderCode, refundMethod: o.refundMethod });
+                                setCompleteRefundMethod(o.refundMethod || "BankTransfer");
+                                setCompleteRefundRef("");
+                                setCompleteRefundNote("");
+                              }}
+                              className="rounded bg-teal-600/20 text-teal-300 hover:bg-teal-600 hover:text-white px-2.5 py-1 text-xs transition border border-teal-500/25 font-semibold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <CreditCard className="size-3.5" />
+                              Hoàn tất hoàn tiền
+                            </button>
+                          )}
+                          {(o.status === "Pending" || o.status === "Expired") && (
+                            <button
+                              onClick={() => {
+                                setCancelingOrder({ id: o.id, code: o.orderCode });
+                                setCancelReason("");
+                              }}
+                              className="rounded bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white px-2.5 py-1 text-xs transition border border-red-500/25 font-semibold cursor-pointer"
+                            >
+                              {isVi ? "Hủy đơn" : "Cancel"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
+      {/* Cancel Pending/Expired Order Modal */}
       {cancelingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
             <div>
-              <h3 className="text-lg font-bold text-white">
-                {locale === "vi" ? `Hủy đơn hàng ${cancelingOrder.code}` : `Cancel Order ${cancelingOrder.code}`}
-              </h3>
+              <h3 className="text-lg font-bold text-white">Hủy đơn chưa thanh toán {cancelingOrder.code}</h3>
               <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-                {locale === "vi"
-                  ? "Các tựa game trong đơn hàng này sẽ bị thu hồi và xóa khỏi thư viện của người mua. Bạn có muốn điền lý do hủy đơn hàng?"
-                  : "The purchased games in this order will be revoked and deleted from the buyer's library. Would you like to specify a cancellation reason?"}
+                Chỉ áp dụng cho đơn Pending hoặc Expired chưa thu tiền. Đơn đã Paid phải thực hiện qua quy trình hoàn tiền chuẩn.
               </p>
             </div>
-            
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider block">
-                {locale === "vi" ? "Lý do hủy đơn (Tùy chọn)" : "Reason for cancellation (Optional)"}
-              </label>
-              <textarea
-                value={cancelReason}
-                onChange={(e) => setCancelReason(e.target.value)}
-                placeholder={locale === "vi" ? "Nhập lý do hủy..." : "Enter reason..."}
-                className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-4 py-2 text-sm text-white outline-none focus:border-violet-500 transition-colors resize-none"
-              />
-            </div>
-            
-            <div className="flex justify-end gap-3 pt-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setCancelingOrder(null);
-                  setCancelReason("");
-                }}
-                disabled={submittingCancel}
-                className="text-xs border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                {locale === "vi" ? "Bỏ qua" : "Dismiss"}
+            <textarea
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Lý do hủy đơn (tùy chọn)..."
+              className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-4 py-2 text-sm text-white outline-none focus:border-violet-500 resize-none"
+            />
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setCancelingOrder(null)} disabled={submittingCancel} className="text-xs border-zinc-800 text-zinc-400">
+                Bỏ qua
               </Button>
-              <Button
-                onClick={submitCancelOrder}
-                disabled={submittingCancel}
-                className="text-xs bg-red-600 hover:bg-red-500 text-white font-semibold flex items-center gap-1.5"
-              >
-                {submittingCancel && <span className="size-3.5 border-2 border-white border-t-transparent rounded-full animate-spin mr-1" />}
-                {locale === "vi" ? "Hủy đơn hàng" : "Confirm Cancel"}
+              <Button onClick={submitCancelOrder} disabled={submittingCancel} className="text-xs bg-red-600 hover:bg-red-500 text-white font-semibold">
+                {submittingCancel ? "Đang xử lý..." : "Xác nhận hủy đơn"}
               </Button>
             </div>
           </Card>
         </div>
       )}
-      {deletingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-6">
+
+      {/* Approve Cancellation Modal (Step 1) */}
+      {approvingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
             <div>
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <AlertTriangle className="size-5 text-red-500" />
-                {locale === "vi" ? `Xóa vĩnh viễn đơn hàng ${deletingOrder.code}` : `Delete Permanently Order ${deletingOrder.code}`}
-              </h3>
-              <p className="text-sm text-zinc-400 mt-3 leading-relaxed">
-                {locale === "vi"
-                  ? "Hành động này sẽ xóa vĩnh viễn lịch sử đơn hàng khỏi hệ thống và thu hồi game khỏi thư viện của người mua. Hành động này KHÔNG thể hoàn tác."
-                  : "This action will permanently delete the order history from the system and revoke game access from the buyer's library. This action CANNOT be undone."}
-              </p>
-            </div>
-            
-            <div className="flex justify-end gap-3 pt-2">
-              <Button
-                variant="outline"
-                onClick={() => setDeletingOrder(null)}
-                className="text-xs border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                disabled={submittingDelete}
-              >
-                {locale === "vi" ? "Hủy bỏ" : "Cancel"}
-              </Button>
-              <Button
-                onClick={submitDeleteOrder}
-                disabled={submittingDelete}
-                className="text-xs bg-red-600 hover:bg-red-500 text-white font-semibold flex items-center gap-1.5"
-              >
-                {submittingDelete && <span className="size-3.5 border-2 border-white border-t-transparent rounded-full animate-spin mr-1" />}
-                {locale === "vi" ? "Xác nhận xóa" : "Confirm Delete"}
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
-      {approvingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-6">
-            <div>
-              <h3 className="text-lg font-bold text-white">
-                {locale === "vi" ? `Duyệt yêu cầu hủy đơn ${approvingOrder.code}` : `Approve Cancellation Order ${approvingOrder.code}`}
+                <CheckCircle2 className="size-5 text-emerald-400" />
+                Duyệt yêu cầu hủy {approvingOrder.code} (Bước 1)
               </h3>
               <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-                {locale === "vi"
-                  ? "Hành động này sẽ chấp nhận yêu cầu hủy đơn hàng của khách hàng, hoàn tiền và thu hồi trò chơi khỏi thư viện của họ. Bạn có muốn gửi lời nhắn phản hồi?"
-                  : "This action will approve the customer's cancellation request, refund their purchase, and revoke games from their library. Do you want to include a response message?"}
+                Hệ thống sẽ thu hồi quyền sở hữu game và chuyển đơn sang trạng thái Chờ hoàn tiền (CancellationApproved). Sau khi chuyển tiền thật cho khách, hãy bấm "Hoàn tất hoàn tiền" để chuyển sang Refunded.
               </p>
             </div>
-            
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider block">
-                {locale === "vi" ? "Lời nhắn từ Admin (Tùy chọn)" : "Admin Response Note (Optional)"}
-              </label>
-              <textarea
-                value={adminNote}
-                onChange={(e) => setAdminNote(e.target.value)}
-                placeholder={locale === "vi" ? "Nhập lời nhắn phản hồi cho khách..." : "Enter reply message for customer..."}
-                className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-4 py-2 text-sm text-white outline-none focus:border-violet-500 transition-colors resize-none"
-              />
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Ghi chú đối soát (Bắt buộc)</label>
+                <textarea
+                  value={adminNote}
+                  onChange={(e) => setAdminNote(e.target.value)}
+                  placeholder="Nhập lý do duyệt và thông tin đối soát..."
+                  className="w-full h-20 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white outline-none focus:border-violet-500 resize-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Phương thức hoàn</label>
+                  <select
+                    value={refundMethod}
+                    onChange={(e) => setRefundMethod(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none"
+                  >
+                    <option value="BankTransfer">Chuyển khoản NH</option>
+                    <option value="Manual">Thủ công</option>
+                    <option value="Sepay">Sepay Refund</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Mã tham chiếu (nếu có)</label>
+                  <input
+                    type="text"
+                    value={refundReference}
+                    onChange={(e) => setRefundReference(e.target.value)}
+                    placeholder="VD: REF-..."
+                    className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none"
+                  />
+                </div>
+              </div>
             </div>
-            
-            <div className="flex justify-end gap-3 pt-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setApprovingOrder(null);
-                  setAdminNote("");
-                }}
-                disabled={submittingApprove}
-                className="text-xs border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                {locale === "vi" ? "Bỏ qua" : "Dismiss"}
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setApprovingOrder(null)} disabled={submittingApprove} className="text-xs border-zinc-800 text-zinc-400">
+                Bỏ qua
               </Button>
               <Button
                 onClick={submitApproveCancellation}
-                disabled={submittingApprove}
-                className="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"
+                disabled={submittingApprove || !adminNote.trim()}
+                className="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
               >
-                {submittingApprove && <span className="size-3.5 border-2 border-white border-t-transparent rounded-full animate-spin mr-1" />}
-                {locale === "vi" ? "Xác nhận duyệt" : "Confirm Approve"}
+                {submittingApprove ? "Đang xử lý..." : "Xác nhận duyệt hủy"}
               </Button>
             </div>
           </Card>
         </div>
       )}
+
+      {/* Reject Cancellation Modal */}
       {rejectingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
             <div>
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <XCircle className="size-5 text-red-500" />
-                {locale === "vi" ? `Từ chối yêu cầu hủy đơn ${rejectingOrder.code}` : `Reject Cancellation Request Order ${rejectingOrder.code}`}
+                <XCircle className="size-5 text-rose-500" />
+                Từ chối yêu cầu hoàn tiền {rejectingOrder.code}
               </h3>
               <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-                {locale === "vi"
-                  ? "Hành động này sẽ từ chối yêu cầu hủy đơn của khách hàng. Đơn hàng sẽ khôi phục về trạng thái hoạt động bình thường. Bạn có muốn gửi kèm lời nhắn giải thích lý do từ chối?"
-                  : "This action will reject the customer's cancellation request. The order status will revert to its active state. Do you want to include an explanation note?"}
+                Đơn hàng sẽ quay về Paid. Khách hàng vẫn có thể gửi lại yêu cầu mới tối đa theo chính sách nếu bổ sung thông tin.
               </p>
             </div>
-            
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider block">
-                {locale === "vi" ? "Lý do từ chối / Lời nhắn (Tùy chọn)" : "Rejection Reason / Note (Optional)"}
-              </label>
+            <div>
+              <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Lý do từ chối (Bắt buộc)</label>
               <textarea
                 value={adminNote}
                 onChange={(e) => setAdminNote(e.target.value)}
-                placeholder={locale === "vi" ? "Nhập lời nhắn phản hồi cho khách..." : "Enter reply message for customer..."}
-                className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-4 py-2 text-sm text-white outline-none focus:border-violet-500 transition-colors resize-none"
+                placeholder="Nhập lý do từ chối..."
+                className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white outline-none focus:border-violet-500 resize-none"
               />
             </div>
-            
-            <div className="flex justify-end gap-3 pt-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setRejectingOrder(null);
-                  setAdminNote("");
-                }}
-                disabled={submittingReject}
-                className="text-xs border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                {locale === "vi" ? "Bỏ qua" : "Dismiss"}
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setRejectingOrder(null)} disabled={submittingReject} className="text-xs border-zinc-800 text-zinc-400">
+                Bỏ qua
               </Button>
               <Button
                 onClick={submitRejectCancellation}
-                disabled={submittingReject}
-                className="text-xs bg-red-650 hover:bg-red-600 text-white font-semibold flex items-center gap-1.5"
+                disabled={submittingReject || !adminNote.trim()}
+                className="text-xs bg-rose-600 hover:bg-rose-500 text-white font-semibold"
               >
-                {submittingReject && <span className="size-3.5 border-2 border-white border-t-transparent rounded-full animate-spin mr-1" />}
-                {locale === "vi" ? "Từ chối yêu cầu" : "Confirm Reject"}
+                {submittingReject ? "Đang xử lý..." : "Xác nhận từ chối"}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* Step 2 Complete Refund Modal */}
+      {completingRefundOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
+            <div>
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <CreditCard className="size-5 text-teal-400" />
+                Xác nhận đã hoàn tiền {completingRefundOrder.code} (Bước 2)
+              </h3>
+              <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
+                Chỉ bấm xác nhận sau khi đã chuyển tiền thành công cho khách hàng. Đơn hàng sẽ chuyển sang trạng thái Refunded vĩnh viễn.
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Mã giao dịch hoàn tiền (Bắt buộc)</label>
+                <input
+                  type="text"
+                  value={completeRefundRef}
+                  onChange={(e) => setCompleteRefundRef(e.target.value)}
+                  placeholder="VD: FT2612029988123"
+                  className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white outline-none focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Phương thức hoàn tiền</label>
+                <select
+                  value={completeRefundMethod}
+                  onChange={(e) => setCompleteRefundMethod(e.target.value)}
+                  className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none"
+                >
+                  <option value="BankTransfer">Chuyển khoản NH</option>
+                  <option value="Manual">Thủ công</option>
+                  <option value="Sepay">Sepay Refund</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Ghi chú bổ sung (Tùy chọn)</label>
+                <textarea
+                  value={completeRefundNote}
+                  onChange={(e) => setCompleteRefundNote(e.target.value)}
+                  placeholder="Thời điểm chuyển khoản, tên người nhận..."
+                  className="w-full h-20 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none resize-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setCompletingRefundOrder(null)} disabled={submittingCompleteRefund} className="text-xs border-zinc-800 text-zinc-400">
+                Bỏ qua
+              </Button>
+              <Button
+                onClick={submitCompleteRefund}
+                disabled={submittingCompleteRefund || !completeRefundRef.trim()}
+                className="text-xs bg-teal-600 hover:bg-teal-500 text-white font-semibold"
+              >
+                {submittingCompleteRefund ? "Đang xử lý..." : "Xác nhận Refunded"}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* Reconcile Late Payment Modal */}
+      {reconcilingLate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
+            <div>
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <AlertTriangle className="size-5 text-amber-400" />
+                Đối soát giao dịch trễ — {reconcilingLate.orderCode}
+              </h3>
+              <p className="text-xs text-zinc-400 mt-1">
+                Mã GD: <span className="font-mono text-zinc-200">{reconcilingLate.transactionId}</span> • Thực nhận: <span className="text-emerald-400 font-semibold">{formatPrice(reconcilingLate.amount)}</span> / Đơn: {formatPrice(reconcilingLate.orderAmount)}
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Phương án xử lý</label>
+                <select
+                  value={reconcileAction}
+                  onChange={(e) => setReconcileAction(e.target.value as any)}
+                  className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none"
+                >
+                  <option value="ApprovedToPaid">Kích hoạt đơn sang Paid & cấp quyền game</option>
+                  <option value="MarkedForRefund">Đánh dấu cần hoàn trả tiền cho khách</option>
+                  <option value="Ignored">Bỏ qua / Lưu vết ngoại lệ</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Ghi chú đối soát (Bắt buộc)</label>
+                <textarea
+                  value={reconcileNote}
+                  onChange={(e) => setReconcileNote(e.target.value)}
+                  placeholder="Ghi rõ kiểm tra sao kê, số tiền, lý do xử lý..."
+                  className="w-full h-20 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white outline-none resize-none"
+                />
+              </div>
+              {reconcileAction === "MarkedForRefund" && (
+                <div>
+                  <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Mã tham chiếu hoàn tiền (nếu có)</label>
+                  <input
+                    type="text"
+                    value={reconcileRef}
+                    onChange={(e) => setReconcileRef(e.target.value)}
+                    placeholder="VD: REF-LATE-001"
+                    className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none"
+                  />
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setReconcilingLate(null)} disabled={submittingReconcile} className="text-xs border-zinc-800 text-zinc-400">
+                Đóng
+              </Button>
+              <Button
+                onClick={submitReconcileLatePayment}
+                disabled={submittingReconcile || !reconcileNote.trim()}
+                className="text-xs bg-violet-600 hover:bg-violet-500 text-white font-semibold"
+              >
+                {submittingReconcile ? "Đang lưu..." : "Xác nhận đối soát"}
               </Button>
             </div>
           </Card>
@@ -492,4 +782,3 @@ export default function OrdersTab() {
     </div>
   );
 }
-

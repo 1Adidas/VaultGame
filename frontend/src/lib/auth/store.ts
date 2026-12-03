@@ -16,6 +16,7 @@ interface AuthState {
   login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   loginWithGoogle: (idToken: string, rememberMe?: boolean) => Promise<void>;
   register: (email: string, password: string, fullName: string, otpCode?: string) => Promise<void>;
+  verifyEmail: (email: string, otpCode: string, rememberMe?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   hydrate: () => Promise<void>;
   updateUser: (updatedUser: Partial<User>) => void;
@@ -96,6 +97,17 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const { data } = await api.post<ApiResponse<{ accessToken: string; refreshToken: string; user: User }>>("/auth/register", { email, password, fullName, otpCode });
       setTokens(data.data.accessToken, data.data.refreshToken, true);
+      set({ user: data.data.user, isHydrated: true });
+    } finally {
+      set({ isLoading: false });
+    }
+  },
+  verifyEmail: async (email, otpCode, rememberMe = true) => {
+    set({ isLoading: true });
+    try {
+      const { data } = await api.post<ApiResponse<{ accessToken: string; refreshToken: string; user: User }>>("/auth/verify-email", { email, otpCode });
+      setTokens(data.data.accessToken, data.data.refreshToken, rememberMe);
+      if (typeof window !== "undefined") sessionStorage.setItem("gv_welcomed", "true");
       set({ user: data.data.user, isHydrated: true });
     } finally {
       set({ isLoading: false });

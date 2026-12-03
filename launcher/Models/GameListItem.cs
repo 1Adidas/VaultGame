@@ -14,6 +14,10 @@ public class GameListItem : INotifyPropertyChanged
     public DateTime AcquiredAt { get; set; }
     public string Version { get; set; } = "1.0.0";
     public DateTime? LastDownloadAt { get; set; }
+    public string GameStatus { get; set; } = "Published";
+    public bool IsDistributionRevoked { get; set; }
+    public string? RevokeReason { get; set; }
+    public bool CanRemove { get; set; }
 
     public ImageSource? CoverUrl { get; set; }
     public InstalledGameMetadata? InstalledMetadata { get; set; }
@@ -83,9 +87,10 @@ public class GameListItem : INotifyPropertyChanged
     {
         get
         {
+            if (IsDistributionRevoked) return "Đã thu hồi phân phối";
             if (IsDownloading) return string.IsNullOrEmpty(DownloadProgressText) ? "Đang tải xuống..." : DownloadProgressText;
-            if (IsInstalled) return "✓ Đã cài đặt";
-            return "Chưa tải về";
+            if (IsInstalled) return GameStatus == "Archived" ? "✓ Đã cài (Ngừng kinh doanh)" : "✓ Đã cài đặt";
+            return GameStatus == "Archived" ? "Ngừng kinh doanh (Chưa tải)" : "Chưa tải về";
         }
     }
 

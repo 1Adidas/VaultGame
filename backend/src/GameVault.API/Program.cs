@@ -3,15 +3,19 @@ using System.Text;
 using System.Threading.RateLimiting;
 using GameVault.Application;
 using GameVault.Application.Common;
+using GameVault.Application.Interfaces;
 using GameVault.Infrastructure;
 using GameVault.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserContext, HttpCurrentUserContext>();
 
 // Allow large uploads for game zip / installer (up to 3GB)
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o =>
@@ -46,7 +50,70 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             ValidIssuer = builder.Configuration["JWT:Issuer"],
             ValidAudience = builder.Configuration["JWT:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
-            RoleClaimType = ClaimTypes.Role
+            RoleClaimType = ClaimTypes.Role,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+        o.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var idClaim = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (!Guid.TryParse(idClaim, out var userId))
+                {
+                    context.Fail("AUTH_INVALID");
+                    return;
+                }
+
+                var cache = context.HttpContext.RequestServices.GetRequiredService<ICacheService>();
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+
+                var state = await cache.GetOrCreateAsync($"auth:user:{userId}", async () =>
+                {
+                    return await db.Users.AsNoTracking()
+                        .Where(u => u.Id == userId)
+                        .Select(u => new AuthUserCacheState(u.IsActive, u.IsEmailVerified, u.TokenVersion))
+                        .FirstOrDefaultAsync();
+                }, TimeSpan.FromMinutes(5));
+
+                if (state is null || !state.IsActive)
+                {
+                    context.HttpContext.Items["AuthFailureCode"] = "AUTH_INACTIVE";
+                    context.Fail("AUTH_INACTIVE");
+                    return;
+                }
+
+                if (!state.IsEmailVerified)
+                {
+                    context.HttpContext.Items["AuthFailureCode"] = "AUTH_EMAIL_NOT_VERIFIED";
+                    context.Fail("AUTH_EMAIL_NOT_VERIFIED");
+                    return;
+                }
+
+                var tvClaim = context.Principal?.FindFirstValue("tv");
+                if (int.TryParse(tvClaim, out var tokenVersion) && tokenVersion != state.TokenVersion)
+                {
+                    context.HttpContext.Items["AuthFailureCode"] = "AUTH_TOKEN_REVOKED";
+                    context.Fail("AUTH_TOKEN_REVOKED");
+                }
+            },
+            OnChallenge = async context =>
+            {
+                var failureCode = context.HttpContext.Items["AuthFailureCode"] as string;
+                if (failureCode == "AUTH_INACTIVE")
+                {
+                    context.HandleResponse();
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa."));
+                }
+                else if (failureCode == "AUTH_EMAIL_NOT_VERIFIED")
+                {
+                    context.HandleResponse();
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("AUTH_EMAIL_NOT_VERIFIED", "Tài khoản chưa xác thực email."));
+                }
+            }
         };
     });
 builder.Services.AddAuthorization();
@@ -121,6 +188,18 @@ provider.Mappings[".mjs"] = "text/javascript";
 provider.Mappings[".ogg"] = "audio/ogg";
 provider.Mappings[".opus"] = "audio/opus";
 
+app.Use(async (context, next) =>
+{
+    var pathVal = context.Request.Path.Value ?? string.Empty;
+    if (!pathVal.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
+        pathVal.Contains("/installer/", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    await next();
+});
+
 app.UseStaticFiles(new StaticFileOptions
 {
     ContentTypeProvider = provider,
@@ -180,4 +259,21 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
             await context.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("INTERNAL_ERROR", "An unexpected error occurred"));
         }
     }
+}
+
+public record AuthUserCacheState(bool IsActive, bool IsEmailVerified, int TokenVersion);
+
+public class HttpCurrentUserContext(IHttpContextAccessor accessor) : ICurrentUserContext
+{
+    public Guid? UserId
+    {
+        get
+        {
+            var val = accessor.HttpContext?.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return Guid.TryParse(val, out var parsed) ? parsed : null;
+        }
+    }
+
+    public string? Email => accessor.HttpContext?.User.FindFirstValue(ClaimTypes.Email);
+    public string? IpAddress => accessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
 }

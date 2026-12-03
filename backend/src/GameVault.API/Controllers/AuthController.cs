@@ -51,6 +51,10 @@ public class AuthController(IAuthService auth) : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
+    [HttpPost("verify-email")]
+    public async Task<ActionResult<ApiResponse<AuthResponse>>> VerifyEmail(VerifyEmailRequest request, CancellationToken ct)
+        => Ok(ApiResponse<AuthResponse>.Ok(await auth.VerifyEmailAsync(request, ct)));
+
     [HttpPost("forgot-password")]
     public async Task<ActionResult<ApiResponse<object>>> ForgotPassword(ForgotPasswordRequest request, CancellationToken ct)
     {

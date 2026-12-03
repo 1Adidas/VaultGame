@@ -7,7 +7,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/auth/store";
 import {
   LayoutDashboard, Gamepad2, ShoppingBag, Users as UsersIcon,
-  DollarSign, HelpCircle, BarChart3, Loader2
+  DollarSign, HelpCircle, BarChart3, Loader2, Shield
 } from "lucide-react";
 
 function TabLoading() {
@@ -36,6 +36,9 @@ const UsersTab = dynamic(() => import("@/components/admin/UsersTab"), {
 const RevenueTab = dynamic(() => import("@/components/admin/RevenueTab"), {
   loading: () => <TabLoading />,
 });
+const AuditLogsTab = dynamic(() => import("@/components/admin/AuditLogsTab"), {
+  loading: () => <TabLoading />,
+});
 const HelpTab = dynamic(() => import("@/components/admin/HelpTab"), {
   loading: () => <TabLoading />,
 });
@@ -61,6 +64,7 @@ export default function AdminPage() {
     { id: "orders", label: "Đơn hàng", icon: ShoppingBag },
     { id: "users", label: "Người dùng", icon: UsersIcon },
     { id: "revenue", label: "Doanh thu", icon: DollarSign },
+    { id: "audit", label: "Nhật ký hệ thống", icon: Shield },
     { id: "help", label: "Hướng dẫn & Hỗ trợ", icon: HelpCircle },
   ];
 
@@ -123,6 +127,7 @@ export default function AdminPage() {
         {activeTab === "orders" && <OrdersTab />}
         {activeTab === "users" && <UsersTab />}
         {activeTab === "revenue" && <RevenueTab />}
+        {activeTab === "audit" && <AuditLogsTab />}
         {activeTab === "help" && <HelpTab />}
       </main>
     </div>

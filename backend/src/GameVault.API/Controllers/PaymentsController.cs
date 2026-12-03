@@ -108,7 +108,8 @@ public class PaymentsController(IPaymentService payments, SePaySimulatorService 
                 }
             }
 
-            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var providerPaidAt = ParseSePayTransactionDateUtc(sePayBody.TransactionDate);
+            var timestamp = new DateTimeOffset(providerPaidAt, TimeSpan.Zero).ToUnixTimeSeconds();
             var txId = sePayBody.Id > 0 ? sePayBody.Id.ToString() : (sePayBody.ReferenceCode ?? Guid.NewGuid().ToString("n")[..8].ToUpper());
             var payload = new SePayWebhookPayload(
                 TransactionId: txId,
@@ -116,7 +117,9 @@ public class PaymentsController(IPaymentService payments, SePaySimulatorService 
                 Amount: sePayBody.TransferAmount,
                 Status: "success",
                 Timestamp: timestamp,
-                Signature: sepay.ComputeSignature(txId, orderCode, sePayBody.TransferAmount, timestamp)
+                Signature: sepay.ComputeSignature(txId, orderCode, sePayBody.TransferAmount, timestamp),
+                PaidAt: providerPaidAt,
+                RawBody: rawBody
             );
 
             await payments.HandleWebhookAsync(payload, ct);
@@ -150,7 +153,35 @@ public class PaymentsController(IPaymentService payments, SePaySimulatorService 
             };
         }
 
+        if (string.IsNullOrWhiteSpace(directPayload.RawBody))
+        {
+            directPayload = directPayload with { RawBody = rawBody };
+        }
+
         await payments.HandleWebhookAsync(directPayload, ct);
         return Ok(new { success = true, received = true });
+    }
+
+    private static DateTime ParseSePayTransactionDateUtc(string? rawDate)
+    {
+        if (string.IsNullOrWhiteSpace(rawDate)) return DateTime.UtcNow;
+
+        var trimmed = rawDate.Trim();
+        bool hasExplicitOffset = trimmed.EndsWith("Z", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains('+')
+            || System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"[+-]\d{2}:?\d{2}$");
+
+        if (hasExplicitOffset && DateTimeOffset.TryParse(trimmed, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var offsetParsed))
+        {
+            return offsetParsed.UtcDateTime;
+        }
+
+        if (DateTime.TryParse(trimmed, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var localParsed))
+        {
+            // SePay Vietnam bank timestamps arrive in ICT (UTC+7) when no offset is included
+            return new DateTimeOffset(DateTime.SpecifyKind(localParsed, DateTimeKind.Unspecified), TimeSpan.FromHours(7)).UtcDateTime;
+        }
+
+        return DateTime.UtcNow;
     }
 }

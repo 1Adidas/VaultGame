@@ -75,18 +75,20 @@ export default function OrdersPage() {
     setSubmittingCancel(true);
     try {
       await api.post(`/orders/${orderId}/cancel-request`, { reason: cancelReason });
+      await refetch();
       alert(
         isVi
-          ? "Đã gửi yêu cầu hủy đơn hàng & hoàn tiền thành công! Admin sẽ kiểm tra và liên hệ hỗ trợ bạn."
+          ? "Đã gửi yêu cầu hủy đơn hàng & hoàn tiền thành công! Admin sẽ kiểm tra và hỗ trợ bạn."
           : isZh
             ? "已成功提交退款申请！管理员将审核并联系处理。"
             : "Cancellation & refund request submitted successfully! Admin will review and contact you."
       );
       setCancellingOrderId(null);
       setCancelReason("");
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      alert(isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : isZh ? "提交申请失败，请稍后重试！" : "Failed to submit request. Please try again!");
+      const errMsg = e?.response?.data?.error?.message || (isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : "Failed to submit request. Please try again!");
+      alert(errMsg);
     } finally {
       setSubmittingCancel(false);
     }
@@ -177,13 +179,25 @@ export default function OrdersPage() {
                   badge: "bg-amber-500/10 text-amber-400 border-amber-500/20"
                 };
               }
+              if (o.status === "Expired") {
+                return {
+                  label: isVi ? "Hết Hạn QR" : isZh ? "二维码已过期" : "QR Expired",
+                  badge: "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                };
+              }
               if (o.status === "CancellationPending") {
                 return {
-                  label: isVi ? "Đang Xử Lý Hủy" : isZh ? "退款处理中" : "Cancellation Pending",
+                  label: isVi ? "Chờ Duyệt Hoàn Tiền" : isZh ? "退款审核中" : "Cancellation Pending",
                   badge: "bg-purple-500/10 text-purple-400 border-purple-500/20"
                 };
               }
               if (o.status === "CancellationApproved") {
+                return {
+                  label: isVi ? "Đã Duyệt — Chờ Chuyển Tiền" : isZh ? "已批退款 — 待转账" : "Approved (Awaiting Transfer)",
+                  badge: "bg-sky-500/10 text-sky-400 border-sky-500/20"
+                };
+              }
+              if (o.status === "Refunded") {
                 return {
                   label: isVi ? "Đã Hoàn Tiền" : isZh ? "已退款" : "Refunded",
                   badge: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20"
@@ -199,11 +213,18 @@ export default function OrdersPage() {
             const totalPaid = o.totalAmount ?? 0;
             const savings = totalOriginal - totalPaid;
 
+            const cancelRequests = Array.isArray(o.cancellationRequests) ? o.cancellationRequests : [];
+            const maxAttempts = typeof o.maxCancellationAttempts === "number" ? o.maxCancellationAttempts : 3;
+            const remainingAttempts = Math.max(0, maxAttempts - cancelRequests.length);
+
             const isEligibleForRefund = (() => {
               if (o.status === "Pending") return true;
               if (o.status !== "Paid") return false;
+              if ((o.totalAmount ?? 0) <= 0) return false;
+              if (cancelRequests.length >= maxAttempts) return false;
 
-              const diffTime = new Date().getTime() - new Date(o.createdAt).getTime();
+              const paidAt = o.completedAt || o.createdAt;
+              const diffTime = Date.now() - new Date(paidAt).getTime();
               const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
               if (!isUnder14Days) return false;
 
@@ -341,7 +362,11 @@ export default function OrdersPage() {
                         className="btn-secondary text-xs flex items-center gap-1.5 py-1 px-3 text-rose-400 border-rose-500/20 hover:bg-rose-500/10"
                       >
                         <AlertOctagon className="size-3.5" />
-                        <span>{isVi ? "Yêu Cầu Hoàn Tiền" : isZh ? "申请退款" : "Request Refund"}</span>
+                        <span>
+                          {cancelRequests.length > 0
+                            ? (isVi ? `Gửi Lại Yêu Cầu Hoàn Tiền (còn ${remainingAttempts})` : `Resubmit Refund (${remainingAttempts} left)`)
+                            : (isVi ? "Yêu Cầu Hoàn Tiền" : isZh ? "申请退款" : "Request Refund")}
+                        </span>
                       </button>
                     )}
 
@@ -410,6 +435,41 @@ export default function OrdersPage() {
                           : (isVi ? "Gửi Yêu Cầu" : isZh ? "提交申请" : "Submit Request")}
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {(cancelRequests.length > 0 || o.status === "Refunded" || o.status === "CancellationApproved") && (
+                  <div className="border-t border-white/[0.06] bg-[#080B11]/60 px-6 py-3.5 space-y-2 text-xs">
+                    {o.status === "Refunded" && (o.refundMethod || o.refundReference) && (
+                      <div className="text-cyan-300">
+                        {isVi ? "Thông tin hoàn tiền:" : "Refund details:"}{" "}
+                        <strong>{o.refundMethod || "Chuyển khoản"}</strong>
+                        {o.refundReference ? ` · Ref: ${o.refundReference}` : ""}
+                        {o.refundedAt ? ` · ${formatDateTimeShort(o.refundedAt)}` : ""}
+                      </div>
+                    )}
+                    {o.status === "CancellationApproved" && (
+                      <div className="text-sky-300">
+                        {isVi ? "Yêu cầu đã được duyệt, tiền hoàn đang chờ bộ phận tài chính chuyển khoản xác nhận." : "Refund approved and awaiting transfer confirmation."}
+                      </div>
+                    )}
+                    {cancelRequests.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                          {isVi ? `Lịch sử yêu cầu hoàn tiền (${cancelRequests.length}/${maxAttempts})` : `Refund history (${cancelRequests.length}/${maxAttempts})`}
+                        </div>
+                        {cancelRequests.map((req: any) => (
+                          <div key={req.id} className="rounded-lg border border-white/[0.06] bg-[#0E131E] px-3 py-2 text-[11px] text-zinc-300 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white">{req.status}</span>
+                              <span className="text-zinc-500">{formatDateTimeShort(req.createdAt)}</span>
+                            </div>
+                            <p className="text-zinc-400">{isVi ? "Lý do:" : "Reason:"} {req.reason}</p>
+                            {req.adminNote && <p className="text-zinc-200">{isVi ? "Phản hồi Admin:" : "Admin note:"} {req.adminNote}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

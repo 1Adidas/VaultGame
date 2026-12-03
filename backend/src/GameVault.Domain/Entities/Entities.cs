@@ -14,6 +14,7 @@ public class User
     public string? RefreshTokenHash { get; set; }
     public DateTime? RefreshTokenExpiresAt { get; set; }
     public bool IsActive { get; set; } = true;
+    public int TokenVersion { get; set; } = 1;
     public bool IsLibraryPublic { get; set; } = false;
     public bool IsPurchaseHistoryPublic { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -100,6 +101,10 @@ public class Game
     public int ReviewCount { get; set; }
     public int DemoPlayCount { get; set; }
     public int DownloadCount { get; set; }
+    public int PurchaseCount { get; set; }
+    public int FreeClaimCount { get; set; }
+    public bool IsDistributionRevoked { get; set; }
+    public string? RevokeReason { get; set; }
     public string? SystemRequirements { get; set; }
     public DateTime? PublishedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -232,6 +237,9 @@ public class Order
     public string? Notes { get; set; }
     public string? CancelReason { get; set; }
     public string? AdminNote { get; set; }
+    public string? RefundMethod { get; set; }
+    public string? RefundReference { get; set; }
+    public DateTime? RefundedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -239,6 +247,7 @@ public class Order
     public ICollection<OrderItem> Items { get; set; } = [];
     public Payment? Payment { get; set; }
     public ICollection<UserGame> UserGames { get; set; } = [];
+    public ICollection<OrderCancellationRequest> CancellationRequests { get; set; } = [];
 }
 
 public class OrderItem
@@ -276,12 +285,14 @@ public class Payment
 
 public class UserGame
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
     public User User { get; set; } = null!;
     public Guid GameId { get; set; }
     public Game Game { get; set; } = null!;
     public Guid? OrderId { get; set; }
     public Order? Order { get; set; }
+    public bool IsHidden { get; set; }
     public DateTime AcquiredAt { get; set; } = DateTime.UtcNow;
     public DateTime? LastDownloadAt { get; set; }
     public DateTime? LastPlayedAt { get; set; }
@@ -330,5 +341,84 @@ public class DemoPlayHistory
     public User? User { get; set; }
     public DateTime PlayedAt { get; set; } = DateTime.UtcNow;
     public int? PlayDurationSeconds { get; set; }
+}
+
+public class AuthVerificationToken
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Email { get; set; } = string.Empty;
+    public string Purpose { get; set; } = AuthTokenPurpose.RegisterOtp;
+    public string CodeHash { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public int FailedAttempts { get; set; }
+    public int MaxAttempts { get; set; } = 5;
+    public bool IsUsed { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class LatePaymentTransaction
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OrderId { get; set; }
+    public Order Order { get; set; } = null!;
+    public Guid? PaymentId { get; set; }
+    public Payment? Payment { get; set; }
+    public string TransactionId { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public decimal OrderAmount { get; set; }
+    public DateTime ProviderPaidAt { get; set; }
+    public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
+    public string Status { get; set; } = LatePaymentStatus.PendingReview;
+    public string Reason { get; set; } = string.Empty;
+    public string? RawPayload { get; set; }
+    public Guid? ReviewedByAdminId { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public string? AdminNote { get; set; }
+}
+
+public class OrderCancellationRequest
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OrderId { get; set; }
+    public Order Order { get; set; } = null!;
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string Reason { get; set; } = string.Empty;
+    public string Status { get; set; } = CancellationRequestStatus.Pending;
+    public string? AdminNote { get; set; }
+    public string? RefundMethod { get; set; }
+    public string? RefundReference { get; set; }
+    public Guid? ReviewedByAdminId { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public Guid? RefundedByAdminId { get; set; }
+    public DateTime? RefundedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class DownloadHistory
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid RequestId { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public Guid GameId { get; set; }
+    public Game Game { get; set; } = null!;
+    public Guid? UserGameId { get; set; }
+    public DateTime DownloadedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? CompletedAt { get; set; }
+    public string DownloadStatus { get; set; } = DownloadHistoryStatus.Initiated;
+}
+
+public class AdminAuditLog
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? AdminUserId { get; set; }
+    public string AdminEmail { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string TargetEntityType { get; set; } = string.Empty;
+    public string? TargetEntityId { get; set; }
+    public string? Details { get; set; }
+    public string? IpAddress { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

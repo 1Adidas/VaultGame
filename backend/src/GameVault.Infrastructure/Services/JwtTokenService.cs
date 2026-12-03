@@ -11,7 +11,7 @@ namespace GameVault.Infrastructure.Services;
 
 public class JwtTokenService(IConfiguration config) : IJwtTokenService
 {
-    public string GenerateAccessToken(UserDto user)
+    public string GenerateAccessToken(UserDto user, int tokenVersion = 1)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config["JWT:Secret"]!));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -19,7 +19,8 @@ public class JwtTokenService(IConfiguration config) : IJwtTokenService
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Email, user.Email),
-            new(ClaimTypes.Name, user.FullName)
+            new(ClaimTypes.Name, user.FullName),
+            new("tv", tokenVersion.ToString())
         };
         foreach (var role in user.Roles)
             claims.Add(new Claim(ClaimTypes.Role, role));

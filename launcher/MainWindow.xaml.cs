@@ -762,7 +762,10 @@ public partial class MainWindow : Window
             if (s.GameId != c.GameId ||
                 !string.Equals(s.Title, c.Title, StringComparison.Ordinal) ||
                 !string.Equals(s.Version ?? "1.0.0", c.Version, StringComparison.Ordinal) ||
-                !string.Equals(s.CoverUrl, c.RawCoverUrl, StringComparison.Ordinal))
+                !string.Equals(s.CoverUrl, c.RawCoverUrl, StringComparison.Ordinal) ||
+                !string.Equals(s.GameStatus, c.GameStatus, StringComparison.Ordinal) ||
+                s.IsDistributionRevoked != c.IsDistributionRevoked ||
+                s.CanRemove != c.CanRemove)
             {
                 return false;
             }
@@ -848,7 +851,11 @@ public partial class MainWindow : Window
                     RawCoverUrl = g.CoverUrl,
                     AcquiredAt = g.AcquiredAt,
                     Version = g.Version ?? "1.0.0",
-                    LastDownloadAt = g.LastDownloadAt
+                    LastDownloadAt = g.LastDownloadAt,
+                    GameStatus = g.GameStatus,
+                    IsDistributionRevoked = g.IsDistributionRevoked,
+                    RevokeReason = g.RevokeReason,
+                    CanRemove = g.CanRemove
                 };
 
                 if (existingById.TryGetValue(g.GameId, out var previousItem) &&
@@ -885,6 +892,12 @@ public partial class MainWindow : Window
             {
                 lstSidebarGames.SelectedItem = _displayedGames.FirstOrDefault(x => x.GameId == selectedGameId.Value);
             }
+        }
+        catch (AccountLockedException ex)
+        {
+            _gameManagerService.StopAllRunningGamesAndRelock();
+            ClearSessionAndShowLogin();
+            DarkMessageBoxWindow.ShowWarning(this, ex.Message, "Tài khoản bị khóa");
         }
         catch (ApiSessionExpiredException)
         {
@@ -980,25 +993,56 @@ public partial class MainWindow : Window
 
     #region Card Action Buttons (Play / Install / Options)
 
-    private void BtnCardPlay_Click(object sender, RoutedEventArgs e)
+    private async void BtnCardPlay_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is GameListItem game)
+        if (sender is not Button btn || btn.Tag is not GameListItem game) return;
+
+        if (game.InstalledMetadata == null)
         {
-            try
+            DarkMessageBoxWindow.ShowWarning(this, "Không tìm thấy thông tin cài đặt game.", "Lỗi");
+            return;
+        }
+
+        if (game.IsDistributionRevoked)
+        {
+            DarkMessageBoxWindow.ShowError(this,
+                $"Trò chơi '{game.Title}' đã bị thu hồi quyền phân phối nên không thể khởi chạy." +
+                (string.IsNullOrWhiteSpace(game.RevokeReason) ? "" : $"\nLý do: {game.RevokeReason}"),
+                "Ngừng phân phối");
+            return;
+        }
+
+        btn.IsEnabled = false;
+        try
+        {
+            var launchAuth = await _apiService.AuthorizeLaunchAsync(game.GameId);
+            if (!launchAuth.Authorized || string.IsNullOrWhiteSpace(launchAuth.LaunchToken))
             {
-                if (game.InstalledMetadata != null)
-                {
-                    _gameManagerService.LaunchGame(game.InstalledMetadata, game.Title);
-                }
-                else
-                {
-                    DarkMessageBoxWindow.ShowWarning(this, "Không tìm thấy thông tin cài đặt game.", "Lỗi");
-                }
+                DarkMessageBoxWindow.ShowError(this, "Không được máy chủ cấp quyền khởi chạy trò chơi.", "Từ chối khởi chạy");
+                return;
             }
-            catch (Exception ex)
-            {
-                DarkMessageBoxWindow.ShowError(this, $"Lỗi khởi chạy game: {ex.Message}", "Lỗi khởi chạy");
-            }
+
+            _gameManagerService.LaunchGame(game.InstalledMetadata, game.Title, launchAuth.LaunchToken);
+        }
+        catch (AccountLockedException ex)
+        {
+            _gameManagerService.StopAllRunningGamesAndRelock();
+            ClearSessionAndShowLogin();
+            DarkMessageBoxWindow.ShowWarning(this, ex.Message, "Tài khoản bị khóa");
+        }
+        catch (ApiSessionExpiredException ex)
+        {
+            _gameManagerService.StopAllRunningGamesAndRelock();
+            ClearSessionAndShowLogin();
+            DarkMessageBoxWindow.ShowWarning(this, ex.Message, "Hết hạn đăng nhập");
+        }
+        catch (Exception ex)
+        {
+            DarkMessageBoxWindow.ShowError(this, $"Không thể khởi chạy game: {ex.Message}", "Lỗi khởi chạy");
+        }
+        finally
+        {
+            btn.IsEnabled = true;
         }
     }
 
@@ -1014,6 +1058,14 @@ public partial class MainWindow : Window
     {
         if (game.IsDownloading || _downloadingTasks.ContainsKey(game.GameId))
         {
+            return;
+        }
+
+        if (game.IsDistributionRevoked)
+        {
+            DarkMessageBoxWindow.ShowError(this,
+                $"Trò chơi '{game.Title}' đã bị thu hồi quyền phân phối nên không thể tải xuống.",
+                "Ngừng phân phối");
             return;
         }
 
@@ -1074,11 +1126,14 @@ public partial class MainWindow : Window
         bool installSucceeded = false;
         bool wasCanceled = false;
         bool authExpired = false;
+        bool accountLocked = false;
+        Guid? trackedRequestId = null;
         string? errorMsg = null;
 
         try
         {
             var downloadLink = await _apiService.GetDownloadLinkAsync(game.GameId, cts.Token);
+            trackedRequestId = downloadLink.RequestId;
             var gameDto = new LibraryGameDto(
                 game.GameId, game.Title, game.Slug, game.RawCoverUrl, game.AcquiredAt, game.Version, game.LastDownloadAt
             );
@@ -1089,7 +1144,8 @@ public partial class MainWindow : Window
                 _apiService.BaseUrl,
                 chosenInstallFolder,
                 progress,
-                cts.Token
+                cts.Token,
+                _apiService.CurrentAccessToken
             );
 
             if (_gameManagerService.IsGameInstalled(game.GameId, out var metadata))
@@ -1104,6 +1160,11 @@ public partial class MainWindow : Window
         {
             wasCanceled = true;
             game.DownloadProgressText = "Đã hủy";
+        }
+        catch (AccountLockedException ex)
+        {
+            accountLocked = true;
+            errorMsg = ex.Message;
         }
         catch (ApiSessionExpiredException ex)
         {
@@ -1129,7 +1190,19 @@ public partial class MainWindow : Window
             ApplyCurrentFilters();
         }
 
-        if (installSucceeded)
+        if (trackedRequestId.HasValue && !accountLocked)
+        {
+            var finalStatus = installSucceeded ? "Completed" : (wasCanceled ? "Cancelled" : "Failed");
+            await _apiService.UpdateDownloadStatusAsync(game.GameId, trackedRequestId.Value, finalStatus);
+        }
+
+        if (accountLocked)
+        {
+            _gameManagerService.StopAllRunningGamesAndRelock();
+            DarkMessageBoxWindow.ShowWarning(this, errorMsg ?? "Tài khoản của bạn đã bị khóa.", "Tài khoản bị khóa");
+            ClearSessionAndShowLogin();
+        }
+        else if (installSucceeded)
         {
             DarkMessageBoxWindow.ShowInfo(this, $"Cài đặt hoàn tất: {game.Title}!\nBạn có thể bấm nút Play ▶ màu xanh để bắt đầu chơi.", "Hoàn tất cài đặt");
         }
@@ -1208,16 +1281,19 @@ public partial class MainWindow : Window
                 menu.Items.Add(itemInstall);
             }
 
-            menu.Items.Add(new Separator());
-
-            var itemRemove = new MenuItem
+            if (game.CanRemove)
             {
-                Header = "❌  Xóa game khỏi Thư viện (Tài khoản)",
-                FontWeight = FontWeights.Bold,
-                Foreground = (SolidColorBrush)new BrushConverter().ConvertFrom("#F87171")!
-            };
-            itemRemove.Click += async (s, args) => await RemoveGameFromAccount(game);
-            menu.Items.Add(itemRemove);
+                menu.Items.Add(new Separator());
+
+                var itemRemove = new MenuItem
+                {
+                    Header = "❌  Xóa game khỏi Thư viện (Tài khoản)",
+                    FontWeight = FontWeights.Bold,
+                    Foreground = (SolidColorBrush)new BrushConverter().ConvertFrom("#F87171")!
+                };
+                itemRemove.Click += async (s, args) => await RemoveGameFromAccount(game);
+                menu.Items.Add(itemRemove);
+            }
 
             menu.PlacementTarget = btn;
             menu.IsOpen = true;
@@ -1295,6 +1371,12 @@ public partial class MainWindow : Window
                 pnlEmptyLibrary.Visibility = _allGames.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
                 DarkMessageBoxWindow.ShowInfo(this, "Đã xóa game khỏi Thư viện tài khoản thành công.", "Đã xóa");
+            }
+            catch (AccountLockedException ex)
+            {
+                _gameManagerService.StopAllRunningGamesAndRelock();
+                DarkMessageBoxWindow.ShowWarning(this, ex.Message, "Tài khoản bị khóa");
+                ClearSessionAndShowLogin();
             }
             catch (ApiSessionExpiredException ex)
             {

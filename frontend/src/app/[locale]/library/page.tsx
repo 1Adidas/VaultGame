@@ -26,6 +26,11 @@ interface LibraryItem {
   acquiredAt?: string;
   version?: string;
   lastDownloadAt?: string | null;
+  isHidden?: boolean;
+  gameStatus?: string;
+  isDistributionRevoked?: boolean;
+  revokeReason?: string | null;
+  canRemove?: boolean;
 }
 
 export default function LibraryPage() {
@@ -35,7 +40,8 @@ export default function LibraryPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user, isHydrated } = useAuthStore();
-  const { data, isLoading, isFetching, refetch } = useLibrary();
+  const [showHidden, setShowHidden] = useState(false);
+  const { data, isLoading, isFetching, refetch } = useLibrary(showHidden);
 
   const [sortBy, setSortBy] = useState<SortMode>("recent");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
@@ -78,6 +84,32 @@ export default function LibraryPage() {
     setOpenMenuId(null);
     triggerGameVaultLauncher(gameId);
     setLauncherTarget({ id: gameId, title });
+  };
+
+  const hideGame = async (gameId: string) => {
+    setOpenMenuId(null);
+    try {
+      await api.post(`/library/${gameId}/hide`);
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ["library"], refetchType: "all" }),
+        refetch(),
+      ]);
+    } catch (e: any) {
+      alert(e?.response?.data?.error?.message || (isVi ? "Không thể ẩn game." : "Failed to hide game."));
+    }
+  };
+
+  const restoreGame = async (gameId: string) => {
+    setOpenMenuId(null);
+    try {
+      await api.post(`/library/${gameId}/restore`);
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ["library"], refetchType: "all" }),
+        refetch(),
+      ]);
+    } catch (e: any) {
+      alert(e?.response?.data?.error?.message || (isVi ? "Không thể khôi phục game." : "Failed to restore game."));
+    }
   };
 
   const removeFromLibrary = async (gameId: string, title: string) => {
@@ -151,13 +183,24 @@ export default function LibraryPage() {
     <div className="w-full space-y-7">
       {/* Epic-style Clean Header & Toolbar */}
       <header className="space-y-5 border-b border-white/[0.08] pb-5">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.02em]">
-            {isVi ? "Thư Viện Trò Chơi" : isZh ? "游戏库" : "Library"}
-          </h1>
-          <span className="text-sm font-medium text-zinc-400 tabular-nums">
-            {items.length}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.02em]">
+              {isVi ? "Thư Viện Trò Chơi" : isZh ? "游戏库" : "Library"}
+            </h1>
+            <span className="text-sm font-medium text-zinc-400 tabular-nums">
+              {items.length}
+            </span>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showHidden}
+              onChange={(e) => setShowHidden(e.target.checked)}
+              className="rounded border-zinc-700 bg-zinc-900 text-white"
+            />
+            <span>{isVi ? "Hiện game đã ẩn" : isZh ? "显示已隐藏游戏" : "Show hidden"}</span>
+          </label>
         </div>
 
         {items.length > 0 && (
@@ -292,18 +335,39 @@ export default function LibraryPage() {
                     </Link>
 
                     <div className="flex items-center gap-2 text-xs text-zinc-400">
-                      <button
-                        type="button"
-                        onClick={() => openInLauncher(g.gameId, g.title)}
-                        className="font-medium text-zinc-300 hover:text-white underline-offset-4 hover:underline transition-colors cursor-pointer"
-                      >
-                        {isVi ? "Cài đặt / Chơi" : isZh ? "安装 / 启动" : "Install / Play"}
-                      </button>
+                      {g.isDistributionRevoked ? (
+                        <span className="text-[11px] font-medium text-rose-400">
+                          {isVi ? "Đã thu hồi phân phối" : "Distribution revoked"}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openInLauncher(g.gameId, g.title)}
+                          className="font-medium text-zinc-300 hover:text-white underline-offset-4 hover:underline transition-colors cursor-pointer"
+                        >
+                          {isVi ? "Cài đặt / Chơi" : isZh ? "安装 / 启动" : "Install / Play"}
+                        </button>
+                      )}
                       <span className="text-zinc-600" aria-hidden="true">·</span>
                       <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
                         v{g.version ?? "1.0.0"}
                       </span>
                     </div>
+
+                    {(g.gameStatus === "Archived" || g.isHidden) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {g.gameStatus === "Archived" && (
+                          <span className="text-[10px] text-zinc-400 border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 rounded">
+                            {isVi ? "Ngừng kinh doanh" : "Discontinued"}
+                          </span>
+                        )}
+                        {g.isHidden && (
+                          <span className="text-[10px] text-amber-300 border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 rounded">
+                            {isVi ? "Đã ẩn" : "Hidden"}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {statusText && (
                       <p className="text-[11px] text-zinc-500 truncate">{statusText}</p>
@@ -329,33 +393,60 @@ export default function LibraryPage() {
                     {isMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 mt-1.5 w-48 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
+                        className="absolute right-0 mt-1.5 w-52 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
                       >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => openInLauncher(g.gameId, g.title)}
-                          className="w-full px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/[0.07] transition-colors cursor-pointer"
-                        >
-                          {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
-                        </button>
-                        <Link
-                          role="menuitem"
-                          href={`/${locale}/game/${g.slug || ""}`}
-                          onClick={() => setOpenMenuId(null)}
-                          className="block w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors"
-                        >
-                          {isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}
-                        </Link>
+                        {!g.isDistributionRevoked && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => openInLauncher(g.gameId, g.title)}
+                            className="w-full px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/[0.07] transition-colors cursor-pointer"
+                          >
+                            {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
+                          </button>
+                        )}
+                        {!g.isDistributionRevoked && (
+                          <Link
+                            role="menuitem"
+                            href={`/${locale}/game/${g.slug || ""}`}
+                            onClick={() => setOpenMenuId(null)}
+                            className="block w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors"
+                          >
+                            {isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}
+                          </Link>
+                        )}
                         <div className="my-1 border-t border-white/[0.07]" />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => removeFromLibrary(g.gameId, g.title)}
-                          className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                        >
-                          {isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}
-                        </button>
+                        {g.isHidden ? (
+                          !g.isDistributionRevoked && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => restoreGame(g.gameId)}
+                              className="w-full px-3 py-2 text-left text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                            >
+                              {isVi ? "Khôi phục hiển thị" : "Restore visibility"}
+                            </button>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => hideGame(g.gameId)}
+                            className="w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+                          >
+                            {isVi ? "Ẩn khỏi danh sách" : "Hide from library"}
+                          </button>
+                        )}
+                        {g.canRemove && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => removeFromLibrary(g.gameId, g.title)}
+                            className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            {isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -421,13 +512,19 @@ export default function LibraryPage() {
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openInLauncher(g.gameId, g.title)}
-                    className="h-8 px-3.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition-colors cursor-pointer"
-                  >
-                    {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
-                  </button>
+                  {g.isDistributionRevoked ? (
+                    <span className="text-xs font-medium text-rose-400">
+                      {isVi ? "Đã thu hồi phân phối" : "Distribution revoked"}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openInLauncher(g.gameId, g.title)}
+                      className="h-8 px-3.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition-colors cursor-pointer"
+                    >
+                      {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
+                    </button>
+                  )}
 
                   <div
                     className="relative"
@@ -447,25 +544,50 @@ export default function LibraryPage() {
                     {isMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 mt-1.5 w-48 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
+                        className="absolute right-0 mt-1.5 w-52 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
                       >
-                        <Link
-                          role="menuitem"
-                          href={`/${locale}/game/${g.slug || ""}`}
-                          onClick={() => setOpenMenuId(null)}
-                          className="block w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors"
-                        >
-                          {isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}
-                        </Link>
+                        {!g.isDistributionRevoked && (
+                          <Link
+                            role="menuitem"
+                            href={`/${locale}/game/${g.slug || ""}`}
+                            onClick={() => setOpenMenuId(null)}
+                            className="block w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors"
+                          >
+                            {isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}
+                          </Link>
+                        )}
                         <div className="my-1 border-t border-white/[0.07]" />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => removeFromLibrary(g.gameId, g.title)}
-                          className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                        >
-                          {isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}
-                        </button>
+                        {g.isHidden ? (
+                          !g.isDistributionRevoked && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => restoreGame(g.gameId)}
+                              className="w-full px-3 py-2 text-left text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                            >
+                              {isVi ? "Khôi phục hiển thị" : "Restore visibility"}
+                            </button>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => hideGame(g.gameId)}
+                            className="w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+                          >
+                            {isVi ? "Ẩn khỏi danh sách" : "Hide from library"}
+                          </button>
+                        )}
+                        {g.canRemove && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => removeFromLibrary(g.gameId, g.title)}
+                            className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            {isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

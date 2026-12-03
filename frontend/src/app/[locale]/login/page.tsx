@@ -125,6 +125,14 @@ function LoginContent() {
   const [forgotSuccess, setForgotSuccess] = useState("");
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [showVerifyModal, setShowVerifyModal] = useState(false);
+  const [verifyOtp, setVerifyOtp] = useState("");
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyError, setVerifyError] = useState("");
+  const [verifyInfo, setVerifyInfo] = useState("");
+  const verifyEmailAction = useAuthStore((s) => s.verifyEmail);
+
   const rememberMeRef = useRef(rememberMe);
   useEffect(() => {
     rememberMeRef.current = rememberMe;
@@ -347,7 +355,17 @@ function LoginContent() {
       router.push(safeDestination);
     } catch (err: any) {
       const errCode = err?.response?.data?.error?.code;
-      if (errCode === "AUTH_INACTIVE" || err?.response?.status === 403) {
+      const errMsg = err?.response?.data?.error?.message;
+      if (errCode === "AUTH_EMAIL_NOT_VERIFIED") {
+        setNeedsVerification(true);
+        setError(
+          errMsg ||
+            (isVi
+              ? "Tài khoản chưa xác thực email. Vui lòng gửi mã OTP và xác thực trước khi đăng nhập."
+              : "Email not verified. Please verify your email before logging in.")
+        );
+      } else if (errCode === "AUTH_INACTIVE") {
+        setNeedsVerification(false);
         setError(
           isVi
             ? "Tài khoản của bạn đã bị khóa"
@@ -356,7 +374,8 @@ function LoginContent() {
               : "Your account has been locked"
         );
       } else {
-        setError(err.response?.data?.error?.message || "Google sign in failed");
+        setNeedsVerification(false);
+        setError(errMsg || "Google sign in failed");
       }
     }
   }, [loginWithGoogle, locale, router, redirectUrl, isVi, isZh, isLauncher, sendToLauncher]);
@@ -394,10 +413,54 @@ function LoginContent() {
     }
   }, [isGoogleAuthConfigured, initGoogle]);
 
+  const handleOpenVerifyModal = async () => {
+    setShowVerifyModal(true);
+    setVerifyOtp("");
+    setVerifyError("");
+    setVerifyInfo("");
+    if (email.trim()) {
+      setVerifyLoading(true);
+      try {
+        await api.post("/auth/resend-verification", { email: email.trim() });
+        setVerifyInfo(
+          isVi
+            ? `Đã gửi mã xác thực 6 số tới ${email.trim()}.`
+            : `Sent a 6-digit verification code to ${email.trim()}.`
+        );
+      } catch (e: any) {
+        setVerifyError(e?.response?.data?.error?.message || "Không thể gửi mã xác thực.");
+      } finally {
+        setVerifyLoading(false);
+      }
+    }
+  };
+
+  const handleConfirmVerifyEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyOtp.trim()) return;
+    setVerifyLoading(true);
+    setVerifyError("");
+    try {
+      await verifyEmailAction(email.trim(), verifyOtp.trim(), rememberMe);
+      setShowVerifyModal(false);
+      setNeedsVerification(false);
+      setError("");
+      useToastStore.getState().success(isVi ? "Xác thực email thành công!" : "Email verified successfully!");
+      const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
+      const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
+      router.push(safeDestination);
+    } catch (err: any) {
+      setVerifyError(err?.response?.data?.error?.message || "Mã xác thực không hợp lệ hoặc đã hết hạn.");
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError("");
+    setNeedsVerification(false);
     try {
       if (isLauncher) {
         // Direct login for Launcher without destroying or clobbering active browser session
@@ -452,7 +515,17 @@ function LoginContent() {
       router.push(safeDestination);
     } catch (err: any) {
       const errCode = err?.response?.data?.error?.code;
-      if (errCode === "AUTH_INACTIVE" || err?.response?.status === 403) {
+      const errMsg = err?.response?.data?.error?.message;
+      if (errCode === "AUTH_EMAIL_NOT_VERIFIED") {
+        setNeedsVerification(true);
+        setError(
+          errMsg ||
+            (isVi
+              ? "Tài khoản chưa xác thực email. Vui lòng xác thực email trước khi đăng nhập."
+              : "Email not verified. Please verify your email first.")
+        );
+      } else if (errCode === "AUTH_INACTIVE") {
+        setNeedsVerification(false);
         setError(
           isVi
             ? "Tài khoản của bạn đã bị khóa"
@@ -461,6 +534,7 @@ function LoginContent() {
               : "Your account has been locked"
         );
       } else {
+        setNeedsVerification(false);
         setError(isVi ? "Email hoặc mật khẩu không chính xác." : isZh ? "账号或密码错误，请重试。" : "Invalid email or password.");
       }
     } finally {
@@ -751,8 +825,17 @@ function LoginContent() {
                 </div>
 
                 {error && (
-                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400">
-                    {error}
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 space-y-2">
+                    <p>{error}</p>
+                    {needsVerification && !isLauncher && (
+                      <button
+                        type="button"
+                        onClick={handleOpenVerifyModal}
+                        className="inline-flex items-center px-3 py-1.5 rounded-lg bg-white text-black font-semibold text-xs hover:bg-zinc-200 transition cursor-pointer"
+                      >
+                        {isVi ? "Gửi mã & Xác thực email ngay" : "Send code & verify email"}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -957,6 +1040,71 @@ function LoginContent() {
               </form>
             )}
 
+          </div>
+        </div>
+      )}
+
+      {/* Email Verification Modal */}
+      {showVerifyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div className="w-full max-w-md bg-[#0E131E] border border-white/10 rounded-3xl p-6 sm:p-7 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+              <h3 className="text-base font-bold text-white">
+                {isVi ? "Xác Thực Email Tài Khoản" : "Verify Account Email"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowVerifyModal(false)}
+                className="p-1 rounded text-zinc-400 hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400">
+              {isVi
+                ? `Nhập mã OTP 6 chữ số đã gửi về ${email.trim()} (tối đa 5 lần nhập sai).`
+                : `Enter the 6-digit OTP sent to ${email.trim()} (max 5 attempts).`}
+            </p>
+            <form onSubmit={handleConfirmVerifyEmail} className="space-y-4">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={verifyOtp}
+                onChange={(e) => setVerifyOtp(e.target.value.replace(/\D/g, ""))}
+                placeholder="000000"
+                className="w-full text-center tracking-[0.4em] font-mono font-bold rounded-xl border border-white/10 bg-[#080B11] p-3 text-lg text-white outline-none focus:border-white/30"
+              />
+              {verifyInfo && <p className="text-xs text-emerald-400">{verifyInfo}</p>}
+              {verifyError && <p className="text-xs text-rose-400">{verifyError}</p>}
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  disabled={verifyLoading}
+                  onClick={handleOpenVerifyModal}
+                  className="text-xs text-zinc-400 hover:text-white underline cursor-pointer"
+                >
+                  {isVi ? "Gửi lại mã" : "Resend code"}
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowVerifyModal(false)}
+                    className="btn-secondary text-xs py-2 px-4"
+                  >
+                    {isVi ? "Đóng" : "Close"}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={verifyLoading || verifyOtp.length < 6}
+                    className="btn-primary text-xs py-2 px-4"
+                  >
+                    {verifyLoading ? "..." : (isVi ? "Xác nhận" : "Verify")}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

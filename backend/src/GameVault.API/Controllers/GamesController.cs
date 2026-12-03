@@ -47,24 +47,25 @@ public class GamesController(IGameService games) : ControllerBase
         [FromQuery] string? locale,
         CancellationToken ct)
     {
-        Guid? userId = User.Identity?.IsAuthenticated == true ? Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) : null;
+        Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
         var effectiveLocale = !string.IsNullOrWhiteSpace(locale) ? locale : localeHeader;
         var game = await games.GetBySlugAsync(slug, userId, effectiveLocale ?? "vi", ct);
         return game is null ? NotFound(ApiResponse<GameDetailDto>.Fail("GAME_NOT_FOUND", "Game not found")) : Ok(ApiResponse<GameDetailDto>.Ok(game));
     }
 
     [HttpPost("{slug}/demo-play")]
-    public async Task<ActionResult<ApiResponse<object>>> DemoPlay(string slug, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<DemoPlaySessionDto>>> DemoPlay(string slug, CancellationToken ct)
     {
-        Guid? userId = User.Identity?.IsAuthenticated == true ? Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) : null;
-        var historyId = await games.IncrementDemoPlayAsync(slug, userId, ct);
-        return Ok(ApiResponse<object>.Ok(new { historyId }));
+        Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
+        var session = await games.IncrementDemoPlayAsync(slug, userId, ct);
+        return Ok(ApiResponse<DemoPlaySessionDto>.Ok(session));
     }
 
     [HttpPut("demo-play/{historyId:guid}")]
     public async Task<ActionResult<ApiResponse<object>>> UpdateDemoPlayDuration(Guid historyId, [FromBody] UpdateDemoDurationRequest request, CancellationToken ct)
     {
-        await games.UpdateDemoPlayDurationAsync(historyId, request.DurationSeconds, ct);
+        Guid? userId = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
+        await games.UpdateDemoPlayDurationAsync(historyId, request, userId, ct);
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 

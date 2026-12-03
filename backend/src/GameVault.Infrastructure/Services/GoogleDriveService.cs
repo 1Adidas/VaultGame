@@ -37,6 +37,16 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
 
     private string LocalRoot => ResolveLocalUploadsRoot();
 
+    public static string ResolvePrivateStorageRoot()
+    {
+        var uploadsRoot = ResolveLocalUploadsRoot();
+        var wwwroot = Directory.GetParent(uploadsRoot)?.FullName;
+        var apiRoot = wwwroot != null ? Directory.GetParent(wwwroot)?.FullName : null;
+        return Path.Combine(apiRoot ?? AppContext.BaseDirectory, "PrivateStorage");
+    }
+
+    private string PrivateRoot => ResolvePrivateStorageRoot();
+
     private bool IsLocalFallback()
     {
         var base64 = config["GoogleDrive:ServiceAccountJsonBase64"];
@@ -154,7 +164,7 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
         return currentParent;
     }
 
-    public async Task<(string FileId, string Url)> UploadAsync(Stream stream, string fileName, string mimeType, string folder, CancellationToken ct = default)
+    public async Task<(string FileId, string Url)> UploadAsync(Stream stream, string fileName, string mimeType, string folder, CancellationToken ct = default, bool makePublic = true)
     {
         if (!IsLocalFallback())
         {
@@ -181,18 +191,26 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
 
                 var uploadedFile = request.ResponseBody;
 
-                try
+                if (makePublic)
                 {
-                    var permission = new Google.Apis.Drive.v3.Data.Permission
+                    try
                     {
-                        Role = "reader",
-                        Type = "anyone"
-                    };
-                    await service.Permissions.Create(permission, uploadedFile.Id).ExecuteAsync(ct);
+                        var permission = new Google.Apis.Drive.v3.Data.Permission
+                        {
+                            Role = "reader",
+                            Type = "anyone"
+                        };
+                        await service.Permissions.Create(permission, uploadedFile.Id).ExecuteAsync(ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Warning: Failed to set public permissions: {ex.Message}");
+                    }
                 }
-                catch (Exception ex)
+
+                if (!makePublic)
                 {
-                    Console.WriteLine($"Warning: Failed to set public permissions: {ex.Message}");
+                    return (uploadedFile.Id, $"gdrive://{uploadedFile.Id}");
                 }
 
                 string url = uploadedFile.WebContentLink ?? uploadedFile.WebViewLink;
@@ -217,33 +235,110 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
             }
         }
 
-        // Local storage fallback
-        Directory.CreateDirectory(Path.Combine(LocalRoot, folder));
+        // Local storage fallback: private folder when !makePublic, otherwise wwwroot/uploads
+        var targetRoot = makePublic ? LocalRoot : PrivateRoot;
+        Directory.CreateDirectory(Path.Combine(targetRoot, folder));
         var fileId = Guid.NewGuid().ToString();
         var safeName = $"{fileId}_{Path.GetFileName(fileName)}";
-        var path = Path.Combine(LocalRoot, folder, safeName);
+        var path = Path.Combine(targetRoot, folder, safeName);
         await using var fs = System.IO.File.Create(path);
         await stream.CopyToAsync(fs, ct);
-        return (fileId, $"/uploads/{folder}/{safeName}");
+        return (fileId, makePublic ? $"/uploads/{folder}/{safeName}" : $"private://{folder}/{safeName}");
     }
 
 
-    private string? TryResolveLocalUploadUrl(string fileId)
+    private static string? TryResolvePhysicalFileById(string root, string fileId)
     {
-        if (!Directory.Exists(LocalRoot)) return null;
+        if (string.IsNullOrWhiteSpace(fileId) || !Directory.Exists(root)) return null;
 
-        var exactFiles = Directory.GetFiles(LocalRoot, $"{fileId}*", SearchOption.AllDirectories);
+        var exactFiles = Directory.GetFiles(root, $"{fileId}*", SearchOption.AllDirectories);
         var files = exactFiles.Length > 0
             ? exactFiles
-            : Directory.GetFiles(LocalRoot, $"*{fileId}*", SearchOption.AllDirectories);
+            : Directory.GetFiles(root, $"*{fileId}*", SearchOption.AllDirectories);
         if (files.Length == 0) return null;
 
         var installerSeg = $"{Path.DirectorySeparatorChar}installer{Path.DirectorySeparatorChar}";
-        var matched = files.FirstOrDefault(f => f.Contains(installerSeg, StringComparison.OrdinalIgnoreCase))
+        return files.FirstOrDefault(f => f.Contains(installerSeg, StringComparison.OrdinalIgnoreCase))
             ?? files[0];
+    }
+
+    private string? TryResolveLocalUploadUrl(string fileId)
+    {
+        var matched = TryResolvePhysicalFileById(LocalRoot, fileId);
+        if (matched == null) return null;
+
         var relPath = Path.GetRelativePath(LocalRoot, matched).Replace('\\', '/');
         var encoded = string.Join("/", relPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
         return $"/uploads/{encoded}";
+    }
+
+    private string? TryResolvePhysicalFileFromUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+
+        string root;
+        string rel;
+        if (url.StartsWith("private://", StringComparison.OrdinalIgnoreCase))
+        {
+            root = PrivateRoot;
+            rel = url.Substring("private://".Length);
+        }
+        else if (url.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase))
+        {
+            root = LocalRoot;
+            rel = url.Substring("/uploads/".Length);
+        }
+        else
+        {
+            return null;
+        }
+
+        var fullRoot = Path.GetFullPath(root);
+        var combined = Path.GetFullPath(Path.Combine(fullRoot, rel.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar)));
+        if (!combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        return System.IO.File.Exists(combined) ? combined : null;
+    }
+
+    public async Task<(Stream Stream, long? ContentLength, string? ContentType)> OpenDownloadStreamAsync(string fileId, string? fallbackLocalOrUrl = null, CancellationToken ct = default)
+    {
+        // 1. Check direct private:// or /uploads/ path first
+        var directPath = TryResolvePhysicalFileFromUrl(fallbackLocalOrUrl);
+        if (directPath != null)
+        {
+            var fi = new FileInfo(directPath);
+            return (System.IO.File.OpenRead(directPath), fi.Length, null);
+        }
+
+        // 2. Check PrivateStorage and legacy LocalRoot by fileId
+        if (!string.IsNullOrWhiteSpace(fileId))
+        {
+            var localMatch = TryResolvePhysicalFileById(PrivateRoot, fileId)
+                ?? TryResolvePhysicalFileById(LocalRoot, fileId);
+            if (localMatch != null && System.IO.File.Exists(localMatch))
+            {
+                var fi = new FileInfo(localMatch);
+                return (System.IO.File.OpenRead(localMatch), fi.Length, null);
+            }
+        }
+
+        // 3. Stream from Google Drive API (no public sharing required)
+        if (!IsLocalFallback() && !string.IsNullOrWhiteSpace(fileId) && !Guid.TryParse(fileId, out _))
+        {
+            var service = await GetDriveServiceAsync(ct);
+            var metaReq = service.Files.Get(fileId);
+            metaReq.Fields = "size, mimeType";
+            var meta = await metaReq.ExecuteAsync(ct);
+
+            var mediaReq = service.Files.Get(fileId);
+            mediaReq.Alt = FilesResource.GetRequest.AltEnum.Media;
+            var stream = await mediaReq.ExecuteAsStreamAsync(ct);
+            return (stream, meta.Size, meta.MimeType);
+        }
+
+        throw new FileNotFoundException("Installer file not found in private storage or Google Drive.");
     }
 
     public async Task<string> GetDownloadUrlAsync(string fileId, CancellationToken ct = default)
@@ -277,25 +372,26 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
 
     public async Task DeleteAsync(string fileId, CancellationToken ct = default)
     {
-        if (IsLocalFallback())
+        if (string.IsNullOrWhiteSpace(fileId)) return;
+
+        foreach (var root in new[] { PrivateRoot, LocalRoot })
         {
-            if (Directory.Exists(LocalRoot))
+            if (!Directory.Exists(root)) continue;
+            var files = Directory.GetFiles(root, $"*{fileId}*", SearchOption.AllDirectories);
+            foreach (var file in files)
             {
-                var files = Directory.GetFiles(LocalRoot, $"*{fileId}*", SearchOption.AllDirectories);
-                foreach (var file in files)
+                try
                 {
-                    try
-                    {
-                        System.IO.File.Delete(file);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Failed to delete local file: {ex.Message}");
-                    }
+                    System.IO.File.Delete(file);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Failed to delete local file: {ex.Message}");
                 }
             }
         }
-        else
+
+        if (!IsLocalFallback() && !Guid.TryParse(fileId, out _))
         {
             try
             {
@@ -313,28 +409,52 @@ public class GoogleDriveService(IConfiguration config) : IGoogleDriveService
     {
         if (string.IsNullOrEmpty(driveFileId)) return null;
 
-        // Build destination path
         var destPath = Path.Combine(LocalRoot, localRelativePath.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar));
-        
-        // Skip if already exists
         if (System.IO.File.Exists(destPath)) return $"/uploads/{localRelativePath}";
 
         try
         {
             var service = await GetDriveServiceAsync(ct);
             var request = service.Files.Get(driveFileId);
-            
+
             var dir = Path.GetDirectoryName(destPath);
             if (dir != null && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
             await using var fs = System.IO.File.Create(destPath);
             await request.DownloadAsync(fs, ct);
-            
+
             return $"/uploads/{localRelativePath}";
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Failed to download Drive file {driveFileId} to {localRelativePath}: {ex.Message}");
+            return null;
+        }
+    }
+
+    public async Task<string?> DownloadFileToPrivateAsync(string driveFileId, string privateRelativePath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(driveFileId)) return null;
+
+        var destPath = Path.Combine(PrivateRoot, privateRelativePath.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar));
+        if (System.IO.File.Exists(destPath)) return $"private://{privateRelativePath}";
+
+        try
+        {
+            var service = await GetDriveServiceAsync(ct);
+            var request = service.Files.Get(driveFileId);
+
+            var dir = Path.GetDirectoryName(destPath);
+            if (dir != null && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+            await using var fs = System.IO.File.Create(destPath);
+            await request.DownloadAsync(fs, ct);
+
+            return $"private://{privateRelativePath}";
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to download Drive file {driveFileId} to private/{privateRelativePath}: {ex.Message}");
             return null;
         }
     }

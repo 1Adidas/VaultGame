@@ -6,14 +6,27 @@ namespace SampleGame;
 
 class Program
 {
-    private const string REQUIRED_AUTH_KEY = "--gv-auth-key=GameVaultSecret2026";
+    private static bool ValidateLaunchTokenArg(string[]? args)
+    {
+        if (args == null || args.Length == 0) return false;
+        var tokenArg = args.FirstOrDefault(a => a.StartsWith("--gv-launch-token=", StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(tokenArg)) return false;
+
+        var rawToken = tokenArg.Substring("--gv-launch-token=".Length).Trim();
+        var parts = rawToken.Split('.');
+        if (parts.Length != 4) return false;
+        if (!Guid.TryParse(parts[0], out _) || !Guid.TryParse(parts[1], out _)) return false;
+        if (!long.TryParse(parts[2], out var expiryTicks)) return false;
+
+        return DateTime.UtcNow.Ticks <= expiryTicks && !string.IsNullOrWhiteSpace(parts[3]);
+    }
 
     static void Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.Title = "GameVault - Protected Game Demo";
 
-        bool hasValidAuth = args != null && args.Any(a => a.Equals(REQUIRED_AUTH_KEY, StringComparison.OrdinalIgnoreCase));
+        bool hasValidAuth = ValidateLaunchTokenArg(args);
 
         if (!hasValidAuth)
         {

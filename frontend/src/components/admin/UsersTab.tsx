@@ -48,15 +48,17 @@ export default function UsersTab() {
       await api.post(`/admin/users/${userId}/toggle-active`);
       refetchUsers();
       alert(locale === "vi" ? "Thay đổi trạng thái tài khoản thành công!" : "Account status toggled!");
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
+      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Không thể thay đổi trạng thái tài khoản." : "Failed to toggle account status.");
+      alert(errMsg);
     }
   };
 
   const handleDeleteUser = async (userId: string, name: string) => {
     const confirmMsg = locale === "vi"
-      ? `HÀNH ĐỘNG NÀY SẼ XÓA VĨNH VIỄN người dùng ${name} và toàn bộ lịch sử chơi, đơn hàng, hóa đơn liên quan! Bạn có thực sự muốn xóa?`
-      : `THIS ACTION WILL PERMANENTLY DELETE user ${name} and all associated orders, invoices, and play history! Are you sure?`;
+      ? `HÀNH ĐỘNG NÀY SẼ XÓA VĨNH VIỄN người dùng ${name}. Chỉ áp dụng cho tài khoản chưa phát sinh đơn hàng hay sở hữu. Bạn có chắc chắn?`
+      : `THIS ACTION WILL PERMANENTLY DELETE user ${name} (only allowed if no order or ownership history exists). Are you sure?`;
 
     if (!window.confirm(confirmMsg)) return;
 
@@ -71,9 +73,10 @@ export default function UsersTab() {
       await api.delete(`/admin/users/${userId}`);
       refetchUsers();
       alert(locale === "vi" ? "Xóa người dùng thành công!" : "User deleted successfully!");
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
-      alert(locale === "vi" ? "Xóa người dùng thất bại!" : "Failed to delete user!");
+      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Xóa người dùng thất bại!" : "Failed to delete user!");
+      alert(errMsg);
     }
   };
 
@@ -129,9 +132,10 @@ export default function UsersTab() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        disabled={user?.id === u.id}
                         onClick={() => handleToggleActive(u.id, u.isActive, u.fullName)}
-                        className={`p-2 transition ${u.isActive ? "hover:bg-red-500/10 hover:text-red-400" : "hover:bg-green-500/10 hover:text-green-400"}`}
-                        title={u.isActive ? "Khóa tài khoản" : "Mở khóa tài khoản"}
+                        className={`p-2 transition disabled:opacity-30 disabled:cursor-not-allowed ${u.isActive ? "hover:bg-red-500/10 hover:text-red-400" : "hover:bg-green-500/10 hover:text-green-400"}`}
+                        title={user?.id === u.id ? "Không thể tự khóa tài khoản của mình" : u.isActive ? "Khóa tài khoản" : "Mở khóa tài khoản"}
                       >
                         {u.isActive ? (
                           <div className="flex items-center gap-1 text-red-400 text-xs">
@@ -145,18 +149,20 @@ export default function UsersTab() {
                           </div>
                         )}
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteUser(u.id, u.fullName)}
-                        className="p-2 transition hover:bg-red-500/20 text-red-500 hover:text-red-400"
-                        title="Xóa người dùng"
-                      >
-                        <div className="flex items-center gap-1 text-xs">
-                          <Trash2 className="size-4" />
-                          Xóa
-                        </div>
-                      </Button>
+                      {u.canHardDelete && user?.id !== u.id && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDeleteUser(u.id, u.fullName)}
+                          className="p-2 transition hover:bg-red-500/20 text-red-500 hover:text-red-400"
+                          title="Xóa người dùng (chưa phát sinh giao dịch)"
+                        >
+                          <div className="flex items-center gap-1 text-xs">
+                            <Trash2 className="size-4" />
+                            Xóa
+                          </div>
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 );

@@ -1,24 +1,29 @@
+using System.Security.Cryptography;
+using System.Text;
 using GameVault.Application.Common;
 using GameVault.Application.DTOs;
 using GameVault.Application.Interfaces;
 using GameVault.Domain.Enums;
 using GameVault.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace GameVault.Infrastructure.Services;
 
-public class GameService(AppDbContext db, ICacheService cache) : IGameService
+public class GameService(AppDbContext db, ICacheService cache, IConfiguration config) : IGameService
 {
     public async Task<PagedResult<GameListDto>> GetGamesAsync(GameFilterRequest f, string locale = "vi", CancellationToken ct = default)
     {
-        var targetStatus = f.Status ?? GameStatus.Published;
+        // Public storefront catalog strictly returns Published, non-revoked games with clamped pagination
+        const string targetStatus = GameStatus.Published;
+        var page = Math.Max(1, f.Page);
+        var pageSize = Math.Clamp(f.PageSize <= 0 ? 20 : f.PageSize, 1, 50);
         var hasSearchText = !string.IsNullOrWhiteSpace(f.Q);
 
-        // Cache browse/popular queries that don't have custom search text
         if (!hasSearchText)
         {
             var v = cache.GetGamesVersion();
-            var cacheKey = $"games:v{v}:{locale}:{targetStatus}:{f.CategoryId}:{f.Tag}:{f.MinPrice}:{f.MaxPrice}:{f.MaxMinAge}:{f.MinRating}:{f.Featured}:{f.HasDemo}:{f.Discounted}:{f.Sort}:{f.Page}:{f.PageSize}";
+            var cacheKey = $"games:v{v}:{locale}:{targetStatus}:{f.CategoryId}:{f.Tag}:{f.MinPrice}:{f.MaxPrice}:{f.MaxMinAge}:{f.MinRating}:{f.Featured}:{f.HasDemo}:{f.Discounted}:{f.Sort}:{page}:{pageSize}";
             var cached = cache.Get<PagedResult<GameListDto>>(cacheKey);
             if (cached is not null)
             {
@@ -26,8 +31,7 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
             }
         }
 
-        // 1. Lightweight count query without heavy includes
-        var countQ = db.Games.AsNoTracking().Where(g => g.Status == targetStatus);
+        var countQ = db.Games.AsNoTracking().Where(g => g.Status == targetStatus && !g.IsDistributionRevoked);
 
         if (hasSearchText)
         {
@@ -65,19 +69,19 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
             _ => itemsQ.OrderByDescending(g => g.PublishedAt ?? g.CreatedAt)
         };
 
-        var items = await itemsQ.Skip((f.Page - 1) * f.PageSize).Take(f.PageSize).ToListAsync(ct);
+        var items = await itemsQ.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var result = new PagedResult<GameListDto>
         {
             Items = items.Select(x => MapList(x, locale)).ToList(),
-            Page = f.Page,
-            PageSize = f.PageSize,
+            Page = page,
+            PageSize = pageSize,
             Total = total
         };
 
         if (!hasSearchText)
         {
             var v = cache.GetGamesVersion();
-            var cacheKey = $"games:v{v}:{locale}:{targetStatus}:{f.CategoryId}:{f.Tag}:{f.MinPrice}:{f.MaxPrice}:{f.MaxMinAge}:{f.MinRating}:{f.Featured}:{f.HasDemo}:{f.Discounted}:{f.Sort}:{f.Page}:{f.PageSize}";
+            var cacheKey = $"games:v{v}:{locale}:{targetStatus}:{f.CategoryId}:{f.Tag}:{f.MinPrice}:{f.MaxPrice}:{f.MaxMinAge}:{f.MinRating}:{f.Featured}:{f.HasDemo}:{f.Discounted}:{f.Sort}:{page}:{pageSize}";
             cache.Set(cacheKey, result, TimeSpan.FromMinutes(5));
         }
 
@@ -105,20 +109,39 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
         }, TimeSpan.FromMinutes(5));
 
         if (baseDetail is null) return null;
-        if (!userId.HasValue) return baseDetail;
 
-        // Fast user-specific checks (indexed queries)
-        var owned = await db.UserGames.AnyAsync(ug => ug.UserId == userId.Value && ug.GameId == baseDetail.Id, ct)
-            || await db.UserRoles.AnyAsync(ur => ur.UserId == userId.Value && ur.Role.Name == RoleNames.Admin, ct);
-        var wished = await db.Wishlists.AnyAsync(w => w.UserId == userId.Value && w.GameId == baseDetail.Id, ct);
+        bool owned = false;
+        bool wished = false;
+        if (userId.HasValue)
+        {
+            owned = await db.UserGames.AnyAsync(ug => ug.UserId == userId.Value && ug.GameId == baseDetail.Id, ct)
+                || await db.UserRoles.AnyAsync(ur => ur.UserId == userId.Value && ur.Role.Name == RoleNames.Admin, ct);
+            wished = await db.Wishlists.AnyAsync(w => w.UserId == userId.Value && w.GameId == baseDetail.Id, ct);
+        }
 
-        return baseDetail with { IsOwned = owned, IsWishlisted = wished };
+        if (baseDetail.IsDistributionRevoked && !owned)
+            return null;
+
+        return userId.HasValue ? baseDetail with { IsOwned = owned, IsWishlisted = wished } : baseDetail;
     }
 
-    public async Task<Guid> IncrementDemoPlayAsync(string slug, Guid? userId, CancellationToken ct = default)
+    private string SignDemoSessionToken(Guid historyId, Guid? userId)
     {
-        var game = await db.Games.FirstOrDefaultAsync(g => g.Slug == slug, ct);
-        if (game is null) throw new Application.Common.AppException("GAME_NOT_FOUND", "Game not found", 404);
+        var secret = Encoding.UTF8.GetBytes(config["JWT:Secret"] ?? "gamevault-demo-secret");
+        var data = Encoding.UTF8.GetBytes($"{historyId}|{userId?.ToString() ?? "anon"}");
+        using var hmac = new HMACSHA256(secret);
+        return Convert.ToBase64String(hmac.ComputeHash(data));
+    }
+
+    public async Task<DemoPlaySessionDto> IncrementDemoPlayAsync(string slug, Guid? userId, CancellationToken ct = default)
+    {
+        var game = await db.Games.Include(g => g.UnityDemo).FirstOrDefaultAsync(g => g.Slug == slug, ct);
+        if (game is null) throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
+        if (game.Status != GameStatus.Published || game.IsDistributionRevoked)
+            throw new AppException("DEMO_UNAVAILABLE", "Trò chơi hiện không hỗ trợ chơi thử công khai.", 403);
+        if (game.UnityDemo is null || !game.UnityDemo.IsActive)
+            throw new AppException("DEMO_NOT_FOUND", "Trò chơi này hiện chưa có bản chơi thử.", 404);
+
         game.DemoPlayCount++;
 
         var history = new Domain.Entities.DemoPlayHistory
@@ -130,15 +153,30 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
         db.DemoPlayHistories.Add(history);
 
         await db.SaveChangesAsync(ct);
-        return history.Id;
+        var token = SignDemoSessionToken(history.Id, userId);
+        return new DemoPlaySessionDto(history.Id, token);
     }
 
-    public async Task UpdateDemoPlayDurationAsync(Guid historyId, int durationSeconds, CancellationToken ct = default)
+    public async Task UpdateDemoPlayDurationAsync(Guid historyId, UpdateDemoDurationRequest request, Guid? userId, CancellationToken ct = default)
     {
+        if (request.DurationSeconds < 0 || request.DurationSeconds > 86400)
+            throw new AppException("INVALID_DEMO_DURATION", "Thời lượng chơi thử không hợp lệ.", 400);
+
         var history = await db.DemoPlayHistories.FirstOrDefaultAsync(h => h.Id == historyId, ct);
         if (history is null) return;
-        history.PlayDurationSeconds = durationSeconds;
-        await db.SaveChangesAsync(ct);
+
+        if (history.UserId.HasValue && userId != history.UserId)
+            throw new AppException("FORBIDDEN", "Không có quyền cập nhật phiên chơi thử này.", 403);
+
+        var expectedToken = SignDemoSessionToken(history.Id, history.UserId);
+        if (string.IsNullOrWhiteSpace(request.Token) || !string.Equals(request.Token, expectedToken, StringComparison.Ordinal))
+            throw new AppException("INVALID_DEMO_TOKEN", "Mã xác thực phiên chơi thử không hợp lệ.", 403);
+
+        if (request.DurationSeconds > (history.PlayDurationSeconds ?? 0))
+        {
+            history.PlayDurationSeconds = request.DurationSeconds;
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     public async Task<IReadOnlyList<CategoryDto>> GetCategoriesAsync(CancellationToken ct = default)
@@ -186,7 +224,8 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
             g.Price, g.DiscountPrice, g.Currency,
             g.AvgRating, g.ReviewCount, g.IsFeatured,
             primaryImage, string.Join(", ", g.GameCategories.Select(gc => gc.Category.Name)), g.MinAge, g.DownloadCount,
-            g.UnityDemo is { IsActive: true });
+            g.UnityDemo is { IsActive: true },
+            g.PurchaseCount);
     }
 
     public static GameDetailDto MapDetail(Domain.Entities.Game g, bool owned, bool wished, string locale = "vi")
@@ -216,6 +255,10 @@ public class GameService(AppDbContext db, ICacheService cache) : IGameService
             g.TitleEn, g.DescriptionEn, g.ShortDescriptionEn,
             g.TitleZh, g.DescriptionZh, g.ShortDescriptionZh,
             g.Status, g.IsFeatured,
-            g.Files != null && g.Files.Count > 0);
+            g.Files != null && g.Files.Any(f => f.IsActive),
+            g.PurchaseCount,
+            g.FreeClaimCount,
+            g.IsDistributionRevoked,
+            g.RevokeReason);
     }
 }

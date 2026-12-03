@@ -15,8 +15,10 @@ public record AuthResponse(
     DateTime AccessTokenExpiresAt,
     UserDto User);
 
+public record VerifyEmailRequest(string Email, string OtpCode);
 public record UserDto(Guid Id, string Email, string FullName, string? AvatarUrl, IReadOnlyList<string> Roles);
 public record UserProfileDto(Guid Id, string Email, string FullName, string? AvatarUrl, DateOnly? DateOfBirth, DateTime CreatedAt, IReadOnlyList<string> Roles, bool IsLibraryPublic, bool IsPurchaseHistoryPublic);
+public record PublicUserProfileDto(Guid Id, string FullName, string? AvatarUrl, DateTime CreatedAt, bool IsLibraryPublic, bool IsPurchaseHistoryPublic);
 public record UpdateProfileRequest(string FullName, DateOnly? DateOfBirth, string? AvatarUrl, bool IsLibraryPublic, bool IsPurchaseHistoryPublic);
 
 public record GameListDto(
@@ -24,7 +26,7 @@ public record GameListDto(
     decimal Price, decimal? DiscountPrice, string Currency,
     decimal AvgRating, int ReviewCount, bool IsFeatured,
     string? PrimaryImageUrl, string CategoryName, int MinAge,
-    int DownloadCount, bool HasDemo);
+    int DownloadCount, bool HasDemo, int PurchaseCount = 0);
 
 public record GameDetailDto(
     Guid Id, string Title, string Slug, string Description, string ShortDescription,
@@ -40,7 +42,8 @@ public record GameDetailDto(
     string? TitleEn, string? DescriptionEn, string? ShortDescriptionEn,
     string? TitleZh, string? DescriptionZh, string? ShortDescriptionZh,
     string Status, bool IsFeatured,
-    bool HasFile = false);
+    bool HasFile = false, int PurchaseCount = 0, int FreeClaimCount = 0,
+    bool IsDistributionRevoked = false, string? RevokeReason = null);
 
 public record GameImageDto(Guid Id, string Url, string? Caption, bool IsPrimary);
 public record GameVideoDto(Guid Id, string Url, string Title, string? ThumbnailUrl);
@@ -120,15 +123,30 @@ public record CreateReviewRequest(byte? Rating, string? Title, string Comment, G
 public record UpdateReviewRequest(byte? Rating, string Comment);
 public record ReviewDto(Guid Id, Guid GameId, Guid UserId, string UserName, string? UserAvatarUrl, byte? Rating, string? Title, string Comment, bool IsVerifiedPurchase, DateTime CreatedAt, Guid? ParentId = null, string? UserRole = null);
 
+public record OrderCancellationRequestDto(
+    Guid Id, string Status, string Reason, string? AdminNote,
+    string? RefundMethod, string? RefundReference,
+    DateTime CreatedAt, DateTime? ReviewedAt, DateTime? RefundedAt);
+
 public record CreateOrderRequest(IReadOnlyList<Guid> GameIds);
-public record OrderDto(Guid Id, string OrderCode, string Status, decimal TotalAmount, string Currency, DateTime CreatedAt, IReadOnlyList<OrderItemDto> Items, string? CancelReason = null, string? AdminNote = null);
+public record OrderDto(
+    Guid Id, string OrderCode, string Status, decimal TotalAmount, string Currency, DateTime CreatedAt,
+    IReadOnlyList<OrderItemDto> Items, string? CancelReason = null, string? AdminNote = null,
+    DateTime? CompletedAt = null, string? RefundMethod = null, string? RefundReference = null,
+    DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null,
+    int MaxCancellationAttempts = 3);
 public record OrderItemDto(Guid GameId, string GameTitle, string GameSlug, string? GameCoverUrl, decimal UnitPrice, decimal LineTotal);
 
 public record PaymentDto(Guid Id, Guid OrderId, string Status, decimal Amount, string? QrImageUrl, string? QrContent, DateTime? ExpiresAt, string OrderCode);
 public record PaymentStatusDto(Guid Id, string Status, DateTime? PaidAt);
 
-public record LibraryGameDto(Guid GameId, string Title, string Slug, string? CoverUrl, DateTime AcquiredAt, string? Version, DateTime? LastDownloadAt);
-public record DownloadLinkDto(string Url, DateTime ExpiresAt, string FileName, long FileSizeBytes);
+public record LibraryGameDto(
+    Guid GameId, string Title, string Slug, string? CoverUrl, DateTime AcquiredAt, string? Version, DateTime? LastDownloadAt,
+    bool IsHidden = false, string GameStatus = "Published", bool IsDistributionRevoked = false, string? RevokeReason = null,
+    bool CanRemove = false);
+public record DownloadLinkDto(string Url, DateTime ExpiresAt, string FileName, long FileSizeBytes, Guid? RequestId = null);
+public record DownloadStatusUpdateRequest(string Status);
+public record LaunchAuthorizeDto(bool Authorized, string LaunchToken, DateTime ExpiresAt, Guid GameId);
 
 public record AiChatRequest(string Message, string Locale = "vi", Guid? SessionId = null);
 public record AiChatResponse(Guid SessionId, string Answer, IReadOnlyList<GameListDto>? Games, string Source);
@@ -136,18 +154,19 @@ public record AiChatResponse(Guid SessionId, string Answer, IReadOnlyList<GameLi
 public record AdminStatsDto(
     decimal TotalRevenue, int TotalOrders, int TotalUsers, int TotalGames,
     int TotalDownloads, int TotalDemoPlays, IReadOnlyList<TopGameDto> TopGames,
-    IReadOnlyList<DemoPlayHistoryDto> RecentDemoPlays);
+    IReadOnlyList<DemoPlayHistoryDto> RecentDemoPlays,
+    int TotalPurchases = 0, int TotalFreeClaims = 0, int PendingLatePayments = 0, int PendingRefunds = 0);
 
 public record DemoPlayHistoryDto(
     Guid Id, string GameTitle, string? UserFullName, string? UserEmail, DateTime PlayedAt, int? PlayDurationSeconds);
 
-public record TopGameDto(Guid Id, string Title, int DownloadCount, decimal Revenue);
+public record TopGameDto(Guid Id, string Title, int DownloadCount, decimal Revenue, int PurchaseCount = 0);
 
 public record CategoryDto(Guid Id, string Name, string Slug);
 public record TagDto(Guid Id, string Name, string Slug);
 public record NotificationDto(Guid Id, string Type, string Title, string Message, bool IsRead, DateTime CreatedAt, string? RelatedEntityType = null, Guid? RelatedEntityId = null, string? Metadata = null);
 
-public record SePayWebhookPayload(string TransactionId, string OrderCode, decimal Amount, string Status, long Timestamp, string Signature);
+public record SePayWebhookPayload(string TransactionId, string OrderCode, decimal Amount, string Status, long Timestamp, string Signature, DateTime? PaidAt = null, string? RawBody = null);
 
 public record SePayWebhookBody(
     long Id,
@@ -166,11 +185,14 @@ public record SePayWebhookBody(
 
 public record AdminOrderDto(
     Guid Id, string OrderCode, string BuyerEmail, string BuyerFullName,
-    decimal TotalAmount, string Status, DateTime CreatedAt, IReadOnlyList<AdminOrderItemDto> Items, string? CancelReason = null, string? AdminNote = null);
+    decimal TotalAmount, string Status, DateTime CreatedAt, IReadOnlyList<AdminOrderItemDto> Items,
+    string? CancelReason = null, string? AdminNote = null,
+    DateTime? CompletedAt = null, string? RefundMethod = null, string? RefundReference = null,
+    DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null);
 
 public record AdminOrderItemDto(string GameTitle, decimal UnitPrice, decimal LineTotal);
 
-public record AdminUserDto(Guid Id, string Email, string FullName, DateOnly? DateOfBirth, DateTime CreatedAt, bool IsActive, IReadOnlyList<string> Roles);
+public record AdminUserDto(Guid Id, string Email, string FullName, DateOnly? DateOfBirth, DateTime CreatedAt, bool IsActive, IReadOnlyList<string> Roles, bool CanHardDelete = false);
 
 public record RevenuePointDto(string Time, decimal Amount);
 public record GameRevenueDto(string GameTitle, decimal Amount);
@@ -185,12 +207,18 @@ public record AdminGameListDto(
     Guid Id, string Title, string Slug, decimal Price, string Status,
     bool HasFile, int DownloadCount, int WishlistCount, decimal AvgRating, int ReviewCount,
     string? CategoryName, string? CoverUrl, int DemoPlayCount,
-    bool HasCover, bool HasTrailer, bool HasDemo);
+    bool HasCover, bool HasTrailer, bool HasDemo,
+    int PurchaseCount = 0, int FreeClaimCount = 0, bool HasOrders = false, bool IsDistributionRevoked = false);
 
-public record UpdateDemoDurationRequest(int DurationSeconds);
+public record UpdateDemoDurationRequest(int DurationSeconds, string? Token = null);
+public record DemoPlaySessionDto(Guid HistoryId, string Token);
 
-public record AnalyticsTimeSummaryDto(decimal Revenue, int Orders, int Downloads, int Registrations, int DemoPlays);
-public record AnalyticsTrendPointDto(string Time, decimal Revenue, int Downloads, int Registrations, int DemoPlays);
+public record AnalyticsTimeSummaryDto(
+    decimal Revenue, int Orders, int Downloads, int Registrations, int DemoPlays,
+    int GrossPurchases = 0, int NetPurchases = 0, int FreeClaims = 0);
+public record AnalyticsTrendPointDto(
+    string Time, decimal Revenue, int Downloads, int Registrations, int DemoPlays,
+    int Purchases = 0);
 public record GameDownloadStatDto(Guid GameId, string Title, int DownloadCount);
 public record GameDemoStatDto(Guid GameId, string Title, int DemoPlayCount, int AveragePlayTimeSeconds);
 public record GameConversionDto(Guid GameId, string Title, double PlayToPurchaseRate, double WishlistToPurchaseRate);
@@ -214,7 +242,11 @@ public record DetailedGameStatDto(
     int DemoPlays,
     int WishlistCount,
     decimal TotalRevenue,
-    double DemoToPurchaseRate
+    double DemoToPurchaseRate,
+    int GrossPurchases = 0,
+    int NetPurchases = 0,
+    int FreeClaims = 0,
+    int OwnershipCount = 0
 );
 
 public record AdminAnalyticsDto(
@@ -232,4 +264,18 @@ public record AdminAnalyticsDto(
 
 public record ResendVerificationRequest(string Email);
 public record RequestCancellationRequest(string Reason);
-public record ApproveCancellationRequest(string? AdminNote);
+public record ApproveCancellationRequest(string AdminNote, string? RefundMethod = null, string? RefundReference = null);
+public record RejectCancellationRequest(string AdminNote);
+public record CompleteRefundRequest(string RefundReference, string? RefundMethod = null, string? AdminNote = null);
+public record RevokeGameDistributionRequest(bool Revoke, string? Reason = null);
+
+public record LatePaymentDto(
+    Guid Id, Guid OrderId, string OrderCode, string BuyerEmail, string BuyerFullName,
+    string TransactionId, decimal Amount, decimal OrderAmount,
+    DateTime ProviderPaidAt, DateTime ReceivedAt, string Status, string Reason,
+    string? AdminNote, DateTime? ReviewedAt);
+
+public record ReconcileLatePaymentRequest(string Action, string AdminNote, string? RefundReference = null);
+public record AdminAuditLogDto(
+    Guid Id, string AdminEmail, string Action, string TargetEntityType, string? TargetEntityId,
+    string? Details, string? IpAddress, DateTime CreatedAt);

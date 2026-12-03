@@ -26,6 +26,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AIChatHistory> AIChatHistories => Set<AIChatHistory>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<DemoPlayHistory> DemoPlayHistories => Set<DemoPlayHistory>();
+    public DbSet<AuthVerificationToken> AuthVerificationTokens => Set<AuthVerificationToken>();
+    public DbSet<LatePaymentTransaction> LatePaymentTransactions => Set<LatePaymentTransaction>();
+    public DbSet<OrderCancellationRequest> OrderCancellationRequests => Set<OrderCancellationRequest>();
+    public DbSet<DownloadHistory> DownloadHistories => Set<DownloadHistory>();
+    public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -35,6 +40,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<GameCategory>().HasKey(x => new { x.GameId, x.CategoryId });
         modelBuilder.Entity<Wishlist>().HasKey(x => new { x.UserId, x.GameId });
         modelBuilder.Entity<UserGame>().HasKey(x => new { x.UserId, x.GameId });
+        modelBuilder.Entity<UserGame>().HasIndex(x => x.Id).IsUnique();
         modelBuilder.Entity<Review>().HasIndex(x => new { x.UserId, x.GameId });
         modelBuilder.Entity<Order>().HasIndex(x => x.OrderCode).IsUnique();
         modelBuilder.Entity<Payment>().HasIndex(x => x.TransactionId).IsUnique();
@@ -46,6 +52,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<Order>().HasOne(x => x.Payment).WithOne(x => x.Order).HasForeignKey<Payment>(x => x.OrderId);
         modelBuilder.Entity<DemoPlayHistory>().HasIndex(x => x.GameId);
         modelBuilder.Entity<DemoPlayHistory>().HasIndex(x => x.UserId);
+        modelBuilder.Entity<AuthVerificationToken>().HasIndex(x => new { x.Email, x.Purpose });
+        modelBuilder.Entity<LatePaymentTransaction>().HasIndex(x => x.TransactionId);
+        modelBuilder.Entity<LatePaymentTransaction>().HasIndex(x => new { x.OrderId, x.Status });
+        modelBuilder.Entity<OrderCancellationRequest>().HasIndex(x => new { x.OrderId, x.Status });
+        modelBuilder.Entity<DownloadHistory>().HasIndex(x => x.RequestId).IsUnique();
+        modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.GameId, x.DownloadedAt });
+        modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.UserId, x.GameId });
+        modelBuilder.Entity<AdminAuditLog>().HasIndex(x => x.CreatedAt);
     }
 }
 

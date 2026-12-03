@@ -18,6 +18,7 @@ public class ApiService
     };
 
     public string BaseUrl { get; private set; }
+    public string? CurrentAccessToken => _currentAccessToken;
 
     public ApiService(string baseUrl = "http://127.0.0.1:5000", StorageService? storageService = null)
     {
@@ -40,7 +41,6 @@ public class ApiService
         };
         client.DefaultRequestHeaders.TryAddWithoutValidation("ngrok-skip-browser-warning", "1");
         client.DefaultRequestHeaders.TryAddWithoutValidation("X-GameVault-Client", "GameVault-Launcher");
-        client.DefaultRequestHeaders.TryAddWithoutValidation("X-GameVault-Launcher-Key", "GV-Launcher-2026-Secret");
         if (existingAuth != null)
         {
             client.DefaultRequestHeaders.Authorization = existingAuth;
@@ -167,9 +167,17 @@ public class ApiService
             var content = new StringContent(json, Encoding.UTF8, MediaTypeHeaderValue.Parse("application/json"));
 
             var response = await _httpClient.PostAsync("/api/v1/auth/refresh", content, ct);
-            if (!response.IsSuccessStatusCode) return false;
-
             var responseString = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var (code, msg) = ExtractApiError(responseString);
+                if (string.Equals(code, "AUTH_INACTIVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new AccountLockedException(string.IsNullOrWhiteSpace(msg) ? "Tài khoản của bạn đã bị khóa." : msg);
+                }
+                return false;
+            }
+
             var result = JsonSerializer.Deserialize<ApiResponse<AuthResponse>>(responseString, JsonOptions);
             if (result?.Success == true && result.Data != null)
             {
@@ -206,17 +214,34 @@ public class ApiService
         return response;
     }
 
-    private static string? ExtractApiErrorMessage(string responseString)
+    private static (string? Code, string? Message) ExtractApiError(string responseString)
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(responseString)) return null;
+            if (string.IsNullOrWhiteSpace(responseString)) return (null, null);
             var err = JsonSerializer.Deserialize<ApiResponse<object>>(responseString, JsonOptions);
-            return err?.Error?.Message ?? err?.Message;
+            return (err?.Error?.Code ?? err?.ErrorCode, err?.Error?.Message ?? err?.Message);
         }
         catch
         {
-            return null;
+            return (null, null);
+        }
+    }
+
+    private static string? ExtractApiErrorMessage(string responseString) => ExtractApiError(responseString).Message;
+
+    private static void ThrowIfAuthOrAccountBlocked(HttpResponseMessage response, string responseString)
+    {
+        var (code, message) = ExtractApiError(responseString);
+        if (string.Equals(code, "AUTH_INACTIVE", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(code, "AUTH_EMAIL_NOT_VERIFIED", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AccountLockedException(string.IsNullOrWhiteSpace(message) ? "Tài khoản của bạn đã bị khóa." : message);
+        }
+
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            throw new ApiSessionExpiredException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại tài khoản trên Launcher.");
         }
     }
 
@@ -227,10 +252,7 @@ public class ApiService
 
         if (!response.IsSuccessStatusCode)
         {
-            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            {
-                throw new ApiSessionExpiredException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại tài khoản trên Launcher.");
-            }
+            ThrowIfAuthOrAccountBlocked(response, responseString);
             var detail = ExtractApiErrorMessage(responseString);
             throw new Exception(string.IsNullOrWhiteSpace(detail)
                 ? $"Không thể tải thư viện game ({response.StatusCode})"
@@ -253,15 +275,14 @@ public class ApiService
 
         if (!response.IsSuccessStatusCode)
         {
-            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            {
-                throw new ApiSessionExpiredException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại tài khoản trên Launcher.");
-            }
+            ThrowIfAuthOrAccountBlocked(response, responseString);
+            var detail = ExtractApiErrorMessage(responseString);
             if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
             {
-                throw new Exception("Tài khoản chưa sở hữu trò chơi này. Vui lòng mua game trên Website trước khi tải.");
+                throw new Exception(string.IsNullOrWhiteSpace(detail)
+                    ? "Tài khoản chưa sở hữu hoặc không có quyền tải trò chơi này."
+                    : detail);
             }
-            var detail = ExtractApiErrorMessage(responseString);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 throw new Exception(string.IsNullOrWhiteSpace(detail)
@@ -282,16 +303,48 @@ public class ApiService
         throw new Exception(result?.Error?.Message ?? result?.Message ?? "Không tìm thấy file cài đặt của game này.");
     }
 
+    public async Task UpdateDownloadStatusAsync(Guid gameId, Guid requestId, string status, CancellationToken ct = default)
+    {
+        try
+        {
+            var payload = new { status };
+            var json = JsonSerializer.Serialize(payload, JsonOptions);
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await SendWithRetryAsync(() => _httpClient.PostAsync($"/api/v1/library/{gameId}/downloads/{requestId}/status", content, ct), ct);
+        }
+        catch { }
+    }
+
+    public async Task<LaunchAuthorizeDto> AuthorizeLaunchAsync(Guid gameId, CancellationToken ct = default)
+    {
+        using var response = await SendWithRetryAsync(() => _httpClient.PostAsync($"/api/v1/library/{gameId}/launch-authorize", null, ct), ct);
+        var responseString = await response.Content.ReadAsStringAsync(ct);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            ThrowIfAuthOrAccountBlocked(response, responseString);
+            var detail = ExtractApiErrorMessage(responseString);
+            throw new Exception(string.IsNullOrWhiteSpace(detail)
+                ? $"Không được phép khởi chạy trò chơi ({response.StatusCode})"
+                : detail);
+        }
+
+        var result = JsonSerializer.Deserialize<ApiResponse<LaunchAuthorizeDto>>(responseString, JsonOptions);
+        if (result?.Success == true && result.Data != null && result.Data.Authorized)
+        {
+            return result.Data;
+        }
+
+        throw new Exception(result?.Error?.Message ?? result?.Message ?? "Máy chủ từ chối cấp quyền khởi chạy trò chơi.");
+    }
+
     public async Task RemoveFromLibraryAsync(Guid gameId, CancellationToken ct = default)
     {
         using var response = await SendWithRetryAsync(() => _httpClient.DeleteAsync($"/api/v1/library/{gameId}", ct), ct);
         if (!response.IsSuccessStatusCode)
         {
-            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            {
-                throw new ApiSessionExpiredException("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại tài khoản trên Launcher.");
-            }
             var responseString = await response.Content.ReadAsStringAsync(ct);
+            ThrowIfAuthOrAccountBlocked(response, responseString);
             var detail = ExtractApiErrorMessage(responseString);
             throw new Exception($"Không thể xóa game khỏi thư viện ({response.StatusCode}): {detail ?? responseString}");
         }
@@ -299,12 +352,20 @@ public class ApiService
 
     public async Task<UserDto?> GetProfileAsync(CancellationToken ct = default)
     {
+        using var response = await SendWithRetryAsync(() => _httpClient.GetAsync("/api/v1/users/profile", ct), ct);
+        var responseString = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var (code, msg) = ExtractApiError(responseString);
+            if (string.Equals(code, "AUTH_INACTIVE", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AccountLockedException(string.IsNullOrWhiteSpace(msg) ? "Tài khoản của bạn đã bị khóa." : msg);
+            }
+            return null;
+        }
+
         try
         {
-            using var response = await SendWithRetryAsync(() => _httpClient.GetAsync("/api/v1/users/profile", ct), ct);
-            if (!response.IsSuccessStatusCode) return null;
-
-            var responseString = await response.Content.ReadAsStringAsync(ct);
             var result = JsonSerializer.Deserialize<ApiResponse<UserDto>>(responseString, JsonOptions);
             return result?.Data;
         }

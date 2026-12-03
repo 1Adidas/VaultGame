@@ -45,6 +45,9 @@ export default function GamesTab() {
   const [editingGame, setEditingGame] = useState<any | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [selectedGameForUpload, setSelectedGameForUpload] = useState<any | null>(null);
+  const [revokingGame, setRevokingGame] = useState<{ id: string; title: string; isRevoked: boolean } | null>(null);
+  const [revokeReason, setRevokeReason] = useState("");
+  const [submittingRevoke, setSubmittingRevoke] = useState(false);
 
   // Form fields
   const [title, setTitle] = useState("");
@@ -458,6 +461,36 @@ export default function GamesTab() {
           ? `删除游戏失败: ${errMsg}`
           : `Failed to delete game: ${errMsg}`
       );
+    }
+  };
+
+  const handleToggleRevoke = async () => {
+    if (!revokingGame) return;
+    const nextRevoke = !revokingGame.isRevoked;
+    if (nextRevoke && !revokeReason.trim()) {
+      alert(locale === "vi" ? "Vui lòng nhập lý do thu hồi phân phối." : "Please provide a reason for revoking distribution.");
+      return;
+    }
+    setSubmittingRevoke(true);
+    try {
+      await api.post(`/admin/games/${revokingGame.id}/revoke`, {
+        revoke: nextRevoke,
+        reason: revokeReason.trim() || undefined,
+      });
+      refetchGames();
+      setRevokingGame(null);
+      setRevokeReason("");
+      alert(
+        nextRevoke
+          ? (locale === "vi" ? "Đã thu hồi quyền phân phối trò chơi." : "Game distribution revoked.")
+          : (locale === "vi" ? "Đã khôi phục quyền phân phối trò chơi." : "Game distribution restored.")
+      );
+    } catch (error: any) {
+      console.error("Toggle revoke error:", error);
+      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Unknown error";
+      alert(errMsg);
+    } finally {
+      setSubmittingRevoke(false);
     }
   };
 
@@ -1920,12 +1953,13 @@ export default function GamesTab() {
                   <th className="py-3 px-3 min-w-[220px]">Tên Trò Chơi</th>
                   <th className="py-3 px-3 whitespace-nowrap">Thể Loại</th>
                   <th className="py-3 px-3 whitespace-nowrap">Giá Bán</th>
+                  <th className="py-3 px-2 text-center whitespace-nowrap">Mua / Free</th>
                   <th className="py-3 px-2 text-center whitespace-nowrap">Lượt Tải</th>
                   <th className="py-3 px-2 text-center whitespace-nowrap">Chơi Thử</th>
                   <th className="py-3 px-2 text-center whitespace-nowrap">Yêu Thích</th>
                   <th className="py-3 px-3 whitespace-nowrap">Trạng Thái</th>
                   <th className="py-3 px-3 whitespace-nowrap">Tài Nguyên</th>
-                  <th className="py-3 px-3 text-right whitespace-nowrap min-w-[140px]">Thao Tác</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap min-w-[160px]">Thao Tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
@@ -1945,13 +1979,23 @@ export default function GamesTab() {
                             <Gamepad2 className="size-5 text-zinc-600" />
                           </div>
                         )}
-                        <div className="min-w-[140px] max-w-[220px]">
+                        <div className="min-w-[140px] max-w-[220px] space-y-1">
                           <span className="font-semibold text-zinc-100 block truncate" title={g.title}>{g.title}</span>
+                          {g.isDistributionRevoked && (
+                            <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/25">
+                              Đã thu hồi phân phối
+                            </span>
+                          )}
                         </div>
                       </div>
                     </td>
                     <td className="py-4 px-3 whitespace-nowrap">{g.categoryName || "Chưa phân loại"}</td>
                     <td className="py-4 px-3 font-medium text-violet-300 whitespace-nowrap">{formatPrice(g.price, g.currency)}</td>
+                    <td className="py-4 px-2 text-center whitespace-nowrap">
+                      <span className="text-emerald-400 font-semibold">{g.purchaseCount ?? 0}</span>
+                      <span className="text-zinc-600 mx-1">/</span>
+                      <span className="text-sky-400">{g.freeClaimCount ?? 0}</span>
+                    </td>
                     <td className="py-4 px-2 text-center">{g.downloadCount}</td>
                     <td className="py-4 px-2 text-center">{g.demoPlayCount || 0}</td>
                     <td className="py-4 px-2 text-center">{g.wishlistCount}</td>
@@ -2040,12 +2084,27 @@ export default function GamesTab() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => handleDeleteGame(g.id, g.title)}
-                          title="Xóa trò chơi"
-                          className="hover:bg-red-500/10 hover:text-red-400 p-2"
+                          onClick={() => {
+                            setRevokingGame({ id: g.id, title: g.title, isRevoked: !!g.isDistributionRevoked });
+                            setRevokeReason("");
+                          }}
+                          title={g.isDistributionRevoked ? "Khôi phục quyền phân phối" : "Thu hồi quyền phân phối"}
+                          className={`p-2 ${g.isDistributionRevoked ? "text-amber-400 hover:bg-amber-500/10" : "hover:bg-rose-500/10 hover:text-rose-400"}`}
                         >
-                          <Trash2 className="size-4" />
+                          <Shield className="size-4" />
                         </Button>
+                        {!g.hasOrders && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={g.status === "Published"}
+                            onClick={() => handleDeleteGame(g.id, g.title)}
+                            title={g.status === "Published" ? "Chuyển sang Bản nháp hoặc Lưu trữ trước khi xóa" : "Xóa trò chơi"}
+                            className="hover:bg-red-500/10 hover:text-red-400 p-2 disabled:opacity-30 disabled:cursor-not-allowed"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -2054,6 +2113,54 @@ export default function GamesTab() {
             </table>
           </div>
         </Card>
+      )}
+
+      {revokingGame && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
+            <div>
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Shield className={`size-5 ${revokingGame.isRevoked ? "text-emerald-400" : "text-rose-400"}`} />
+                {revokingGame.isRevoked
+                  ? `Khôi phục phân phối: ${revokingGame.title}`
+                  : `Thu hồi phân phối: ${revokingGame.title}`}
+              </h3>
+              <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
+                {revokingGame.isRevoked
+                  ? "Khôi phục cho phép người sở hữu hợp lệ tải lại bộ cài và khởi chạy game."
+                  : "Thu hồi phân phối áp dụng khi có vi phạm pháp lý / DMCA / lỗi nghiêm trọng: chặn tải bộ cài và khởi chạy ngay lập tức."}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider block">
+                {revokingGame.isRevoked ? "Ghi chú khôi phục (Tùy chọn)" : "Lý do thu hồi phân phối (Bắt buộc)"}
+              </label>
+              <textarea
+                value={revokeReason}
+                onChange={(e) => setRevokeReason(e.target.value)}
+                placeholder={revokingGame.isRevoked ? "Nhập ghi chú..." : "Ví dụ: Vi phạm bản quyền / bản dựng lỗi nghiêm trọng..."}
+                className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-4 py-2 text-sm text-white outline-none focus:border-violet-500 resize-none"
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <Button
+                variant="outline"
+                onClick={() => { setRevokingGame(null); setRevokeReason(""); }}
+                disabled={submittingRevoke}
+                className="text-xs border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                Hủy
+              </Button>
+              <Button
+                onClick={handleToggleRevoke}
+                disabled={submittingRevoke || (!revokingGame.isRevoked && !revokeReason.trim())}
+                className={`text-xs font-semibold text-white ${revokingGame.isRevoked ? "bg-emerald-600 hover:bg-emerald-500" : "bg-rose-600 hover:bg-rose-500"}`}
+              >
+                {submittingRevoke ? "Đang xử lý..." : revokingGame.isRevoked ? "Xác nhận khôi phục" : "Xác nhận thu hồi"}
+              </Button>
+            </div>
+          </Card>
+        </div>
       )}
     </div>
   );

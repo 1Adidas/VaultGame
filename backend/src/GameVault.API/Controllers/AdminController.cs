@@ -19,8 +19,10 @@ namespace GameVault.API.Controllers;
 [ApiController]
 [Authorize(Roles = "Admin")]
 [Route("api/v1/admin")]
-public class AdminController(IAdminService admin, IGoogleDriveService drive, AppDbContext db, ICacheService cache) : ControllerBase
+public class AdminController(IAdminService admin, IGoogleDriveService drive, AppDbContext db, ICacheService cache, IAuditLogService auditLog) : ControllerBase
 {
+    private Guid? CurrentAdminId => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+    private string CurrentAdminEmail => User.FindFirstValue(ClaimTypes.Email) ?? "admin";
     [HttpGet("dashboard/stats")]
     public async Task<ActionResult<ApiResponse<AdminStatsDto>>> Stats(CancellationToken ct)
         => Ok(ApiResponse<AdminStatsDto>.Ok(await admin.GetStatsAsync(ct)));
@@ -76,6 +78,10 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }
         else if (string.Equals(normalizedStatus, GameVault.Domain.Enums.GameStatus.Published, StringComparison.OrdinalIgnoreCase))
         {
+            if (game.IsDistributionRevoked)
+            {
+                return BadRequest(ApiResponse<object>.Fail("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối, cần gỡ thu hồi trước khi chuyển sang Published."));
+            }
             game.Status = GameVault.Domain.Enums.GameStatus.Published;
             if (game.PublishedAt is null)
             {
@@ -92,8 +98,16 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }
 
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.UpdateStatus", "Game", id.ToString(), $"Status -> {game.Status}", ct: ct);
         cache.InvalidateGames();
         return Ok(ApiResponse<object>.Ok(new { success = true, status = game.Status }));
+    }
+
+    [HttpPost("games/{id:guid}/revoke")]
+    public async Task<ActionResult<ApiResponse<object>>> RevokeDistribution(Guid id, [FromBody] RevokeGameDistributionRequest request, CancellationToken ct)
+    {
+        await admin.SetGameDistributionRevokedAsync(id, request, ct);
+        return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
     [HttpPost("games/translate")]
@@ -120,7 +134,8 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
             string gameFolder = string.IsNullOrEmpty(game.Slug) ? id.ToString() : game.Slug;
 
             await using var stream = file.OpenReadStream();
-            var (fileId, url) = await drive.UploadAsync(stream, file.FileName, file.ContentType ?? "application/octet-stream", $"games/{gameFolder}/{type}", ct);
+            bool isInstallerUpload = string.Equals(type, "installer", StringComparison.OrdinalIgnoreCase);
+            var (fileId, url) = await drive.UploadAsync(stream, file.FileName, file.ContentType ?? "application/octet-stream", $"games/{gameFolder}/{type}", ct, makePublic: !isInstallerUpload);
             
             string buildUrl = url;
             string buildPath = url;
@@ -365,6 +380,19 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
     [HttpDelete("games/{id:guid}/installer")]
     public async Task<ActionResult<ApiResponse<object>>> DeleteInstaller(Guid id, CancellationToken ct)
     {
+        var game = await db.Games.AsNoTracking().FirstOrDefaultAsync(g => g.Id == id, ct);
+        if (game != null && game.Status == GameVault.Domain.Enums.GameStatus.Published)
+        {
+            var hasOrdersOrOwners = await db.OrderItems.AnyAsync(oi => oi.GameId == id, ct)
+                || await db.UserGames.AnyAsync(ug => ug.GameId == id, ct);
+            if (hasOrdersOrOwners)
+            {
+                return BadRequest(ApiResponse<object>.Fail(
+                    "INSTALLER_REQUIRED_FOR_ACTIVE_GAME",
+                    "Không thể xóa bộ cài đặt của game đang Published đã có người mua/sở hữu. Vui lòng tải lên bộ cài mới hoặc chuyển game sang Archived."));
+            }
+        }
+
         var files = await db.GameFiles.Where(f => f.GameId == id).ToListAsync(ct);
         foreach (var file in files)
         {
@@ -375,6 +403,7 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }
         db.GameFiles.RemoveRange(files);
         await db.SaveChangesAsync(ct);
+        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.DeleteInstaller", "Game", id.ToString(), $"Removed {files.Count} installer file(s)", ct: ct);
         cache.InvalidateGames();
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
@@ -488,28 +517,44 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
             }
         }
 
-        // 3. Migrate GameFiles (Installers)
+        // 3. Migrate GameFiles (Installers - kept private, never shared publicly)
+        var privateRoot = GoogleDriveService.ResolvePrivateStorageRoot();
         var localFiles = await db.GameFiles
-            .Where(f => f.DownloadUrl != null && f.DownloadUrl.Contains("/uploads/"))
+            .Where(f => f.DownloadUrl != null && (f.DownloadUrl.Contains("/uploads/") || f.DownloadUrl.StartsWith("private://")))
             .ToListAsync(ct);
         foreach (var file in localFiles)
         {
-            var localPath = GetLocalPath(file.DownloadUrl);
+            string? localPath = null;
+            if (file.DownloadUrl!.StartsWith("private://", StringComparison.OrdinalIgnoreCase))
+            {
+                var rel = file.DownloadUrl.Substring("private://".Length).Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+                var candidate = Path.Combine(privateRoot, rel);
+                if (System.IO.File.Exists(candidate)) localPath = candidate;
+            }
+            else
+            {
+                localPath = GetLocalPath(file.DownloadUrl);
+            }
+
             if (localPath != null)
             {
                 try
                 {
-                    var relativePath = file.DownloadUrl.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-                    var parts = relativePath.Split(Path.DirectorySeparatorChar);
-                    string gameFolder = parts.Length > 2 ? parts[2] : "unknown";
+                    var trimmed = file.DownloadUrl.StartsWith("private://", StringComparison.OrdinalIgnoreCase)
+                        ? file.DownloadUrl.Substring("private://".Length)
+                        : file.DownloadUrl.TrimStart('/');
+                    var parts = trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    string gameFolder = parts.Length > 2 && parts[0].Equals("games", StringComparison.OrdinalIgnoreCase)
+                        ? parts[1]
+                        : (parts.Length > 2 ? parts[2] : "unknown");
 
                     using var fs = System.IO.File.OpenRead(localPath);
-                    var (fileId, driveUrl) = await drive.UploadAsync(fs, Path.GetFileName(localPath), GetMimeType(localPath), $"games/{gameFolder}/installer", ct);
-                    
+                    var (fileId, driveUrl) = await drive.UploadAsync(fs, Path.GetFileName(localPath), GetMimeType(localPath), $"games/{gameFolder}/installer", ct, makePublic: false);
+
                     file.GoogleDriveFileId = fileId;
                     file.DownloadUrl = driveUrl;
                     filesMigrated++;
-                    details.Add($"Migrated File: {Path.GetFileName(localPath)} -> {fileId}");
+                    details.Add($"Migrated File (Private): {Path.GetFileName(localPath)} -> {fileId}");
                 }
                 catch (Exception ex)
                 {
@@ -781,16 +826,16 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
             catch (Exception ex) { details.Add($"Failed Video {vid.Id}: {ex.Message}"); }
         }
 
-        // 3. Sync GameFiles (installers)
+        // 3. Sync GameFiles (installers) to PrivateStorage only, never wwwroot/uploads
         var gameFiles = await db.GameFiles.Include(f => f.Game).Where(f => f.GoogleDriveFileId != null && f.GoogleDriveFileId != "").ToListAsync(ct);
         foreach (var file in gameFiles)
         {
             try
             {
                 var gameFolder = file.Game?.Slug ?? file.GameId.ToString();
-                var localPath = BuildLocalPath($"games/{gameFolder}/installer", $"{file.GoogleDriveFileId}_{file.FileName}");
-                var result = await drive.DownloadFileToLocalAsync(file.GoogleDriveFileId!, localPath, ct);
-                if (result != null) { filesSynced++; details.Add($"File: {localPath}"); }
+                var privatePath = BuildLocalPath($"games/{gameFolder}/installer", $"{file.GoogleDriveFileId}_{file.FileName}");
+                var result = await drive.DownloadFileToPrivateAsync(file.GoogleDriveFileId!, privatePath, ct);
+                if (result != null) { filesSynced++; details.Add($"File (Private): {privatePath}"); }
             }
             catch (Exception ex) { details.Add($"Failed File {file.Id}: {ex.Message}"); }
         }
@@ -890,13 +935,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }));
     }
 
-    [HttpPost("reset-data")]
-    public async Task<ActionResult<ApiResponse<object>>> ResetData(CancellationToken ct)
-    {
-        await admin.ResetDataAsync(ct);
-        return Ok(ApiResponse<object>.Ok(new { success = true }));
-    }
-
     [HttpGet("orders")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminOrderDto>>>> GetOrders(CancellationToken ct)
         => Ok(ApiResponse<IReadOnlyList<AdminOrderDto>>.Ok(await admin.GetAdminOrdersAsync(ct)));
@@ -909,25 +947,40 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
     }
 
     [HttpPost("orders/{id:guid}/approve-cancellation")]
-    public async Task<ActionResult<ApiResponse<object>>> ApproveCancellation(Guid id, ApproveCancellationRequest request, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<object>>> ApproveCancellation(Guid id, [FromBody] ApproveCancellationRequest request, CancellationToken ct)
     {
-        await admin.ApproveCancellationAsync(id, request.AdminNote, ct);
+        await admin.ApproveCancellationAsync(id, request, ct);
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
     [HttpPost("orders/{id:guid}/reject-cancellation")]
-    public async Task<ActionResult<ApiResponse<object>>> RejectCancellation(Guid id, ApproveCancellationRequest request, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<object>>> RejectCancellation(Guid id, [FromBody] RejectCancellationRequest request, CancellationToken ct)
     {
-        await admin.RejectCancellationAsync(id, request.AdminNote, ct);
+        await admin.RejectCancellationAsync(id, request, ct);
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
-    [HttpDelete("orders/{id:guid}")]
-    public async Task<ActionResult<ApiResponse<object>>> DeleteOrder(Guid id, CancellationToken ct)
+    [HttpPost("orders/{id:guid}/complete-refund")]
+    public async Task<ActionResult<ApiResponse<object>>> CompleteRefund(Guid id, [FromBody] CompleteRefundRequest request, CancellationToken ct)
     {
-        await admin.DeleteOrderAsync(id, ct);
+        await admin.CompleteRefundAsync(id, request, ct);
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
+
+    [HttpGet("late-payments")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<LatePaymentDto>>>> GetLatePayments(CancellationToken ct)
+        => Ok(ApiResponse<IReadOnlyList<LatePaymentDto>>.Ok(await admin.GetLatePaymentsAsync(ct)));
+
+    [HttpPost("late-payments/{id:guid}/reconcile")]
+    public async Task<ActionResult<ApiResponse<object>>> ReconcileLatePayment(Guid id, [FromBody] ReconcileLatePaymentRequest request, CancellationToken ct)
+    {
+        await admin.ReconcileLatePaymentAsync(id, request, ct);
+        return Ok(ApiResponse<object>.Ok(new { success = true }));
+    }
+
+    [HttpGet("audit-logs")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminAuditLogDto>>>> GetAuditLogs([FromQuery] int limit = 100, CancellationToken ct = default)
+        => Ok(ApiResponse<IReadOnlyList<AdminAuditLogDto>>.Ok(await admin.GetAuditLogsAsync(limit, ct)));
 
     [HttpGet("users")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminUserDto>>>> GetUsers(CancellationToken ct)
@@ -954,13 +1007,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
             return BadRequest(ApiResponse<object>.Fail("CANNOT_DELETE_SELF", "Bạn không thể tự xóa tài khoản của chính mình / You cannot delete your own account."));
         }
         await admin.DeleteUserAsync(userId, ct);
-        return Ok(ApiResponse<object>.Ok(new { success = true }));
-    }
-
-    [HttpPost("reset-demo-plays")]
-    public async Task<ActionResult<ApiResponse<object>>> ResetDemoPlays(CancellationToken ct)
-    {
-        await admin.ResetDemoPlaysAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 

@@ -10,12 +10,12 @@ import { formatDate, resolveImageUrl } from "@/lib/utils";
 
 interface UserProfile {
   id: string;
-  email: string;
+  email?: string;
   fullName: string;
   avatarUrl: string | null;
-  dateOfBirth: string | null;
+  dateOfBirth?: string | null;
   createdAt: string;
-  roles: string[];
+  roles?: string[];
   isLibraryPublic: boolean;
   isPurchaseHistoryPublic: boolean;
 }
@@ -329,7 +329,7 @@ function ProfileContent() {
 
   if (!profile) return null;
 
-  const isAdmin = profile.roles.includes("Admin");
+  const isAdmin = Boolean(isOwnProfile && profile.roles?.includes("Admin"));
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-10 sm:py-14 text-zinc-100">
@@ -411,13 +411,17 @@ function ProfileContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
-                <span>{profile.email}</span>
-                <span>•</span>
+                {isOwnProfile && profile.email && (
+                  <>
+                    <span>{profile.email}</span>
+                    <span>•</span>
+                  </>
+                )}
                 <span>
                   {isVi ? "Tham gia " : isZh ? "加入于 " : "Joined "}
                   {formatDate(profile.createdAt)}
                 </span>
-                {profile.dateOfBirth && (
+                {isOwnProfile && profile.dateOfBirth && (
                   <>
                     <span>•</span>
                     <span>

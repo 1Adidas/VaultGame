@@ -173,6 +173,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
   }, [galleryImages]);
 
   const demoHistoryIdRef = useRef<string | null>(null);
+  const demoTokenRef = useRef<string | null>(null);
   const startTimeRef = useRef<number | null>(null);
   const accumulatedDurationRef = useRef<number>(0);
   const isPlayingDemoRef = useRef<boolean>(false);
@@ -190,7 +191,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
     try {
       const url = `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"}/api/v1/games/demo-play/${demoHistoryIdRef.current}`;
-      const payload = JSON.stringify({ durationSeconds: totalSeconds });
+      const payload = JSON.stringify({ durationSeconds: totalSeconds, token: demoTokenRef.current });
 
       if (typeof window !== "undefined" && window.fetch) {
         const remember = localStorage.getItem("gv_remember") !== "false";
@@ -243,9 +244,9 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
   const playDemo = async () => {
     try {
-      const { data } = await api.post<ApiResponse<{ historyId: string }>>(`/games/${slug}/demo-play`);
-      const historyId = data.data.historyId;
-      demoHistoryIdRef.current = historyId;
+      const { data } = await api.post<ApiResponse<{ historyId: string; token?: string }>>(`/games/${slug}/demo-play`);
+      demoHistoryIdRef.current = data.data.historyId;
+      demoTokenRef.current = data.data.token ?? null;
       startTimeRef.current = Date.now();
       accumulatedDurationRef.current = 0;
       isPlayingDemoRef.current = true;
@@ -259,6 +260,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
     isPlayingDemoRef.current = false;
     await updateDemoDuration(true);
     demoHistoryIdRef.current = null;
+    demoTokenRef.current = null;
   };
 
   const autoPlayedRef = useRef(false);
@@ -425,8 +427,12 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
         setOrderId(data.data.id);
         setShowPay(true);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
+      const errMsg =
+        error?.response?.data?.error?.message ||
+        (isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : "Could not create order. Please try again.");
+      alert(errMsg);
     }
   };
 
@@ -1517,30 +1523,56 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
               {/* Action Buttons */}
               <div className="space-y-2.5">
+                {g.status === "Archived" && (
+                  <div className="rounded-lg border border-zinc-700/70 bg-zinc-900/70 px-3 py-2 space-y-1">
+                    <span className="inline-block rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200 border border-zinc-700">
+                      {isVi ? "Ngừng kinh doanh" : isZh ? "已下架停售" : "Discontinued"}
+                    </span>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {isVi
+                        ? "Trò chơi này hiện không còn được kinh doanh trên cửa hàng."
+                        : isZh
+                          ? "此游戏目前已停止在商店销售。"
+                          : "This game is no longer available for purchase on the store."}
+                    </p>
+                  </div>
+                )}
+
                 {!isAdmin && (
                   <>
-                    {g.status === "Archived" ? (
-                      <button className="btn-secondary w-full opacity-60 cursor-not-allowed">
-                        {isVi ? "Sắp Ra Mắt" : isZh ? "即将发售" : "Coming Soon"}
-                      </button>
-                    ) : g.isOwned ? (
-                      <div className="space-y-2.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerGameVaultLauncher(g.id as string);
-                            setShowLauncherModal(true);
-                          }}
-                          className="h-11 w-full rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.99] text-sm font-semibold transition-colors cursor-pointer"
-                        >
-                          {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
-                        </button>
-                        <Link
-                          href={`/${locale}/library`}
-                          className="block w-full text-center py-1.5 text-xs font-medium text-zinc-400 hover:text-white underline underline-offset-4 decoration-white/20 hover:decoration-white transition-colors"
-                        >
-                          {isVi ? "Đã sở hữu · Xem trong thư viện" : isZh ? "已拥有 · 查看游戏库" : "Owned · View in library"}
-                        </Link>
+                    {g.isOwned ? (
+                      g.isDistributionRevoked ? (
+                        <div className="rounded-lg border border-rose-500/30 bg-rose-950/20 p-3 space-y-1.5">
+                          <div className="text-xs font-semibold text-rose-300">
+                            {isVi ? "Đã thu hồi quyền phân phối" : "Distribution Revoked"}
+                          </div>
+                          <p className="text-[11px] text-rose-200/80">
+                            {(g.revokeReason as string) || (isVi ? "Trò chơi đã ngừng hỗ trợ khởi chạy và tải xuống." : "This game can no longer be launched or downloaded.")}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerGameVaultLauncher(g.id as string);
+                              setShowLauncherModal(true);
+                            }}
+                            className="h-11 w-full rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.99] text-sm font-semibold transition-colors cursor-pointer"
+                          >
+                            {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
+                          </button>
+                          <Link
+                            href={`/${locale}/library`}
+                            className="block w-full text-center py-1.5 text-xs font-medium text-zinc-400 hover:text-white underline underline-offset-4 decoration-white/20 hover:decoration-white transition-colors"
+                          >
+                            {isVi ? "Đã sở hữu · Xem trong thư viện" : isZh ? "已拥有 · 查看游戏库" : "Owned · View in library"}
+                          </Link>
+                        </div>
+                      )
+                    ) : g.status === "Archived" ? (
+                      <div className="rounded-lg border border-zinc-800 bg-[#080B11] py-2.5 px-3 text-center text-xs text-zinc-400">
+                        {isVi ? "Không hỗ trợ mua mới" : isZh ? "不支持购买" : "Unavailable for purchase"}
                       </div>
                     ) : !user ? (
                       <Link href={`/${locale}/login?redirect=${encodeURIComponent(typeof window !== "undefined" ? window.location.pathname : "")}`} className="block w-full">
@@ -1565,7 +1597,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                       </button>
                     )}
 
-                    {!isAdmin && !g.isOwned && (
+                    {!isAdmin && !g.isOwned && g.status !== "Archived" && (
                       <button
                         onClick={toggleWishlist}
                         className={`btn-secondary w-full flex items-center justify-center gap-2 transition-colors ${isWishlisted ? "text-rose-400 border-rose-500/30 bg-rose-500/10" : ""
@@ -1630,6 +1662,22 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                   <div className="flex justify-between items-center py-1 border-b border-white/[0.04]">
                     <span className="text-zinc-400">{isVi ? "Ngày phát hành" : isZh ? "发售日期" : "Release Date"}</span>
                     <span className="font-semibold text-white">{formatDate(g.releaseDate)}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center py-1 border-b border-white/[0.04]">
+                  <span className="text-zinc-400">{isVi ? "Lượt mua trả phí" : isZh ? "付费购买" : "Purchases"}</span>
+                  <span className="font-semibold text-white">
+                    {((g.purchaseCount as number) ?? 0).toLocaleString()}
+                  </span>
+                </div>
+
+                {price === 0 && (
+                  <div className="flex justify-between items-center py-1 border-b border-white/[0.04]">
+                    <span className="text-zinc-400">{isVi ? "Lượt nhận miễn phí" : isZh ? "免费领取" : "Free Claims"}</span>
+                    <span className="font-semibold text-white">
+                      {((g.freeClaimCount as number) ?? 0).toLocaleString()}
+                    </span>
                   </div>
                 )}
 

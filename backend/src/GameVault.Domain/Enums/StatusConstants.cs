@@ -37,6 +37,39 @@ public static class NotificationType
     public const string Promo = "Promo";
     public const string CancellationRequest = "CancellationRequest";
     public const string CancellationApproved = "CancellationApproved";
+    public const string LatePayment = "LatePayment";
+    public const string RefundCompleted = "RefundCompleted";
+}
+
+public static class LatePaymentStatus
+{
+    public const string PendingReview = "PendingReview";
+    public const string ApprovedToPaid = "ApprovedToPaid";
+    public const string MarkedForRefund = "MarkedForRefund";
+    public const string Ignored = "Ignored";
+}
+
+public static class CancellationRequestStatus
+{
+    public const string Pending = "Pending";
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+    public const string Refunded = "Refunded";
+}
+
+public static class DownloadHistoryStatus
+{
+    public const string Initiated = "Initiated";
+    public const string Completed = "Completed";
+    public const string Failed = "Failed";
+    public const string Cancelled = "Cancelled";
+}
+
+public static class AuthTokenPurpose
+{
+    public const string RegisterOtp = "RegisterOtp";
+    public const string PasswordReset = "PasswordReset";
+    public const string EmailVerification = "EmailVerification";
 }
 
 public static class RoleNames

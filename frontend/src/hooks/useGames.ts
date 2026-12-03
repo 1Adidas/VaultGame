@@ -61,13 +61,15 @@ export function useCategories() {
 
 import { useAuthStore } from "@/lib/auth/store";
 
-export function useLibrary() {
+export function useLibrary(includeHidden = false) {
   const user = useAuthStore((s) => s.user);
   return useQuery({
-    queryKey: ["library", user?.id],
+    queryKey: ["library", user?.id, includeHidden],
     queryFn: async () => {
       if (!user) return [];
-      const { data } = await api.get<ApiResponse<Record<string, unknown>[]>>("/library");
+      const { data } = await api.get<ApiResponse<Record<string, unknown>[]>>("/library", {
+        params: includeHidden ? { includeHidden: true } : undefined,
+      });
       return data.data;
     },
     enabled: !!user,

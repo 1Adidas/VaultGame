@@ -39,7 +39,12 @@ public record LibraryGameDto(
     string? CoverUrl,
     DateTime AcquiredAt,
     string? Version,
-    DateTime? LastDownloadAt
+    DateTime? LastDownloadAt,
+    bool IsHidden = false,
+    string GameStatus = "Published",
+    bool IsDistributionRevoked = false,
+    string? RevokeReason = null,
+    bool CanRemove = false
 );
 
 public class DownloadLinkDto
@@ -62,16 +67,27 @@ public class DownloadLinkDto
     [JsonPropertyName("fileSizeBytes")]
     public long? FileSizeBytes { get; set; }
 
+    [JsonPropertyName("requestId")]
+    public Guid? RequestId { get; set; }
+
     public DownloadLinkDto() { }
 
-    public DownloadLinkDto(string url, DateTime expiresAt, string? fileName, long? fileSizeBytes)
+    public DownloadLinkDto(string url, DateTime expiresAt, string? fileName, long? fileSizeBytes, Guid? requestId = null)
     {
         Url = url;
         ExpiresAt = expiresAt;
         FileName = fileName;
         FileSizeBytes = fileSizeBytes;
+        RequestId = requestId;
     }
 }
+
+public record LaunchAuthorizeDto(
+    bool Authorized,
+    string LaunchToken,
+    DateTime ExpiresAt,
+    Guid GameId
+);
 
 public class InstalledGameMetadata
 {
@@ -84,6 +100,7 @@ public class InstalledGameMetadata
 }
 
 public class ApiSessionExpiredException(string message) : Exception(message);
+public class AccountLockedException(string message) : Exception(message);
 
 public record NotificationDto(
     Guid Id,
