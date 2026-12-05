@@ -9,7 +9,9 @@ public interface IAuthService
     Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken ct = default);
     Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken ct = default);
     Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, CancellationToken ct = default);
-    Task LogoutAsync(Guid userId, CancellationToken ct = default);
+    Task LogoutAsync(Guid userId, Guid? sessionId = null, CancellationToken ct = default);
+    Task<AuthResponse> CreateHandoffSessionAsync(Guid userId, string clientType = "Launcher", CancellationToken ct = default);
+    Task<AuthResponse> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default);
     Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default);
     Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct = default);
     Task<AuthResponse> LoginWithGoogleAsync(GoogleLoginRequest request, CancellationToken ct = default);
@@ -31,6 +33,7 @@ public interface IGameService
 public interface IReviewService
 {
     Task<IReadOnlyList<ReviewDto>> GetByGameSlugAsync(string slug, CancellationToken ct = default);
+    Task<(IReadOnlyList<ReviewDto> Items, int TotalRootReviews)> GetByGameSlugPagedAsync(string slug, int? page, int? pageSize, CancellationToken ct = default);
     Task<ReviewDto> CreateAsync(Guid gameId, Guid userId, CreateReviewRequest request, CancellationToken ct = default);
     Task<ReviewDto> UpdateAsync(Guid reviewId, Guid userId, UpdateReviewRequest request, CancellationToken ct = default);
     Task DeleteAsync(Guid reviewId, Guid userId, bool isAdmin, CancellationToken ct = default);
@@ -68,6 +71,7 @@ public interface ILibraryService
     Task<(Stream Stream, string FileName, string ContentType, long FileSizeBytes)> OpenInstallerStreamAsync(Guid userId, Guid gameId, Guid requestId, CancellationToken ct = default);
     Task UpdateDownloadStatusAsync(Guid userId, Guid gameId, Guid requestId, string status, CancellationToken ct = default);
     Task<LaunchAuthorizeDto> AuthorizeLaunchAsync(Guid userId, Guid gameId, CancellationToken ct = default);
+    Task<int> RecordPlayTimeAsync(Guid userId, Guid gameId, int seconds, CancellationToken ct = default);
     Task HideGameAsync(Guid userId, Guid gameId, CancellationToken ct = default);
     Task RestoreGameAsync(Guid userId, Guid gameId, CancellationToken ct = default);
     Task RemoveFromLibraryAsync(Guid userId, Guid gameId, CancellationToken ct = default);
@@ -89,10 +93,13 @@ public interface IAdminService
     Task SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default);
     Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default);
+    Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);
     Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default);
+    Task<(IReadOnlyList<AdminUserDto> Items, int Total)> GetAdminUsersPagedAsync(int? page, int? pageSize, string? q = null, CancellationToken ct = default);
     Task ToggleUserActiveAsync(Guid userId, CancellationToken ct = default);
     Task<AdminRevenueDto> GetRevenueDetailsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default);
+    Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);
     Task CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct = default);
     Task DeleteUserAsync(Guid userId, CancellationToken ct = default);
     Task<AdminAnalyticsDto> GetAnalyticsAsync(string? range, DateTime? startDate, DateTime? endDate, CancellationToken ct = default);
@@ -115,6 +122,7 @@ public interface ICurrentUserContext
     Guid? UserId { get; }
     string? Email { get; }
     string? IpAddress { get; }
+    string ClientType => "Web";
 }
 
 public interface IGoogleDriveService
@@ -138,7 +146,7 @@ public interface INotificationService
 
 public interface IJwtTokenService
 {
-    string GenerateAccessToken(UserDto user, int tokenVersion = 1);
+    string GenerateAccessToken(UserDto user, int tokenVersion = 1, Guid? sessionId = null);
     string GenerateRefreshToken();
     (string Hash, DateTime ExpiresAt) HashRefreshToken(string token);
 }

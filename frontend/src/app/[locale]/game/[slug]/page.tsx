@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useGame, useCategories } from "@/hooks/useGames";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { formatPrice, formatDate, formatDateTimeShort, resolveImageUrl as resolveUrl, resolveVideoUrl } from "@/lib/utils";
+import { computeDiscountPercent } from "@/lib/storeRules";
 import { Button } from "@/components/ui/button";
 import { UnityWebGLPlayer } from "@/components/demo/UnityWebGLPlayer";
 import { QRPaymentModal } from "@/components/payment/QRPaymentModal";
@@ -16,6 +17,8 @@ import {
 } from "@/components/launcher/LaunchInLauncherModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/lib/auth/store";
+import { useToastStore } from "@/lib/toast/store";
+import { confirmAction } from "@/lib/confirm/store";
 import {
   Star,
   Trash2,
@@ -92,6 +95,7 @@ function TrailerPlayer({ url, slug }: { url: string; slug: string }) {
           className="w-full h-full border-0"
           allow="autoplay"
           allowFullScreen
+          {...({ credentialless: "" } as Record<string, string>)}
         />
       </div>
     );
@@ -408,8 +412,9 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
   const images = (g.images as { url: string; isPrimary: boolean }[]) ?? [];
 
   const buy = async () => {
+    const toast = useToastStore.getState();
     if (!user) {
-      alert(isVi ? "Vui lòng đăng nhập để mua game!" : "Please log in to purchase the game!");
+      toast.error(isVi ? "Vui lòng đăng nhập để mua game!" : isZh ? "请先登录再购买游戏！" : "Please log in to purchase the game!");
       router.push(`/${locale}/login?redirect=${encodeURIComponent(window.location.pathname)}`);
       return;
     }
@@ -421,7 +426,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
           queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" }),
           queryClient.invalidateQueries({ queryKey: ["games"] }),
         ]);
-        alert(isVi ? "Đã thêm game vào thư viện của bạn thành công! 🎉" : "Successfully added game to your library! 🎉");
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("gv:refresh-notifications"));
+        }
+        toast.success(isVi ? "Đã thêm game vào thư viện của bạn thành công!" : isZh ? "已成功将游戏添加到您的游戏库！" : "Successfully added game to your library!");
         refetch();
       } else {
         setOrderId(data.data.id);
@@ -431,14 +439,15 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       console.error(error);
       const errMsg =
         error?.response?.data?.error?.message ||
-        (isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : "Could not create order. Please try again.");
-      alert(errMsg);
+        (isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : isZh ? "暂无法创建订单，请稍后重试。" : "Could not create order. Please try again.");
+      toast.error(errMsg);
     }
   };
 
   const toggleWishlist = async () => {
+    const toast = useToastStore.getState();
     if (!user) {
-      alert(isVi ? "Bạn cần đăng nhập để thực hiện thao tác này." : "You must log in to perform this action.");
+      toast.error(isVi ? "Bạn cần đăng nhập để thực hiện thao tác này." : isZh ? "请先登录后再执行此操作。" : "You must log in to perform this action.");
       return;
     }
     const previous = isWishlisted;
@@ -449,17 +458,22 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       } else {
         await api.post(`/wishlist/${g.id}`);
       }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["wishlist"] }),
+        queryClient.invalidateQueries({ queryKey: ["game", slug] }),
+      ]);
       refetch();
     } catch {
       setIsWishlisted(previous);
-      alert(isVi ? "Thao tác thất bại. Vui lòng thử lại!" : "Action failed. Please try again!");
+      toast.error(isVi ? "Thao tác thất bại. Vui lòng thử lại!" : isZh ? "操作失败，请重试！" : "Action failed. Please try again!");
     }
   };
 
   const submitReview = async (e: React.FormEvent) => {
     e.preventDefault();
+    const toast = useToastStore.getState();
     if (!comment.trim() && !rating) {
-      alert(isVi ? "Vui lòng nhập nội dung hoặc đánh giá!" : "Please write a comment or select a rating!");
+      toast.error(isVi ? "Vui lòng nhập nội dung hoặc đánh giá!" : isZh ? "请填写评论内容或选择评分！" : "Please write a comment or select a rating!");
       return;
     }
     setSubmittingReview(true);
@@ -474,14 +488,14 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       setRating(null);
       refetchReviews();
       refetch();
-      alert(
+      toast.success(
         isAdmin
-          ? (isVi ? "Đã đăng thông báo Ban Quản Trị thành công!" : "Staff notice posted successfully!")
-          : (isVi ? "Đã gửi đánh giá thành công!" : "Submitted successfully!")
+          ? (isVi ? "Đã đăng thông báo Ban Quản Trị thành công!" : isZh ? "已成功发布官方公告！" : "Staff notice posted successfully!")
+          : (isVi ? "Đã gửi đánh giá thành công!" : isZh ? "评价提交成功！" : "Submitted successfully!")
       );
     } catch (error: any) {
       console.error("Failed to submit review", error);
-      alert(error.response?.data?.error?.message || "Failed to submit review.");
+      toast.error(error.response?.data?.error?.message || "Failed to submit review.");
     } finally {
       setSubmittingReview(false);
     }
@@ -504,22 +518,27 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       refetch();
     } catch (error: any) {
       console.error("Failed to submit reply", error);
-      alert(error.response?.data?.error?.message || "Failed to submit reply.");
+      useToastStore.getState().error(error.response?.data?.error?.message || "Failed to submit reply.");
     } finally {
       setSubmittingReply(false);
     }
   };
 
   const deleteReview = async (reviewId: string) => {
-    const msg = isVi ? "Bạn có chắc chắn muốn xóa bình luận này?" : "Are you sure you want to delete this comment?";
-    if (!window.confirm(msg)) return;
+    const msg = isVi ? "Bạn có chắc chắn muốn xóa bình luận này?" : isZh ? "确定要删除这条评论吗？" : "Are you sure you want to delete this comment?";
+    const ok = await confirmAction({
+      title: isVi ? "Xóa bình luận" : isZh ? "删除评论" : "Delete Comment",
+      message: msg,
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.delete(`/reviews/${reviewId}`);
       refetchReviews();
       refetch();
     } catch (error: any) {
       console.error("Failed to delete review", error);
-      alert(error.response?.data?.error?.message || (isVi ? "Xóa không thành công. Vui lòng kiểm tra quyền truy cập!" : "Failed to delete comment. Please check permissions!"));
+      useToastStore.getState().error(error.response?.data?.error?.message || (isVi ? "Xóa không thành công. Vui lòng kiểm tra quyền truy cập!" : "Failed to delete comment. Please check permissions!"));
     }
   };
 
@@ -537,7 +556,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       refetch();
     } catch (error: any) {
       console.error("Failed to edit review", error);
-      alert(error.response?.data?.error?.message || "Failed to edit review.");
+      useToastStore.getState().error(error.response?.data?.error?.message || "Failed to edit review.");
     }
   };
 
@@ -549,10 +568,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
   const localizedShortDesc = (locale === "zh" && g.shortDescriptionZh ? g.shortDescriptionZh : (locale === "en" && g.shortDescriptionEn ? g.shortDescriptionEn : (g.shortDescription || ""))) as string;
   const description = (locale === "zh" && g.descriptionZh ? g.descriptionZh : (locale === "en" && g.descriptionEn ? g.descriptionEn : (g.description || ""))) as string;
   const originalPrice = g.price as number;
-  const discountPct =
-    g.discountPrice && originalPrice && g.discountPrice < originalPrice
-      ? Math.round((1 - (g.discountPrice as number) / originalPrice) * 100)
-      : 0;
+  const discountPct = computeDiscountPercent(originalPrice, g.discountPrice as number | null | undefined);
 
   const ratingDist = [5, 4, 3, 2, 1].map((s) => ({
     star: s,
@@ -831,6 +847,18 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                       <button
                         type="button"
                         onClick={async () => {
+                          if (
+                            typeof window !== "undefined" &&
+                            window.isSecureContext &&
+                            !window.crossOriginIsolated &&
+                            !sessionStorage.getItem(`coi_reloaded_${slug}`)
+                          ) {
+                            sessionStorage.setItem(`coi_reloaded_${slug}`, "1");
+                            const url = new URL(window.location.href);
+                            url.searchParams.set("autoplay", "demo");
+                            window.location.replace(url.toString());
+                            return;
+                          }
                           setIsPlayingDemo(true);
                           await playDemo();
                         }}
@@ -1066,7 +1094,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                     {/* Content or Edit Form */}
                     {editingReviewId === myRootReview.id ? (
                       <form onSubmit={(e) => submitEditReview(e, myRootReview.id)} className="space-y-3 pt-2">
-                        {myRootReview.isVerifiedPurchase && (
+                        {!isAdmin && isGameOwned && (
                           <div className="flex items-center gap-1.5">
                             <span className="text-xs font-medium text-zinc-400 mr-1">
                               {isVi ? "Số sao:" : "Rating:"}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
+import { useToastStore } from "@/lib/toast/store";
 
 // Custom Dropzone File Input - Thay thế Choose File mặc định của trình duyệt
 export function DropzoneFileInput({
@@ -40,7 +41,7 @@ export function DropzoneFileInput({
     for (let i = 0; i < fileList.length; i++) {
       if (fileList[i].size > maxSize) {
         const sizeGb = (maxSize / (1024 * 1024 * 1024)).toFixed(0);
-        alert(`Tệp "${fileList[i].name}" (${formatFileSize(fileList[i].size)}) vượt quá dung lượng tối đa cho phép là ${sizeGb}GB! Vui lòng chọn tệp nhỏ hơn.`);
+        useToastStore.getState().error(`Tệp "${fileList[i].name}" (${formatFileSize(fileList[i].size)}) vượt quá dung lượng tối đa cho phép là ${sizeGb}GB! Vui lòng chọn tệp nhỏ hơn.`);
         if (inputRef.current) inputRef.current.value = "";
         return;
       }

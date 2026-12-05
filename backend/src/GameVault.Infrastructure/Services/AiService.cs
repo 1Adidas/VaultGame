@@ -7,6 +7,7 @@ using GameVault.Application.Interfaces;
 using GameVault.Domain.Entities;
 using GameVault.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 
 namespace GameVault.Infrastructure.Services;
@@ -22,14 +23,16 @@ public partial class SqlValidator
     [
         "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", "GRANT", "REVOKE",
         "EXEC", "EXECUTE", "INTO", "OUTFILE", "DUMPFILE", "LOAD_FILE", "SLEEP", "BENCHMARK",
-        "UNION", "CREATE", "REPLACE", "SHOW", "HANDLER"
+        "UNION", "CREATE", "REPLACE", "SHOW", "HANDLER", "UNHEX", "CHAR"
     ];
 
     private static readonly string[] SensitiveIdentifiers =
     [
-        "USERS", "ORDERS", "ORDERITEMS", "PAYMENTS", "ROLES", "USERROLES",
+        "USERS", "USERSESSIONS", "ORDERS", "ORDERITEMS", "ORDERCANCELLATIONREQUESTS",
+        "PAYMENTS", "LATEPAYMENTTRANSACTIONS", "ROLES", "USERROLES",
         "USERGAMES", "WISHLISTS", "NOTIFICATIONS", "AICHATHISTORIES", "DEMOPLAYHISTORIES",
-        "PASSWORDHASH", "REFRESHTOKENHASH", "REFRESHTOKENEXPIRESAT",
+        "AUTHVERIFICATIONTOKENS", "ADMINAUDITLOGS", "GAMEFILES", "GAMEIMAGES", "GAMEVIDEOS",
+        "DOWNLOADHISTORIES", "PASSWORDHASH", "REFRESHTOKENHASH", "REFRESHTOKENEXPIRESAT",
         "INFORMATION_SCHEMA", "MYSQL", "PERFORMANCE_SCHEMA", "SYS"
     ];
 
@@ -40,11 +43,14 @@ public partial class SqlValidator
         if (normalized.Contains(';')) throw new AppException("AI_UNSAFE_QUERY", "Multiple statements not allowed", 400);
         if (!Regex.IsMatch(normalized, @"^\s*SELECT\b", RegexOptions.IgnoreCase))
             throw new AppException("AI_UNSAFE_QUERY", "Only SELECT allowed", 400);
-        if (normalized.Contains("--") || normalized.Contains("/*"))
+        if (normalized.Contains("--") || normalized.Contains("/*") || normalized.Contains('#'))
             throw new AppException("AI_UNSAFE_QUERY", "Comments not allowed", 400);
 
         // Strip single-quoted string literals before checking SQL identifiers/keywords so game search terms like "Nintendo" or "Drop" aren't blocked
         var structureOnly = StringLiteralRegex().Replace(normalized, "''");
+
+        if (Regex.IsMatch(structureOnly, @"\b0x[0-9a-f]+\b", RegexOptions.IgnoreCase))
+            throw new AppException("AI_UNSAFE_QUERY", "Hex literals not allowed", 400);
 
         foreach (var kw in ForbiddenKeywords)
         {
@@ -58,15 +64,25 @@ public partial class SqlValidator
                 throw new AppException("AI_UNSAFE_QUERY", $"Forbidden table or column: {sensitive}", 400);
         }
 
-        if (!AllowedTablesRegex().IsMatch(structureOnly))
+        var tableMatches = FromOrJoinTableRegex().Matches(structureOnly);
+        if (tableMatches.Count == 0)
             throw new AppException("AI_UNSAFE_QUERY", "Query must reference allowed tables", 400);
+
+        foreach (Match tm in tableMatches)
+        {
+            var rawTable = tm.Groups[1].Value.Trim('`', '"', '[', ']');
+            var dotIdx = rawTable.LastIndexOf('.');
+            if (dotIdx >= 0) rawTable = rawTable[(dotIdx + 1)..].Trim('`', '"', '[', ']');
+            if (!AllowedTables.Contains(rawTable))
+                throw new AppException("AI_UNSAFE_QUERY", $"Forbidden table or alias: {rawTable}", 400);
+        }
     }
 
     [GeneratedRegex(@"'([^'\\]|\\.)*'")]
     private static partial Regex StringLiteralRegex();
 
-    [GeneratedRegex(@"\b(Games|Categories|Tags|GameTags|Reviews|GameCategories|UnityDemos)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex AllowedTablesRegex();
+    [GeneratedRegex(@"\b(?:FROM|JOIN)\s+(?!\()([^\s,;()]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex FromOrJoinTableRegex();
 }
 
 public class GroqClient(IConfiguration config)
@@ -265,7 +281,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
           {"sql": "SELECT g.Id, g.Title, g.Slug, g.Price, g.DiscountPrice, g.Currency, g.AvgRating, g.MinAge FROM Games g WHERE g.Status='Published' LIMIT 0", "ai_template": "Dạ, em không được phép truy cập hoặc chia sẻ các thông tin bảo mật này. Em có thể giúp gì khác cho bạn về kho game không?"}
 
         ## SQL Rules
-        - Filter: Status='Published'. If the user asks for upcoming or coming soon games (game sắp ra mắt, sắp có, upcoming, soon), use Status='Archived'. Always add LIMIT (default 20, max 50).
+        - Filter: Status='Published' AND IsDistributionRevoked=0. If the user asks for upcoming or coming soon games (game sắp ra mắt, sắp có, upcoming, soon), use Status='Archived' AND IsDistributionRevoked=0. Always add LIMIT (default 20, max 50).
         - Price: Use COALESCE(DiscountPrice, Price) for filtering and sorting.
         - Discounted/Sale (game giảm giá, khuyến mãi, sale, discount): Use g.DiscountPrice IS NOT NULL AND g.DiscountPrice < g.Price.
         - Category: JOIN GameCategories gc ON g.Id = gc.GameId JOIN Categories c ON gc.CategoryId = c.Id WHERE c.Slug='<slug>'
@@ -301,7 +317,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
           - Example: User: "Đề xuất game cho mình" -> Recommend games based on their review history or wishlists (e.g. recommending shooters since they liked ShootV2) by generating a SQL query targeting similar genres/tags.
 
         ## Schema (ONLY tables you are allowed to query)
-        Games(Id, Title, Slug, Price, DiscountPrice, Currency, AvgRating, MinAge, Status, IsFeatured, PublishedAt, CreatedAt, Developer, Publisher), Categories(Id, Name, Slug), GameCategories(GameId, CategoryId), Tags(Id, Name, Slug), GameTags(GameId, TagId), UnityDemos(GameId, IsActive)
+        Games(Id, Title, Slug, Price, DiscountPrice, Currency, AvgRating, MinAge, Status, IsDistributionRevoked, IsFeatured, PublishedAt, CreatedAt, Developer, Publisher), Categories(Id, Name, Slug), GameCategories(GameId, CategoryId), Tags(Id, Name, Slug), GameTags(GameId, TagId), UnityDemos(GameId, IsActive)
 
         ## Examples
         User: "game hành động hay"
@@ -447,7 +463,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         {
             var demoGameIds = await db.UnityDemos.AsNoTracking()
                 .Where(d => d.IsActive)
-                .Join(db.Games.AsNoTracking().Where(g => g.Status == "Published"),
+                .Join(db.Games.AsNoTracking().Where(g => g.Status == "Published" && !g.IsDistributionRevoked),
                     d => d.GameId,
                     g => g.Id,
                     (d, g) => new { g.Id, g.IsFeatured, g.AvgRating, g.PublishedAt, g.CreatedAt })
@@ -748,6 +764,10 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         var gamesList = await GetGamesListDtoAsync(gameIds, request.Locale, ct);
         // Giữ nguyên thứ tự sắp xếp trả về từ câu lệnh SQL gốc
         var games = gamesList.OrderBy(g => gameIds.IndexOf(g.Id)).ToList();
+        if (idKey != null && games.Count == 0 && rows.Count > 0 && !isAboutSystem)
+        {
+            answer = GetNoGamesMessage(request.Locale);
+        }
 
         // Lưu lịch sử chat vào Database
         db.AIChatHistories.Add(new AIChatHistory
@@ -797,6 +817,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         try
         {
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
             cmd.CommandText = sql;
             cmd.CommandTimeout = 3;
             await using var reader = await cmd.ExecuteReaderAsync(ct);
@@ -878,7 +899,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
 
         var validGames = await db.Games.AsNoTracking()
             .Include(g => g.UnityDemo)
-            .Where(g => gameIds.Contains(g.Id) && (g.Status == "Published" || g.Status == "Archived"))
+            .Where(g => gameIds.Contains(g.Id) && (g.Status == "Published" || g.Status == "Archived") && !g.IsDistributionRevoked)
             .ToListAsync(ct);
 
         var imagesList = await db.GameImages
@@ -930,7 +951,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         if (string.IsNullOrWhiteSpace(question))
         {
             return selectBase + """
-                 WHERE g.Status='Published'
+                 WHERE g.Status='Published' AND g.IsDistributionRevoked=0
                  ORDER BY g.IsFeatured DESC, g.AvgRating DESC 
                  LIMIT 20
                  """;
@@ -949,7 +970,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
             isCounting = true;
         }
 
-        var filters = new List<string> { isComingSoon ? "g.Status='Archived'" : "g.Status='Published'" };
+        var filters = new List<string> { isComingSoon ? "g.Status='Archived'" : "g.Status='Published'", "g.IsDistributionRevoked=0" };
         var joinClauses = new List<string>();
 
         // ====================== CATEGORY ======================

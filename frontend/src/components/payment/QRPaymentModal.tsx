@@ -4,9 +4,11 @@ import { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations, useLocale } from "next-intl";
 import { api, type ApiResponse } from "@/lib/api/client";
+import { useToastStore } from "@/lib/toast/store";
+import { confirmAction } from "@/lib/confirm/store";
+import { computeQrCountdown } from "@/lib/storeRules";
 import { 
   Loader2, 
-  RefreshCw, 
   Clock, 
   AlertTriangle, 
   Copy, 
@@ -33,7 +35,6 @@ interface PaymentInitData {
 }
 
 const inFlightPayRequests = new Map<string, Promise<PaymentInitData>>();
-const inFlightSimulateRequests = new Map<string, Promise<unknown>>();
 
 export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
   const t = useTranslations("payment");
@@ -47,11 +48,12 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
   const [loading, setLoading] = useState(false);
   const [timeLeft, setTimeLeft] = useState(180);
   const [isExpired, setIsExpired] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const { error: toastError, success: toastSuccess } = useToastStore();
 
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const simulateTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
   const runIdRef = useRef(0);
   const hasConfirmedRef = useRef(false);
@@ -66,10 +68,6 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
-    }
-    if (simulateTimeoutRef.current) {
-      clearTimeout(simulateTimeoutRef.current);
-      simulateTimeoutRef.current = null;
     }
   };
 
@@ -94,20 +92,25 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
       queryClient.invalidateQueries({ queryKey: ["games"] }),
     ]);
 
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("gv:refresh-notifications"));
+    }
+
     if (isMountedRef.current) {
       onSuccessRef.current();
     }
   };
 
-  const startPayment = async (forceNew = false) => {
+  const startPayment = async () => {
     const currentRunId = ++runIdRef.current;
     hasConfirmedRef.current = false;
     clearTimers();
     setLoading(true);
     setIsExpired(false);
+    setErrorMsg(null);
     setTimeLeft(180);
     try {
-      let requestPromise = !forceNew ? inFlightPayRequests.get(orderId) : undefined;
+      let requestPromise = inFlightPayRequests.get(orderId);
       if (!requestPromise) {
         requestPromise = api
           .post<ApiResponse<PaymentInitData>>(`/orders/${orderId}/pay`)
@@ -129,43 +132,31 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
         return;
       }
 
+      if (paymentData.status?.toLowerCase() === "expired") {
+        setTimeLeft(0);
+        setIsExpired(true);
+        void queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
+        return;
+      }
+
       if (paymentData.expiresAt) {
-        const expiresTime = new Date(paymentData.expiresAt).getTime();
-        const now = new Date().getTime();
-        const diffSeconds = Math.max(0, Math.floor((expiresTime - now) / 1000));
-        if (diffSeconds > 0) {
-          setTimeLeft(diffSeconds);
+        const { secondsLeft, isExpired: expiredNow } = computeQrCountdown(paymentData.expiresAt);
+        setTimeLeft(secondsLeft);
+        if (expiredNow) {
+          setIsExpired(true);
+          void api.get(`/payments/${paymentData.id}/status`).catch(() => {});
+          void queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
+          return;
         }
       }
 
       startPolling(paymentData.id);
-      startCountdown();
-
-      if (process.env.NEXT_PUBLIC_SEPAY_SIMULATE === "true") {
-        simulateTimeoutRef.current = setTimeout(async () => {
-          if (!isMountedRef.current || runIdRef.current !== currentRunId || hasConfirmedRef.current) return;
-          try {
-            let simPromise = inFlightSimulateRequests.get(paymentData.id);
-            if (!simPromise) {
-              simPromise = api
-                .post(`/dev/simulate-payment/${paymentData.id}`)
-                .finally(() => {
-                  inFlightSimulateRequests.delete(paymentData.id);
-                });
-              inFlightSimulateRequests.set(paymentData.id, simPromise);
-            }
-            await simPromise;
-            if (isMountedRef.current && runIdRef.current === currentRunId) {
-              await handlePaymentConfirmed();
-            }
-          } catch (error) {
-            console.error("Simulated payment failed:", error);
-          }
-        }, 8000);
-      }
-    } catch (error) {
+      startCountdown(paymentData.id);
+    } catch (error: any) {
       if (isMountedRef.current && runIdRef.current === currentRunId) {
         console.error("Payment initiation failed:", error);
+        const apiError = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message;
+        setErrorMsg(apiError || null);
       }
     } finally {
       if (isMountedRef.current && runIdRef.current === currentRunId) {
@@ -174,7 +165,7 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     }
   };
 
-  const startCountdown = () => {
+  const startCountdown = (paymentId: string) => {
     if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
     
     countdownIntervalRef.current = setInterval(() => {
@@ -182,6 +173,12 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
         if (prev <= 1) {
           clearTimers();
           setIsExpired(true);
+          void api
+            .get(`/payments/${paymentId}/status`)
+            .catch(() => {})
+            .finally(() => {
+              void queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
+            });
           return 0;
         }
         return prev - 1;
@@ -196,8 +193,15 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
       if (!isMountedRef.current || hasConfirmedRef.current) return;
       try {
         const { data } = await api.get<ApiResponse<{ status: string }>>(`/payments/${paymentId}/status`);
-        if (isMountedRef.current && data.data.status?.toLowerCase() === "success") {
+        if (!isMountedRef.current) return;
+        const st = data.data.status?.toLowerCase();
+        if (st === "success") {
           await handlePaymentConfirmed();
+        } else if (st === "expired") {
+          clearTimers();
+          setTimeLeft(0);
+          setIsExpired(true);
+          void queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
         }
       } catch { /* continue polling */ }
     }, 2000);
@@ -295,18 +299,18 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
               />
 
               {isExpired && (
-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-4 bg-[#080B11]/90 backdrop-blur-sm text-center space-y-3">
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center p-4 bg-[#080B11]/90 backdrop-blur-sm text-center space-y-2.5">
                   <AlertTriangle className="size-8 text-amber-400" />
                   <p className="text-xs font-bold text-white">
                     {isVi ? "Mã QR đã hết thời gian hiệu lực" : isZh ? "支付码已超过有效支付时间" : "QR Code has expired"}
                   </p>
-                  <button
-                    onClick={() => startPayment(true)}
-                    className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5"
-                  >
-                    <RefreshCw className="size-3" />
-                    <span>{isVi ? "Tạo Mã Mới" : isZh ? "重新生成" : "Generate New"}</span>
-                  </button>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    {isVi
+                      ? "Mỗi đơn hàng chỉ sử dụng 1 mã QR duy nhất. Vui lòng đóng cửa sổ và đặt đơn mới nếu muốn thanh toán lại."
+                      : isZh
+                        ? "每笔订单仅对应唯一一个支付二维码。如需重新支付，请关闭窗口并重新下单。"
+                        : "Each order uses a single QR code. Close this window and place a new order to pay again."}
+                  </p>
                 </div>
               )}
             </div>
@@ -369,9 +373,9 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
         ) : (
           <div className="py-8 text-center space-y-3">
             <p className="text-xs text-rose-400">
-              {isVi ? "Có lỗi xảy ra khi tạo giao dịch thanh toán." : isZh ? "创建支付订单时发生错误。" : "An error occurred initiating payment."}
+              {errorMsg || (isVi ? "Có lỗi xảy ra khi tạo giao dịch thanh toán." : isZh ? "创建支付订单时发生错误。" : "An error occurred initiating payment.")}
             </p>
-            <button onClick={() => startPayment(true)} className="btn-primary text-xs">
+            <button onClick={() => startPayment()} className="btn-primary text-xs">
               {isVi ? "Thử lại" : isZh ? "重试" : "Retry"}
             </button>
           </div>
@@ -387,14 +391,21 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
           </button>
           <button
             onClick={async () => {
-              if (window.confirm(isVi ? "Bạn có chắc muốn hủy đơn hàng này?" : isZh ? "您确定要取消此订单吗？" : "Are you sure you want to cancel?")) {
+              const ok = await confirmAction({
+                title: isVi ? "Hủy đơn hàng" : isZh ? "取消订单" : "Cancel Order",
+                message: isVi ? "Bạn có chắc muốn hủy đơn hàng này?" : isZh ? "您确定要取消此订单吗？" : "Are you sure you want to cancel?",
+                danger: true,
+              });
+              if (ok) {
                 try {
                   clearTimers();
                   await api.post(`/orders/${orderId}/cancel`);
                   await queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
+                  toastSuccess(isVi ? "Đã hủy đơn hàng." : isZh ? "订单已取消。" : "Order cancelled.");
                   onClose();
-                } catch (e) {
+                } catch (e: any) {
                   console.error(e);
+                  toastError(e?.response?.data?.error?.message || (isVi ? "Không thể hủy đơn hàng lúc này." : isZh ? "暂时无法取消订单。" : "Unable to cancel order right now."));
                 }
               }
             }}

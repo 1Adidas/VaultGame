@@ -81,7 +81,34 @@ public class StorageService
         catch { }
     }
 
-    public Dictionary<Guid, InstalledGameMetadata> LoadInstalledGames()
+    private string GetInstalledGamesFilePath(Guid? userId)
+        => userId.HasValue
+            ? Path.Combine(_appDataFolder, $"installed_games_{userId.Value:N}.json")
+            : _installedGamesFilePath;
+
+    public Dictionary<Guid, InstalledGameMetadata> LoadInstalledGames(Guid? userId = null)
+    {
+        if (userId is null)
+        {
+            return new Dictionary<Guid, InstalledGameMetadata>();
+        }
+
+        try
+        {
+            var path = GetInstalledGamesFilePath(userId);
+            if (File.Exists(path))
+            {
+                var json = File.ReadAllText(path);
+                var dict = JsonSerializer.Deserialize<Dictionary<Guid, InstalledGameMetadata>>(json, JsonOptions);
+                return dict ?? new Dictionary<Guid, InstalledGameMetadata>();
+            }
+        }
+        catch { }
+
+        return new Dictionary<Guid, InstalledGameMetadata>();
+    }
+
+    public Dictionary<Guid, InstalledGameMetadata> LoadLegacyInstalledGames()
     {
         try
         {
@@ -97,30 +124,101 @@ public class StorageService
         return new Dictionary<Guid, InstalledGameMetadata>();
     }
 
-    public void SaveInstalledGames(Dictionary<Guid, InstalledGameMetadata> installedGames)
+    public List<InstalledGameMetadata> LoadAllInstalledGames()
     {
+        var all = new List<InstalledGameMetadata>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var files = Directory.GetFiles(_appDataFolder, "installed_games*.json");
+            foreach (var file in files)
+            {
+                try
+                {
+                    var json = File.ReadAllText(file);
+                    var dict = JsonSerializer.Deserialize<Dictionary<Guid, InstalledGameMetadata>>(json, JsonOptions);
+                    if (dict == null) continue;
+                    foreach (var meta in dict.Values)
+                    {
+                        var key = $"{meta.GameId:N}|{meta.ExecutablePath}";
+                        if (seenPaths.Add(key))
+                        {
+                            all.Add(meta);
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return all;
+    }
+
+    public bool IsInstallPathUsedByOtherUser(string installPath, Guid? excludingUserId)
+    {
+        if (string.IsNullOrWhiteSpace(installPath)) return false;
+        var targetFull = Path.GetFullPath(installPath);
+        var excludeFile = excludingUserId.HasValue ? Path.GetFileName(GetInstalledGamesFilePath(excludingUserId)) : null;
+
+        try
+        {
+            foreach (var file in Directory.GetFiles(_appDataFolder, "installed_games_*.json"))
+            {
+                if (excludeFile != null && string.Equals(Path.GetFileName(file), excludeFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var json = File.ReadAllText(file);
+                    var dict = JsonSerializer.Deserialize<Dictionary<Guid, InstalledGameMetadata>>(json, JsonOptions);
+                    if (dict == null) continue;
+                    if (dict.Values.Any(m => !string.IsNullOrWhiteSpace(m.InstallPath) &&
+                                             string.Equals(Path.GetFullPath(m.InstallPath), targetFull, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return true;
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    public void SaveInstalledGames(Dictionary<Guid, InstalledGameMetadata> installedGames, Guid? userId = null)
+    {
+        if (userId is null) return;
         try
         {
             var json = JsonSerializer.Serialize(installedGames, JsonOptions);
-            File.WriteAllText(_installedGamesFilePath, json);
+            File.WriteAllText(GetInstalledGamesFilePath(userId), json);
         }
         catch { }
     }
 
-    public void SetGameInstalled(InstalledGameMetadata metadata)
+    public void SetGameInstalled(InstalledGameMetadata metadata, Guid? userId = null)
     {
-        var games = LoadInstalledGames();
+        var effectiveUserId = userId ?? metadata.InstalledByUserId;
+        if (effectiveUserId is null) return;
+        metadata.InstalledByUserId = effectiveUserId;
+        var games = LoadInstalledGames(effectiveUserId);
         games[metadata.GameId] = metadata;
-        SaveInstalledGames(games);
+        SaveInstalledGames(games, effectiveUserId);
     }
 
-    public void SetGameUninstalled(Guid gameId)
+    public void SetGameUninstalled(Guid gameId, Guid? userId = null)
     {
-        var games = LoadInstalledGames();
+        if (userId is null) return;
+        var games = LoadInstalledGames(userId);
         if (games.ContainsKey(gameId))
         {
             games.Remove(gameId);
-            SaveInstalledGames(games);
+            SaveInstalledGames(games, userId);
         }
     }
 }

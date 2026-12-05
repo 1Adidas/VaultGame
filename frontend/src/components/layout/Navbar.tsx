@@ -81,8 +81,15 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
   useEffect(() => {
     if (!effectiveUser) return;
     fetchNotifications();
+    const handleRefreshNotifications = () => {
+      void fetchNotifications();
+    };
+    window.addEventListener("gv:refresh-notifications", handleRefreshNotifications);
     const interval = setInterval(fetchNotifications, 20000);
-    return () => clearInterval(interval);
+    return () => {
+      window.removeEventListener("gv:refresh-notifications", handleRefreshNotifications);
+      clearInterval(interval);
+    };
   }, [effectiveUser]);
 
   const markAsRead = async (id: string) => {
@@ -112,7 +119,14 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
       }
     } else if (n.relatedEntityType === "Order" || n.relatedEntityType === "Payment") {
       if (user?.roles.includes("Admin")) {
-        router.push(`${prefix}/admin?tab=orders`);
+        const orderCodeMatch = `${n.title || ""} ${n.message || ""}`.match(/#(GV[A-Z0-9]+)/i);
+        const orderCodeQuery = orderCodeMatch?.[1] ? `&q=${encodeURIComponent(orderCodeMatch[1])}` : "";
+        const isLatePayment =
+          n.type === "LatePayment" || /đối soát|giao dịch trễ/i.test(`${n.title || ""} ${n.message || ""}`);
+        const isRefund =
+          n.type === "CancellationRequest" || /hoàn tiền/i.test(`${n.title || ""}`);
+        const targetFilter = isLatePayment ? "late" : isRefund ? "refund" : "all";
+        router.push(`${prefix}/admin?tab=orders&filter=${targetFilter}${orderCodeQuery}`);
       } else {
         router.push(`${prefix}/orders`);
       }
@@ -333,18 +347,18 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
             </div>
           ) : (
             <div className="flex items-center gap-2 pl-1 border-l border-white/[0.06]">
-              <Link
+              <a
                 href={`${prefix}/login`}
                 className="px-3.5 py-1.5 rounded-full text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.06] transition"
               >
                 {t("login")}
-              </Link>
-              <Link
+              </a>
+              <a
                 href={`${prefix}/register`}
                 className="px-4 py-1.5 rounded-full bg-white text-black font-semibold text-xs hover:bg-zinc-200 transition active:scale-[0.98] shadow-sm"
               >
                 {t("register")}
-              </Link>
+              </a>
             </div>
           )}
 

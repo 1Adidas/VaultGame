@@ -56,16 +56,18 @@ export default function AdminPage() {
     }
   }, [user, isLoading, isHydrated, locale, router]);
 
-  // Danh sách các tab điều hướng trang quản trị (100% Tiếng Việt)
+  const isVi = locale === "vi";
+  const isZh = locale === "zh";
+
   const tabs = [
-    { id: "overview", label: "Tổng quan", icon: LayoutDashboard },
-    { id: "analytics", label: "Thống kê chi tiết", icon: BarChart3 },
-    { id: "games", label: "Trò chơi", icon: Gamepad2 },
-    { id: "orders", label: "Đơn hàng", icon: ShoppingBag },
-    { id: "users", label: "Người dùng", icon: UsersIcon },
-    { id: "revenue", label: "Doanh thu", icon: DollarSign },
-    { id: "audit", label: "Nhật ký hệ thống", icon: Shield },
-    { id: "help", label: "Hướng dẫn & Hỗ trợ", icon: HelpCircle },
+    { id: "overview", label: isVi ? "Tổng quan" : isZh ? "概览" : "Overview", icon: LayoutDashboard },
+    { id: "analytics", label: isVi ? "Thống kê chi tiết" : isZh ? "详细分析" : "Analytics", icon: BarChart3 },
+    { id: "games", label: isVi ? "Trò chơi" : isZh ? "游戏管理" : "Games", icon: Gamepad2 },
+    { id: "orders", label: isVi ? "Đơn hàng" : isZh ? "订单管理" : "Orders", icon: ShoppingBag },
+    { id: "users", label: isVi ? "Người dùng" : isZh ? "用户管理" : "Users", icon: UsersIcon },
+    { id: "revenue", label: isVi ? "Doanh thu" : isZh ? "营收报表" : "Revenue", icon: DollarSign },
+    { id: "audit", label: isVi ? "Nhật ký hệ thống" : isZh ? "审计日志" : "Audit Logs", icon: Shield },
+    { id: "help", label: isVi ? "Hướng dẫn & Hỗ trợ" : isZh ? "帮助指南" : "Help & Guide", icon: HelpCircle },
   ];
 
   useEffect(() => {

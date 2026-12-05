@@ -459,6 +459,27 @@ public static class DependencyInjection
                 await cmd.ExecuteNonQueryAsync();
             }
 
+            // 15b. Create UserSessions table for isolated multi-device sessions (Web vs Launcher)
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    CREATE TABLE IF NOT EXISTS `UserSessions` (
+                      `Id` CHAR(36) NOT NULL,
+                      `UserId` CHAR(36) NOT NULL,
+                      `ClientType` VARCHAR(40) NOT NULL DEFAULT 'Web',
+                      `RefreshTokenHash` VARCHAR(255) NOT NULL,
+                      `ExpiresAt` DATETIME(6) NOT NULL,
+                      `IsRevoked` TINYINT(1) NOT NULL DEFAULT 0,
+                      `CreatedAt` DATETIME(6) NOT NULL,
+                      `LastUsedAt` DATETIME(6) NOT NULL,
+                      PRIMARY KEY (`Id`),
+                      UNIQUE KEY `UQ_UserSessions_RefreshTokenHash` (`RefreshTokenHash`),
+                      KEY `IX_UserSessions_UserId_IsRevoked` (`UserId`, `IsRevoked`),
+                      CONSTRAINT `FK_UserSessions_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
             // 16. Backfill OrderCancellationRequests for legacy orders
             using (var cmd = conn.CreateCommand())
             {

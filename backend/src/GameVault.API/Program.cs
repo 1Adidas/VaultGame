@@ -94,6 +94,25 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
                 {
                     context.HttpContext.Items["AuthFailureCode"] = "AUTH_TOKEN_REVOKED";
                     context.Fail("AUTH_TOKEN_REVOKED");
+                    return;
+                }
+
+                var sidClaim = context.Principal?.FindFirstValue("sid");
+                if (Guid.TryParse(sidClaim, out var sessionId))
+                {
+                    var sessionState = await cache.GetOrCreateAsync($"auth:session:{sessionId}", async () =>
+                    {
+                        return await db.UserSessions.AsNoTracking()
+                            .Where(s => s.Id == sessionId)
+                            .Select(s => new GameVault.Infrastructure.Services.AuthService.AuthSessionCacheState(s.IsRevoked, s.ExpiresAt))
+                            .FirstOrDefaultAsync();
+                    }, TimeSpan.FromMinutes(5));
+
+                    if (sessionState is null || sessionState.IsRevoked || sessionState.ExpiresAt <= DateTime.UtcNow)
+                    {
+                        context.HttpContext.Items["AuthFailureCode"] = "AUTH_TOKEN_REVOKED";
+                        context.Fail("AUTH_TOKEN_REVOKED");
+                    }
                 }
             },
             OnChallenge = async context =>
@@ -112,6 +131,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("AUTH_EMAIL_NOT_VERIFIED", "Tài khoản chưa xác thực email."));
+                }
+                else if (failureCode == "AUTH_TOKEN_REVOKED")
+                {
+                    context.HandleResponse();
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("AUTH_TOKEN_REVOKED", "Phiên đăng nhập đã hết hạn hoặc đã đăng xuất."));
                 }
             }
         };
@@ -276,4 +302,7 @@ public class HttpCurrentUserContext(IHttpContextAccessor accessor) : ICurrentUse
 
     public string? Email => accessor.HttpContext?.User.FindFirstValue(ClaimTypes.Email);
     public string? IpAddress => accessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
+    public string ClientType => string.Equals(accessor.HttpContext?.Request.Headers["X-GameVault-Client"], "GameVault-Launcher", StringComparison.OrdinalIgnoreCase)
+        ? "Launcher"
+        : "Web";
 }

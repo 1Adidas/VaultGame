@@ -87,7 +87,7 @@ function LoginContent() {
     setAvatarError(false);
   }, [user?.avatarUrl]);
 
-  const handleContinueWithWebUser = useCallback(() => {
+  const handleContinueWithWebUser = useCallback(async () => {
     if (!user) return;
     if (user.roles?.includes("Admin")) {
       setError(
@@ -98,6 +98,18 @@ function LoginContent() {
             : "Admin accounts are not allowed on Launcher. Please use a player account."
       );
       return;
+    }
+
+    try {
+      const res = await api.post<{ data?: { accessToken?: string; refreshToken?: string } }>("/auth/handoff");
+      const handoffAccess = res.data?.data?.accessToken;
+      const handoffRefresh = res.data?.data?.refreshToken;
+      if (handoffAccess) {
+        await sendToLauncher(handoffAccess, handoffRefresh || undefined);
+        return;
+      }
+    } catch {
+      // Fallback to active tokens only if handoff endpoint is unavailable
     }
 
     const { accessToken, refreshToken } = getStoredTokens();
@@ -112,10 +124,10 @@ function LoginContent() {
       return;
     }
 
-    sendToLauncher(accessToken, refreshToken || undefined);
+    await sendToLauncher(accessToken, refreshToken || undefined);
   }, [user, isVi, isZh, sendToLauncher]);
 
-  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [showForgotModal, setShowForgotModal] = useState(() => searchParams.get("forgot") === "1");
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotStep, setForgotStep] = useState(1);
   const [codeDigits, setCodeDigits] = useState<string[]>(Array(8).fill(""));
@@ -254,7 +266,18 @@ function LoginContent() {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPassword.trim()) return;
+    const trimmedPassword = newPassword.trim();
+    if (!trimmedPassword) return;
+    if (trimmedPassword.length < 6) {
+      setForgotError(
+        isVi
+          ? "Mật khẩu mới phải có tối thiểu 6 ký tự."
+          : isZh
+            ? "新密码至少需要 6 个字符。"
+            : "New password must be at least 6 characters."
+      );
+      return;
+    }
     const code = codeDigits.join("");
     setForgotLoading(true);
     setForgotError("");
@@ -262,9 +285,9 @@ function LoginContent() {
     try {
       await api.post("/auth/reset-password", {
         token: `${forgotEmail}|${code}`,
-        newPassword: newPassword.trim()
+        newPassword: trimmedPassword
       });
-      alert(
+      useToastStore.getState().success(
         isVi
           ? "Đặt lại mật khẩu thành công! Bạn có thể đăng nhập ngay."
           : isZh
@@ -352,7 +375,7 @@ function LoginContent() {
       }
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
-      router.push(safeDestination);
+      window.location.assign(safeDestination);
     } catch (err: any) {
       const errCode = err?.response?.data?.error?.code;
       const errMsg = err?.response?.data?.error?.message;
@@ -441,6 +464,35 @@ function LoginContent() {
     setVerifyLoading(true);
     setVerifyError("");
     try {
+      if (isLauncher) {
+        const { data: resData } = await api.post<{
+          data?: {
+            accessToken: string;
+            refreshToken?: string;
+            user?: { fullName?: string; roles?: string[] };
+          };
+        }>("/auth/verify-email", { email: email.trim(), otpCode: verifyOtp.trim() });
+
+        const authData = resData?.data;
+        if (!authData?.accessToken) {
+          setVerifyError(isVi ? "Không thể xác thực tài khoản." : "Failed to verify account.");
+          return;
+        }
+        if (authData.user?.roles?.includes("Admin")) {
+          setVerifyError(
+            isVi
+              ? "Tài khoản Quản trị viên (Admin) không được phép đăng nhập vào Launcher."
+              : "Admin accounts are not allowed on Launcher."
+          );
+          return;
+        }
+        setShowVerifyModal(false);
+        setNeedsVerification(false);
+        setError("");
+        sendToLauncher(authData.accessToken, authData.refreshToken || undefined);
+        return;
+      }
+
       await verifyEmailAction(email.trim(), verifyOtp.trim(), rememberMe);
       setShowVerifyModal(false);
       setNeedsVerification(false);
@@ -448,7 +500,7 @@ function LoginContent() {
       useToastStore.getState().success(isVi ? "Xác thực email thành công!" : "Email verified successfully!");
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
-      router.push(safeDestination);
+      window.location.assign(safeDestination);
     } catch (err: any) {
       setVerifyError(err?.response?.data?.error?.message || "Mã xác thực không hợp lệ hoặc đã hết hạn.");
     } finally {
@@ -512,7 +564,7 @@ function LoginContent() {
       }
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
-      router.push(safeDestination);
+      window.location.assign(safeDestination);
     } catch (err: any) {
       const errCode = err?.response?.data?.error?.code;
       const errMsg = err?.response?.data?.error?.message;
@@ -535,7 +587,20 @@ function LoginContent() {
         );
       } else {
         setNeedsVerification(false);
-        setError(isVi ? "Email hoặc mật khẩu không chính xác." : isZh ? "账号或密码错误，请重试。" : "Invalid email or password.");
+        const status = err?.response?.status;
+        if (status === 429) {
+          setError(
+            isVi
+              ? "Bạn đã thử quá nhiều lần. Vui lòng đợi 1 phút rồi thử lại."
+              : isZh
+                ? "尝试次数过多，请等待 1 分钟后再试。"
+                : "Too many login attempts. Please wait 1 minute and try again."
+          );
+        } else if (errMsg && !/invalid email or password/i.test(errMsg)) {
+          setError(errMsg);
+        } else {
+          setError(isVi ? "Email hoặc mật khẩu không chính xác." : isZh ? "账号或密码错误，请重试。" : "Invalid email or password.");
+        }
       }
     } finally {
       setLoading(false);
@@ -600,8 +665,17 @@ function LoginContent() {
             <div className="rounded-3xl border border-white/[0.08] bg-[#0E131E]/95 backdrop-blur-xl p-7 sm:p-8 shadow-2xl shadow-black/80 space-y-6">
 
               {error && (
-                <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 text-left leading-relaxed">
-                  {error}
+                <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 text-left leading-relaxed space-y-2">
+                  <p>{error}</p>
+                  {needsVerification && (
+                    <button
+                      type="button"
+                      onClick={handleOpenVerifyModal}
+                      className="inline-flex items-center px-3 py-1.5 rounded-lg bg-white text-black font-semibold text-xs hover:bg-zinc-200 transition cursor-pointer"
+                    >
+                      {isVi ? "Gửi mã & Xác thực email ngay" : "Send code & verify email"}
+                    </button>
+                  )}
                 </div>
               )}
 

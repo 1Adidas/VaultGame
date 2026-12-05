@@ -70,6 +70,16 @@ public class GamesController(IGameService games) : ControllerBase
     }
 
     [HttpGet("{slug}/reviews")]
-    public async Task<ActionResult<ApiResponse<IReadOnlyList<ReviewDto>>>> Reviews(string slug, CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<ReviewDto>>.Ok(await HttpContext.RequestServices.GetRequiredService<IReviewService>().GetByGameSlugAsync(slug, ct)));
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ReviewDto>>>> Reviews(
+        string slug,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        CancellationToken ct = default)
+    {
+        var reviewSvc = HttpContext.RequestServices.GetRequiredService<IReviewService>();
+        var (items, total) = await reviewSvc.GetByGameSlugPagedAsync(slug, page, pageSize, ct);
+        var effectivePage = Math.Max(1, page ?? 1);
+        var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
+        return Ok(ApiResponse<IReadOnlyList<ReviewDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));
+    }
 }

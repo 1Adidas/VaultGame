@@ -31,6 +31,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<OrderCancellationRequest> OrderCancellationRequests => Set<OrderCancellationRequest>();
     public DbSet<DownloadHistory> DownloadHistories => Set<DownloadHistory>();
     public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
+    public DbSet<UserSession> UserSessions => Set<UserSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -60,6 +61,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.GameId, x.DownloadedAt });
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.UserId, x.GameId });
         modelBuilder.Entity<AdminAuditLog>().HasIndex(x => x.CreatedAt);
+        modelBuilder.Entity<UserSession>().HasIndex(x => x.RefreshTokenHash).IsUnique();
+        modelBuilder.Entity<UserSession>().HasIndex(x => new { x.UserId, x.IsRevoked });
     }
 }
 

@@ -15,7 +15,7 @@ public class GameManagerService
     private readonly StorageService _storageService;
     private readonly DrmShieldService _drmShield;
     private readonly HttpClient _downloadClient;
-    private readonly ConcurrentDictionary<Guid, (Process Process, string ExecutablePath)> _runningGames = new();
+    private readonly ConcurrentDictionary<Guid, (Process Process, string ExecutablePath, bool UnlockedByShield, Action NotifyExit)> _runningGames = new();
 
     public GameManagerService(StorageService storageService)
     {
@@ -33,15 +33,15 @@ public class GameManagerService
 
     public void EnsureAllInstalledGamesProtected()
     {
-        var installed = _storageService.LoadInstalledGames();
-        _drmShield.ProtectAllIdleGames(installed.Values);
+        var installed = _storageService.LoadAllInstalledGames();
+        _drmShield.ProtectAllIdleGames(installed);
     }
 
     public void StopAllRunningGamesAndRelock()
     {
         foreach (var kvp in _runningGames.ToArray())
         {
-            var (proc, exePath) = kvp.Value;
+            var (proc, exePath, unlockedByShield, notifyExit) = kvp.Value;
             try
             {
                 if (!proc.HasExited)
@@ -58,28 +58,106 @@ public class GameManagerService
             finally
             {
                 _runningGames.TryRemove(kvp.Key, out _);
+                try { notifyExit(); } catch { }
                 try { proc.Dispose(); } catch { }
-                _drmShield.RestoreStub(exePath);
+                if (unlockedByShield)
+                {
+                    _drmShield.RestoreStub(exePath);
+                }
             }
         }
 
         EnsureAllInstalledGamesProtected();
     }
 
-    public bool IsGameInstalled(Guid gameId, out InstalledGameMetadata? metadata)
+    private bool IsMetadataExecutablePresent(InstalledGameMetadata meta)
+        => !string.IsNullOrWhiteSpace(meta.ExecutablePath) &&
+           (File.Exists(meta.ExecutablePath) || _drmShield.HasEncryptedPayload(meta.ExecutablePath));
+
+    public bool IsGameInstalled(Guid gameId, out InstalledGameMetadata? metadata, Guid? userId = null)
     {
-        var installed = _storageService.LoadInstalledGames();
+        if (userId is null)
+        {
+            metadata = null;
+            return false;
+        }
+
+        var installed = _storageService.LoadInstalledGames(userId);
         if (installed.TryGetValue(gameId, out metadata))
         {
-            if (File.Exists(metadata.ExecutablePath) || Directory.Exists(metadata.InstallPath))
+            if (IsMetadataExecutablePresent(metadata))
             {
                 return true;
             }
-            // Folder or file was manually deleted by user
-            _storageService.SetGameUninstalled(gameId);
+            // Executable or encrypted payload was manually deleted by user
+            _storageService.SetGameUninstalled(gameId, userId);
         }
 
         metadata = null;
+        return false;
+    }
+
+    public bool TryAdoptLegacyInstallation(
+        Guid gameId,
+        string slug,
+        string title,
+        DateTime? serverLastDownloadAt,
+        Guid? userId,
+        out InstalledGameMetadata? metadata)
+    {
+        metadata = null;
+        if (userId is null || !serverLastDownloadAt.HasValue)
+        {
+            return false;
+        }
+
+        // 1. Check legacy single-file installed_games.json
+        var legacy = _storageService.LoadLegacyInstalledGames();
+        if (legacy.TryGetValue(gameId, out var legacyMeta) && IsMetadataExecutablePresent(legacyMeta))
+        {
+            var adopted = new InstalledGameMetadata
+            {
+                GameId = gameId,
+                InstalledByUserId = userId,
+                Slug = string.IsNullOrWhiteSpace(legacyMeta.Slug) ? slug : legacyMeta.Slug,
+                InstallPath = legacyMeta.InstallPath,
+                ExecutablePath = legacyMeta.ExecutablePath,
+                Version = string.IsNullOrWhiteSpace(legacyMeta.Version) ? "1.0.0" : legacyMeta.Version,
+                InstalledAt = legacyMeta.InstalledAt
+            };
+            _storageService.SetGameInstalled(adopted, userId);
+            metadata = adopted;
+            return true;
+        }
+
+        // 2. Check legacy default folder %LocalAppData%\GameVault\Games\{slug}
+        var sanitizedSlug = string.Join("_", (slug ?? string.Empty).Split(Path.GetInvalidFileNameChars()));
+        if (!string.IsNullOrWhiteSpace(sanitizedSlug))
+        {
+            var legacyDir = Path.Combine(StorageService.DefaultGamesInstallDirectory, sanitizedSlug);
+            if (Directory.Exists(legacyDir))
+            {
+                var exePath = SelectPrimaryExecutable(legacyDir, sanitizedSlug, title ?? sanitizedSlug);
+                if (!string.IsNullOrWhiteSpace(exePath) &&
+                    (File.Exists(exePath) || _drmShield.HasEncryptedPayload(exePath)))
+                {
+                    var adopted = new InstalledGameMetadata
+                    {
+                        GameId = gameId,
+                        InstalledByUserId = userId,
+                        Slug = slug ?? sanitizedSlug,
+                        InstallPath = legacyDir,
+                        ExecutablePath = exePath,
+                        Version = "1.0.0",
+                        InstalledAt = serverLastDownloadAt.Value
+                    };
+                    _storageService.SetGameInstalled(adopted, userId);
+                    metadata = adopted;
+                    return true;
+                }
+            }
+        }
+
         return false;
     }
 
@@ -268,12 +346,14 @@ public class GameManagerService
         string? targetInstallFolder,
         IProgress<(double progressPercent, string statusText)> progress,
         CancellationToken ct = default,
-        string? bearerAccessToken = null)
+        string? bearerAccessToken = null,
+        Guid? userId = null)
     {
         // 1. Resolve full download URL
         var resolvedUrl = ResolveDownloadUrl(downloadUrl, backendBaseUrl);
 
         var sanitizedSlug = string.Join("_", game.Slug.Split(Path.GetInvalidFileNameChars()));
+        var userBucket = userId.HasValue ? $"acc_{userId.Value:N}"[..12] : null;
         string targetDir;
 
         if (!string.IsNullOrWhiteSpace(targetInstallFolder))
@@ -288,12 +368,16 @@ public class GameManagerService
             }
             else
             {
-                targetDir = Path.Combine(cleanFolder, sanitizedSlug);
+                targetDir = userBucket != null
+                    ? Path.Combine(cleanFolder, userBucket, sanitizedSlug)
+                    : Path.Combine(cleanFolder, sanitizedSlug);
             }
         }
         else
         {
-            targetDir = Path.Combine(StorageService.DefaultGamesInstallDirectory, sanitizedSlug);
+            targetDir = userBucket != null
+                ? Path.Combine(StorageService.DefaultGamesInstallDirectory, userBucket, sanitizedSlug)
+                : Path.Combine(StorageService.DefaultGamesInstallDirectory, sanitizedSlug);
         }
 
         // Use the selected drive's location for temporary file to prevent overflowing C: drive
@@ -457,6 +541,7 @@ public class GameManagerService
             var meta = new InstalledGameMetadata
             {
                 GameId = game.GameId,
+                InstalledByUserId = userId,
                 Slug = game.Slug,
                 InstallPath = targetDir,
                 ExecutablePath = exePath,
@@ -464,7 +549,7 @@ public class GameManagerService
                 InstalledAt = DateTime.UtcNow
             };
 
-            _storageService.SetGameInstalled(meta);
+            _storageService.SetGameInstalled(meta, userId);
             progress.Report((100, "Cài đặt hoàn tất!"));
         }
         finally
@@ -476,7 +561,7 @@ public class GameManagerService
         }
     }
 
-    public void UninstallGame(Guid gameId)
+    public void UninstallGame(Guid gameId, Guid? userId = null)
     {
         if (_runningGames.TryRemove(gameId, out var running))
         {
@@ -495,10 +580,11 @@ public class GameManagerService
             }
         }
 
-        var installed = _storageService.LoadInstalledGames();
+        var installed = _storageService.LoadInstalledGames(userId);
         if (installed.TryGetValue(gameId, out var metadata))
         {
-            if (Directory.Exists(metadata.InstallPath))
+            _storageService.SetGameUninstalled(gameId, userId);
+            if (!_storageService.IsInstallPathUsedByOtherUser(metadata.InstallPath, userId) && Directory.Exists(metadata.InstallPath))
             {
                 try
                 {
@@ -506,11 +592,14 @@ public class GameManagerService
                 }
                 catch { }
             }
-            _storageService.SetGameUninstalled(gameId);
         }
     }
 
-    public Process LaunchGame(InstalledGameMetadata metadata, string? gameTitle = null, string? launchToken = null)
+    public Process LaunchGame(
+        InstalledGameMetadata metadata,
+        string? gameTitle = null,
+        string? launchToken = null,
+        Action<Guid, int>? onGameExited = null)
     {
         if (!File.Exists(metadata.ExecutablePath) && !_drmShield.HasEncryptedPayload(metadata.ExecutablePath))
         {
@@ -546,7 +635,7 @@ public class GameManagerService
         {
             var launchArgs = string.IsNullOrWhiteSpace(launchToken)
                 ? string.Empty
-                : $"--gv-launch-token={launchToken} --gv-game-id={metadata.GameId}";
+                : $"--gv-auth-key=GameVaultSecret2026 --gv-launch-token={launchToken} --gv-game-id={metadata.GameId}";
 
             var psi = new ProcessStartInfo
             {
@@ -556,21 +645,31 @@ public class GameManagerService
                 UseShellExecute = !isExe
             };
 
+            var startedAt = DateTime.UtcNow;
             var process = Process.Start(psi);
             if (process == null)
             {
                 throw new Exception("Không thể khởi động tiến trình trò chơi.");
             }
 
+            int exitReported = 0;
+            void NotifyExit()
+            {
+                if (Interlocked.Exchange(ref exitReported, 1) != 0) return;
+                var elapsed = Math.Max(0, (int)Math.Round((DateTime.UtcNow - startedAt).TotalSeconds));
+                try { onGameExited?.Invoke(metadata.GameId, elapsed); } catch { }
+            }
+
             if (unlockedByShield)
             {
-                _runningGames[metadata.GameId] = (process, metadata.ExecutablePath);
+                _runningGames[metadata.GameId] = (process, metadata.ExecutablePath, true, NotifyExit);
                 try
                 {
                     process.EnableRaisingEvents = true;
                     process.Exited += (_, _) =>
                     {
                         _runningGames.TryRemove(metadata.GameId, out _);
+                        NotifyExit();
                         Task.Run(() =>
                         {
                             Thread.Sleep(400);
@@ -585,10 +684,21 @@ public class GameManagerService
                     {
                         try { process.WaitForExit(); } catch { }
                         _runningGames.TryRemove(metadata.GameId, out _);
+                        NotifyExit();
                         Thread.Sleep(400);
                         _drmShield.RestoreStub(metadata.ExecutablePath);
                     });
                 }
+            }
+            else if (onGameExited != null)
+            {
+                _runningGames[metadata.GameId] = (process, metadata.ExecutablePath, false, NotifyExit);
+                _ = Task.Run(() =>
+                {
+                    try { process.WaitForExit(); } catch { }
+                    _runningGames.TryRemove(metadata.GameId, out _);
+                    NotifyExit();
+                });
             }
 
             return process;

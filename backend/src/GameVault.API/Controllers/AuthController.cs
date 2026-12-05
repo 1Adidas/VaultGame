@@ -81,11 +81,21 @@ public class AuthController(IAuthService auth) : ControllerBase
     }
 
     [Authorize]
+    [HttpPost("handoff")]
+    public async Task<ActionResult<ApiResponse<AuthResponse>>> CreateLauncherHandoff(CancellationToken ct)
+    {
+        var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        return Ok(ApiResponse<AuthResponse>.Ok(await auth.CreateHandoffSessionAsync(userId, "Launcher", ct)));
+    }
+
+    [Authorize]
     [HttpPost("logout")]
     public async Task<ActionResult<ApiResponse<object>>> Logout(CancellationToken ct)
     {
         var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        await auth.LogoutAsync(userId, ct);
+        var sidClaim = User.FindFirstValue("sid");
+        Guid? sessionId = Guid.TryParse(sidClaim, out var parsedSid) ? parsedSid : null;
+        await auth.LogoutAsync(userId, sessionId, ct);
         return Ok(ApiResponse<object>.Ok(new { }));
     }
 }

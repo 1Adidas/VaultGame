@@ -98,6 +98,13 @@ public class LibraryController(ILibraryService library, AppDbContext db, IConfig
     public async Task<ActionResult<ApiResponse<LaunchAuthorizeDto>>> LaunchAuthorize(Guid gameId, CancellationToken ct)
         => Ok(ApiResponse<LaunchAuthorizeDto>.Ok(await library.AuthorizeLaunchAsync(UserId, gameId, ct)));
 
+    [HttpPost("{gameId:guid}/playtime")]
+    public async Task<ActionResult<ApiResponse<object>>> RecordPlayTime(Guid gameId, [FromBody] RecordPlayTimeRequest request, CancellationToken ct)
+    {
+        var playTimeMinutes = await library.RecordPlayTimeAsync(UserId, gameId, request.Seconds, ct);
+        return Ok(ApiResponse<object>.Ok(new { playTimeMinutes }));
+    }
+
     [HttpPost("{gameId:guid}/hide")]
     public async Task<ActionResult<ApiResponse<object>>> Hide(Guid gameId, CancellationToken ct)
     {

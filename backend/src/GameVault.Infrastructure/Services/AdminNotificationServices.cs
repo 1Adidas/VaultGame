@@ -190,7 +190,7 @@ public class AdminService(
 
         var oldActivePrice = game.DiscountPrice ?? game.Price;
         var newActivePrice = request.DiscountPrice ?? request.Price;
-        bool isDiscounted = newActivePrice < oldActivePrice;
+        bool isDiscounted = targetStatus == GameStatus.Published && !game.IsDistributionRevoked && newActivePrice < oldActivePrice;
 
         var titleEn = string.IsNullOrWhiteSpace(request.TitleEn) ? request.Title : request.TitleEn;
         var titleZh = string.IsNullOrWhiteSpace(request.TitleZh) ? request.Title : request.TitleZh;
@@ -253,7 +253,7 @@ public class AdminService(
         {
             var wishlistedUsers = await db.Wishlists
                 .AsNoTracking()
-                .Where(w => w.GameId == id)
+                .Where(w => w.GameId == id && !db.UserGames.Any(ug => ug.GameId == id && ug.UserId == w.UserId))
                 .Select(w => w.UserId)
                 .ToListAsync(ct);
 
@@ -440,8 +440,8 @@ public class AdminService(
                 {
                     UserId = ownerId,
                     Type = NotificationType.System,
-                    Title = $"Thông báo thu hồi phân phối: {game.Title}",
-                    Message = $"Quyền phân phối trò chơi '{game.Title}' đã bị thu hồi theo quy định pháp lý/bản quyền. Lý do: {reason}",
+                    Title = $"Thông báo ngừng bán mới: {game.Title}",
+                    Message = $"Trò chơi '{game.Title}' đã ngừng phân phối mới trên Cửa hàng ({reason}). Bản quyền bạn đã sở hữu vẫn được giữ nguyên để tải và chơi bình thường.",
                     RelatedEntityId = id,
                     RelatedEntityType = "Game"
                 });
@@ -463,8 +463,10 @@ public class AdminService(
             .Select(ur => ur.UserId)
             .ToHashSetAsync(ct);
 
-        var revenue = await db.Orders.Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0).SumAsync(o => o.TotalAmount, ct);
-        var paidOrdersCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.Paid, ct);
+        var revenue = await db.Orders
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending) && o.TotalAmount > 0)
+            .SumAsync(o => o.TotalAmount, ct);
+        var paidOrdersCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending, ct);
         var usersCount = await db.Users.CountAsync(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin), ct);
         var gamesCount = await db.Games.CountAsync(g => g.Status == GameStatus.Published && !g.IsDistributionRevoked, ct);
 
@@ -479,7 +481,7 @@ public class AdminService(
         var pendingRefunds = await db.Orders.CountAsync(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved, ct);
 
         var revenueByGameId = await db.OrderItems.AsNoTracking()
-            .Where(oi => oi.Order.Status == OrderStatus.Paid && oi.LineTotal > 0)
+            .Where(oi => (oi.Order.Status == OrderStatus.Paid || oi.Order.Status == OrderStatus.CancellationPending) && oi.LineTotal > 0)
             .GroupBy(oi => oi.GameId)
             .Select(g => new { GameId = g.Key, Revenue = g.Sum(oi => oi.LineTotal) })
             .ToDictionaryAsync(x => x.GameId, x => x.Revenue, ct);
@@ -522,15 +524,52 @@ public class AdminService(
     }
 
     public async Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default)
+        => (await GetAdminOrdersPagedAsync(null, null, null, null, ct)).Items;
+
+    public async Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(
+        int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default)
     {
-        var orders = await db.Orders.AsNoTracking()
+        var query = db.Orders.AsNoTracking()
             .Include(o => o.User)
             .Include(o => o.Items).ThenInclude(i => i.Game)
             .Include(o => o.CancellationRequests)
-            .OrderByDescending(o => o.CreatedAt)
-            .ToListAsync(ct);
+            .AsQueryable();
 
-        return orders.Select(o => new AdminOrderDto(
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            query = query.Where(o =>
+                o.OrderCode.Contains(term) ||
+                o.User.Email.Contains(term) ||
+                o.User.FullName.Contains(term) ||
+                o.Items.Any(i => i.Game.Title.Contains(term)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var norm = status.Trim().ToLowerInvariant();
+            query = norm switch
+            {
+                "normal" => query.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.Pending || o.Status == OrderStatus.Expired),
+                "cancelled" => query.Where(o => o.Status == OrderStatus.Cancelled || o.Status == OrderStatus.Failed),
+                "refund" => query.Where(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded),
+                _ => query.Where(o => o.Status == status)
+            };
+        }
+
+        query = query.OrderByDescending(o => o.CreatedAt);
+        var total = await query.CountAsync(ct);
+
+        if (page.HasValue && pageSize.HasValue && pageSize.Value > 0)
+        {
+            var p = Math.Max(1, page.Value);
+            var ps = Math.Clamp(pageSize.Value, 1, 100);
+            query = query.Skip((p - 1) * ps).Take(ps);
+        }
+
+        var orders = await query.ToListAsync(ct);
+
+        var mapped = orders.Select(o => new AdminOrderDto(
             o.Id,
             o.OrderCode,
             o.User.Email,
@@ -552,25 +591,54 @@ public class AdminService(
                     r.CreatedAt, r.ReviewedAt, r.RefundedAt))
                 .ToList()
         )).ToList();
+
+        return (mapped, total);
     }
 
     public async Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default)
+        => (await GetAdminUsersPagedAsync(null, null, null, ct)).Items;
+
+    public async Task<(IReadOnlyList<AdminUserDto> Items, int Total)> GetAdminUsersPagedAsync(
+        int? page, int? pageSize, string? q = null, CancellationToken ct = default)
     {
-        var orderUserIds = await db.Orders.AsNoTracking().Select(o => o.UserId).Distinct().ToHashSetAsync(ct);
-        var ownerUserIds = await db.UserGames.AsNoTracking().Select(ug => ug.UserId).Distinct().ToHashSetAsync(ct);
-
-        var users = await db.Users.AsNoTracking()
+        var query = db.Users.AsNoTracking()
             .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
-            .OrderByDescending(u => u.CreatedAt)
-            .ToListAsync(ct);
+            .AsQueryable();
 
-        return users.Select(u =>
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            query = query.Where(u => u.FullName.Contains(term) || u.Email.Contains(term));
+        }
+
+        query = query.OrderByDescending(u => u.CreatedAt);
+        var total = await query.CountAsync(ct);
+
+        if (page.HasValue && pageSize.HasValue && pageSize.Value > 0)
+        {
+            var p = Math.Max(1, page.Value);
+            var ps = Math.Clamp(pageSize.Value, 1, 100);
+            query = query.Skip((p - 1) * ps).Take(ps);
+        }
+
+        var users = await query.ToListAsync(ct);
+        var pagedUserIds = users.Select(u => u.Id).ToList();
+        var orderUserIds = pagedUserIds.Count == 0
+            ? new HashSet<Guid>()
+            : await db.Orders.AsNoTracking().Where(o => pagedUserIds.Contains(o.UserId)).Select(o => o.UserId).Distinct().ToHashSetAsync(ct);
+        var ownerUserIds = pagedUserIds.Count == 0
+            ? new HashSet<Guid>()
+            : await db.UserGames.AsNoTracking().Where(ug => pagedUserIds.Contains(ug.UserId)).Select(ug => ug.UserId).Distinct().ToHashSetAsync(ct);
+
+        var mapped = users.Select(u =>
         {
             var roles = u.UserRoles.Select(ur => ur.Role.Name).ToList();
             var isAdmin = roles.Contains(RoleNames.Admin);
             var canHardDelete = !isAdmin && !orderUserIds.Contains(u.Id) && !ownerUserIds.Contains(u.Id);
             return new AdminUserDto(u.Id, u.Email, u.FullName, u.DateOfBirth, u.CreatedAt, u.IsActive, roles, canHardDelete);
         }).ToList();
+
+        return (mapped, total);
     }
 
     public async Task ToggleUserActiveAsync(Guid userId, CancellationToken ct = default)
@@ -584,6 +652,12 @@ public class AdminService(
         {
             user.RefreshTokenHash = null;
             user.RefreshTokenExpiresAt = null;
+            var activeSessions = await db.UserSessions.Where(s => s.UserId == user.Id && !s.IsRevoked).ToListAsync(ct);
+            foreach (var s in activeSessions)
+            {
+                s.IsRevoked = true;
+                cache.Set($"auth:session:{s.Id}", new AuthService.AuthSessionCacheState(true, s.ExpiresAt), TimeSpan.FromMinutes(10));
+            }
         }
         user.UpdatedAt = DateTime.UtcNow;
 
@@ -599,7 +673,7 @@ public class AdminService(
     {
         var paidOrders = await db.Orders.AsNoTracking()
             .Include(o => o.Items).ThenInclude(i => i.Game)
-            .Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0)
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending) && o.TotalAmount > 0)
             .ToListAsync(ct);
 
         var totalRevenue = paidOrders.Sum(o => o.TotalAmount);
@@ -636,21 +710,52 @@ public class AdminService(
     }
 
     public async Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default)
-    {
-        var gameIdsWithOrders = await db.OrderItems.AsNoTracking().Select(oi => oi.GameId).Distinct().ToHashSetAsync(ct);
-        var gameIdsWithOwners = await db.UserGames.AsNoTracking().Select(ug => ug.GameId).Distinct().ToHashSetAsync(ct);
+        => (await GetAdminGamesPagedAsync(null, null, null, null, ct)).Items;
 
-        var games = await db.Games.AsNoTracking()
+    public async Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(
+        int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default)
+    {
+        var query = db.Games.AsNoTracking()
             .Include(g => g.GameCategories).ThenInclude(gc => gc.Category)
             .Include(g => g.Files)
             .Include(g => g.Wishlists)
             .Include(g => g.Images)
             .Include(g => g.Videos)
             .Include(g => g.UnityDemo)
-            .OrderByDescending(g => g.CreatedAt)
-            .ToListAsync(ct);
+            .AsQueryable();
 
-        return games.Select(g => new AdminGameListDto(
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            query = query.Where(g => g.Title.Contains(term) || g.Slug.Contains(term));
+        }
+
+        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var st = status.Trim();
+            query = query.Where(g => g.Status == st);
+        }
+
+        query = query.OrderByDescending(g => g.CreatedAt);
+        var total = await query.CountAsync(ct);
+
+        if (page.HasValue && pageSize.HasValue && pageSize.Value > 0)
+        {
+            var p = Math.Max(1, page.Value);
+            var ps = Math.Clamp(pageSize.Value, 1, 100);
+            query = query.Skip((p - 1) * ps).Take(ps);
+        }
+
+        var games = await query.ToListAsync(ct);
+        var pagedGameIds = games.Select(g => g.Id).ToList();
+        var gameIdsWithOrders = pagedGameIds.Count == 0
+            ? new HashSet<Guid>()
+            : await db.OrderItems.AsNoTracking().Where(oi => pagedGameIds.Contains(oi.GameId)).Select(oi => oi.GameId).Distinct().ToHashSetAsync(ct);
+        var gameIdsWithOwners = pagedGameIds.Count == 0
+            ? new HashSet<Guid>()
+            : await db.UserGames.AsNoTracking().Where(ug => pagedGameIds.Contains(ug.GameId)).Select(ug => ug.GameId).Distinct().ToHashSetAsync(ct);
+
+        var mapped = games.Select(g => new AdminGameListDto(
             g.Id,
             g.Title,
             g.Slug,
@@ -673,10 +778,16 @@ public class AdminService(
             gameIdsWithOrders.Contains(g.Id) || gameIdsWithOwners.Contains(g.Id),
             g.IsDistributionRevoked
         )).ToList();
+
+        return (mapped, total);
     }
 
     public async Task CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct = default)
     {
+        var orderLock = OrderLockRegistry.GetLock(orderId);
+        await orderLock.WaitAsync(ct);
+        try
+        {
         var order = await db.Orders.Include(o => o.Payment).FirstOrDefaultAsync(o => o.Id == orderId, ct)
             ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
 
@@ -732,6 +843,11 @@ public class AdminService(
             }
         }
         catch { }
+        }
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     public async Task ApproveCancellationAsync(Guid orderId, ApproveCancellationRequest request, CancellationToken ct = default)
@@ -739,6 +855,10 @@ public class AdminService(
         if (string.IsNullOrWhiteSpace(request.AdminNote))
             throw new AppException("ADMIN_NOTE_REQUIRED", "Vui lòng nhập ghi chú đối soát bắt buộc (AdminNote) khi duyệt hoàn tiền.", 400);
 
+        var orderLock = OrderLockRegistry.GetLock(orderId);
+        await orderLock.WaitAsync(ct);
+        try
+        {
         var order = await db.Orders
             .Include(o => o.Items)
             .Include(o => o.Payment)
@@ -759,6 +879,19 @@ public class AdminService(
         if (userGames.Count > 0)
         {
             db.UserGames.RemoveRange(userGames);
+        }
+
+        // Decrement sold/claim counts for items refunded on this Paid order
+        if (previousItems.Count > 0)
+        {
+            var affectedGames = await db.Games.Where(g => previousItems.Contains(g.Id)).ToListAsync(ct);
+            foreach (var item in order.Items)
+            {
+                var g = affectedGames.FirstOrDefault(x => x.Id == item.GameId);
+                if (g is null) continue;
+                if (item.LineTotal > 0 && g.PurchaseCount > 0) g.PurchaseCount--;
+                else if (item.LineTotal == 0 && g.FreeClaimCount > 0) g.FreeClaimCount--;
+            }
         }
         await db.SaveChangesAsync(ct);
         await RevokeReviewsForCancelledOrderAsync(order.UserId, previousItems, ct);
@@ -821,6 +954,11 @@ public class AdminService(
             }
         }
         catch { }
+        }
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     private async Task RevokeReviewsForCancelledOrderAsync(Guid userId, List<Guid> gameIds, CancellationToken ct)
@@ -866,6 +1004,10 @@ public class AdminService(
         if (string.IsNullOrWhiteSpace(request.AdminNote))
             throw new AppException("ADMIN_NOTE_REQUIRED", "Vui lòng nhập lý do từ chối yêu cầu hoàn tiền.", 400);
 
+        var orderLock = OrderLockRegistry.GetLock(orderId);
+        await orderLock.WaitAsync(ct);
+        try
+        {
         var order = await db.Orders
             .Include(o => o.Payment)
             .Include(o => o.CancellationRequests)
@@ -929,6 +1071,11 @@ public class AdminService(
             }
         }
         catch { }
+        }
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     public async Task CompleteRefundAsync(Guid orderId, CompleteRefundRequest request, CancellationToken ct = default)
@@ -936,6 +1083,10 @@ public class AdminService(
         if (string.IsNullOrWhiteSpace(request.RefundReference))
             throw new AppException("REFUND_REFERENCE_REQUIRED", "Vui lòng nhập mã giao dịch hoàn tiền (RefundReference) để xác nhận tiền đã được hoàn.", 400);
 
+        var orderLock = OrderLockRegistry.GetLock(orderId);
+        await orderLock.WaitAsync(ct);
+        try
+        {
         var order = await db.Orders
             .Include(o => o.Payment)
             .Include(o => o.CancellationRequests)
@@ -1014,6 +1165,11 @@ public class AdminService(
             }
         }
         catch { }
+        }
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     public async Task<IReadOnlyList<LatePaymentDto>> GetLatePaymentsAsync(CancellationToken ct = default)
@@ -1046,6 +1202,16 @@ public class AdminService(
         if (string.IsNullOrWhiteSpace(request.AdminNote))
             throw new AppException("ADMIN_NOTE_REQUIRED", "Vui lòng nhập ghi chú đối soát giao dịch.", 400);
 
+        var targetOrderId = await db.LatePaymentTransactions.AsNoTracking()
+            .Where(lp => lp.Id == latePaymentId)
+            .Select(lp => (Guid?)lp.OrderId)
+            .FirstOrDefaultAsync(ct)
+            ?? throw new AppException("LATE_PAYMENT_NOT_FOUND", "Không tìm thấy bản ghi giao dịch trễ.", 404);
+
+        var orderLock = OrderLockRegistry.GetLock(targetOrderId);
+        await orderLock.WaitAsync(ct);
+        try
+        {
         var late = await db.LatePaymentTransactions
             .Include(lp => lp.Order).ThenInclude(o => o.Items).ThenInclude(i => i.Game)
             .Include(lp => lp.Order).ThenInclude(o => o.Payment)
@@ -1065,6 +1231,12 @@ public class AdminService(
                 throw new AppException("INSUFFICIENT_AMOUNT", "Số tiền thực nhận nhỏ hơn tổng giá trị đơn hàng, không thể kích hoạt Paid.", 400);
             if (order.Status == OrderStatus.Paid || order.Status == OrderStatus.CancellationApproved || order.Status == OrderStatus.Refunded)
                 throw new AppException("ORDER_ALREADY_FINALIZED", $"Đơn hàng hiện ở trạng thái {order.Status}, không thể kích hoạt lại.", 400);
+
+            var itemGameIds = order.Items.Select(i => i.GameId).ToList();
+            if (await db.UserGames.AnyAsync(ug => ug.UserId == order.UserId && itemGameIds.Contains(ug.GameId), ct))
+            {
+                throw new AppException("ORDER_ALREADY_OWNED", "Khách hàng đã sở hữu trò chơi này từ một đơn hàng khác. Vui lòng chọn 'Đánh dấu hoàn tiền' thay vì kích hoạt trùng đơn.", 400);
+            }
 
             order.Status = OrderStatus.Paid;
             order.CompletedAt = DateTime.UtcNow;
@@ -1090,6 +1262,8 @@ public class AdminService(
                     else item.Game.FreeClaimCount++;
                 }
             }
+
+            await OrderService.CancelConflictingPendingOrdersAsync(db, order.UserId, order.Id, order.OrderCode, itemGameIds, ct);
 
             late.Status = LatePaymentStatus.ApprovedToPaid;
             await notifications.CreateAsync(order.UserId, NotificationType.OrderPaid,
@@ -1164,6 +1338,11 @@ public class AdminService(
             }
         }
         catch { }
+        }
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     public async Task DeleteUserAsync(Guid userId, CancellationToken ct = default)
@@ -1279,6 +1458,10 @@ public class AdminService(
                     start = new DateTime(now.Year, 1, 1);
                     end = now;
                     break;
+                case "all":
+                    start = new DateTime(2024, 1, 1);
+                    end = now;
+                    break;
                 case "custom":
                     start = startDate ?? now.Date;
                     end = endDate ?? now;
@@ -1353,7 +1536,7 @@ public class AdminService(
             .Select(w => new { w.GameId, w.UserId })
             .ToListAsync(ct);
 
-        var netPaidOrders = periodOrders.Where(o => o.Status == OrderStatus.Paid).ToList();
+        var netPaidOrders = periodOrders.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending).ToList();
 
         var dailyTrend = new List<AnalyticsTrendPointDto>();
         var weeklyTrend = new List<AnalyticsTrendPointDto>();
@@ -1455,9 +1638,9 @@ public class AdminService(
             var wishlistCount = periodWishlists.Count(w => w.GameId == g.Id);
             var gItems = periodOrderItemsFlat.Where(i => i.GameId == g.Id).ToList();
             var grossPurchases = gItems.Count(i => i.LineTotal > 0);
-            var netPurchases = gItems.Count(i => i.LineTotal > 0 && i.Status == OrderStatus.Paid);
-            var freeClaims = gItems.Count(i => i.LineTotal == 0 && i.Status == OrderStatus.Paid);
-            var totalRev = gItems.Where(i => i.LineTotal > 0 && i.Status == OrderStatus.Paid).Sum(i => i.LineTotal);
+            var netPurchases = gItems.Count(i => i.LineTotal > 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending));
+            var freeClaims = gItems.Count(i => i.LineTotal == 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending));
+            var totalRev = gItems.Where(i => i.LineTotal > 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending)).Sum(i => i.LineTotal);
             var downloadsCount = periodDownloads.Count(d => d.GameId == g.Id);
             var gameDemos = periodDemos.Where(d => d.GameId == g.Id).ToList();
             var demoPlaysCount = gameDemos.Count;
@@ -1538,11 +1721,11 @@ public class AdminService(
             .Select(o => new { o.Status, o.TotalAmount, Items = o.Items.Select(i => i.LineTotal).ToList() })
             .ToListAsync(ct);
 
-        var revenue = periodOrders.Where(o => o.Status == OrderStatus.Paid && o.TotalAmount > 0).Sum(o => o.TotalAmount);
-        var ordersCount = periodOrders.Count(o => o.Status == OrderStatus.Paid);
+        var revenue = periodOrders.Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending) && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+        var ordersCount = periodOrders.Count(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending);
         var grossPurchases = periodOrders.SelectMany(o => o.Items).Count(lt => lt > 0);
-        var netPurchases = periodOrders.Where(o => o.Status == OrderStatus.Paid).SelectMany(o => o.Items).Count(lt => lt > 0);
-        var freeClaims = periodOrders.Where(o => o.Status == OrderStatus.Paid).SelectMany(o => o.Items).Count(lt => lt == 0);
+        var netPurchases = periodOrders.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending).SelectMany(o => o.Items).Count(lt => lt > 0);
+        var freeClaims = periodOrders.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending).SelectMany(o => o.Items).Count(lt => lt == 0);
 
         var downloads = await db.DownloadHistories.CountAsync(
             d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt <= end,

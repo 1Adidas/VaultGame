@@ -21,6 +21,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import { QRPaymentModal } from "@/components/payment/QRPaymentModal";
+import { useToastStore } from "@/lib/toast/store";
+import { confirmAction } from "@/lib/confirm/store";
 
 export default function OrdersPage() {
   const locale = useLocale();
@@ -29,26 +31,32 @@ export default function OrdersPage() {
   const router = useRouter();
   const { user, isHydrated } = useAuthStore();
   const { data, isLoading, refetch } = useOrders();
-  const { data: libraryData } = useLibrary();
+  const { data: libraryData } = useLibrary(true);
 
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
   const [submittingCancel, setSubmittingCancel] = useState(false);
   const [activePayOrderId, setActivePayOrderId] = useState<string | null>(null);
+  const { success: toastSuccess, error: toastError } = useToastStore();
 
   const handleCancelPending = async (orderId: string) => {
-    if (!window.confirm(isVi ? "Bạn có chắc chắn muốn hủy đơn hàng này?" : isZh ? "您确定要取消此订单吗？" : "Are you sure you want to cancel this order?")) {
+    const ok = await confirmAction({
+      title: isVi ? "Hủy đơn hàng" : isZh ? "取消订单" : "Cancel Order",
+      message: isVi ? "Bạn có chắc chắn muốn hủy đơn hàng này?" : isZh ? "您确定要取消此订单吗？" : "Are you sure you want to cancel this order?",
+      danger: true,
+    });
+    if (!ok) {
       return;
     }
     setSubmittingCancel(true);
     try {
       await api.post(`/orders/${orderId}/cancel`);
-      alert(isVi ? "Đã hủy đơn hàng thành công!" : isZh ? "订单已成功取消！" : "Order cancelled successfully!");
+      toastSuccess(isVi ? "Đã hủy đơn hàng thành công!" : isZh ? "订单已成功取消！" : "Order cancelled successfully!");
       refetch();
     } catch (e) {
       console.error(e);
-      alert(isVi ? "Hủy đơn hàng thất bại. Vui lòng thử lại!" : isZh ? "取消订单失败，请稍后重试！" : "Failed to cancel order. Please try again!");
+      toastError(isVi ? "Hủy đơn hàng thất bại. Vui lòng thử lại!" : isZh ? "取消订单失败，请稍后重试！" : "Failed to cancel order. Please try again!");
     } finally {
       setSubmittingCancel(false);
     }
@@ -58,10 +66,11 @@ export default function OrdersPage() {
     setResendingEmailId(orderId);
     try {
       await api.post(`/orders/${orderId}/resend`);
-      alert(isVi ? "Đã gửi lại email hóa đơn thành công!" : isZh ? "收据邮件已成功重新发送！" : "Receipt email resent successfully!");
-    } catch (e) {
+      toastSuccess(isVi ? "Đã gửi lại email hóa đơn thành công!" : isZh ? "收据邮件已成功重新发送！" : "Receipt email resent successfully!");
+    } catch (e: any) {
       console.error(e);
-      alert(isVi ? "Gửi lại hóa đơn thất bại. Vui lòng thử lại!" : isZh ? "重新发送收据失败，请稍后重试！" : "Failed to resend receipt. Please try again!");
+      const errMsg = e?.response?.data?.error?.message || e?.response?.data?.message;
+      toastError(errMsg || (isVi ? "Gửi lại hóa đơn thất bại. Vui lòng thử lại!" : isZh ? "重新发送收据失败，请稍后重试！" : "Failed to resend receipt. Please try again!"));
     } finally {
       setResendingEmailId(null);
     }
@@ -69,14 +78,17 @@ export default function OrdersPage() {
 
   const handleCancelRequest = async (orderId: string) => {
     if (!cancelReason.trim()) {
-      alert(isVi ? "Vui lòng nhập lý do hủy đơn!" : isZh ? "请输入取消/退款理由！" : "Please provide a reason for cancellation!");
+      toastError(isVi ? "Vui lòng nhập lý do hủy đơn!" : isZh ? "请输入取消/退款理由！" : "Please provide a reason for cancellation!");
       return;
     }
     setSubmittingCancel(true);
     try {
       await api.post(`/orders/${orderId}/cancel-request`, { reason: cancelReason });
       await refetch();
-      alert(
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("gv:refresh-notifications"));
+      }
+      toastSuccess(
         isVi
           ? "Đã gửi yêu cầu hủy đơn hàng & hoàn tiền thành công! Admin sẽ kiểm tra và hỗ trợ bạn."
           : isZh
@@ -87,8 +99,8 @@ export default function OrdersPage() {
       setCancelReason("");
     } catch (e: any) {
       console.error(e);
-      const errMsg = e?.response?.data?.error?.message || (isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : "Failed to submit request. Please try again!");
-      alert(errMsg);
+      const errMsg = e?.response?.data?.error?.message || (isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : isZh ? "提交请求失败，请稍后重试！" : "Failed to submit request. Please try again!");
+      toastError(errMsg);
     } finally {
       setSubmittingCancel(false);
     }
@@ -203,6 +215,12 @@ export default function OrdersPage() {
                   badge: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20"
                 };
               }
+              if (o.status === "Failed") {
+                return {
+                  label: isVi ? "Thanh Toán Thất Bại" : isZh ? "支付失败" : "Payment Failed",
+                  badge: "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                };
+              }
               return {
                 label: isVi ? "Đã Hủy" : isZh ? "已取消" : "Cancelled",
                 badge: "bg-rose-500/10 text-rose-400 border-rose-500/20"
@@ -217,25 +235,27 @@ export default function OrdersPage() {
             const maxAttempts = typeof o.maxCancellationAttempts === "number" ? o.maxCancellationAttempts : 3;
             const remainingAttempts = Math.max(0, maxAttempts - cancelRequests.length);
 
-            const isEligibleForRefund = (() => {
-              if (o.status === "Pending") return true;
-              if (o.status !== "Paid") return false;
-              if ((o.totalAmount ?? 0) <= 0) return false;
-              if (cancelRequests.length >= maxAttempts) return false;
+            const isEligibleForRefund = typeof o.isRefundEligible === "boolean"
+              ? o.isRefundEligible
+              : (() => {
+                  if (o.status === "Pending") return true;
+                  if (o.status !== "Paid") return false;
+                  if ((o.totalAmount ?? 0) <= 0) return false;
+                  if (cancelRequests.length >= maxAttempts) return false;
 
-              const paidAt = o.completedAt || o.createdAt;
-              const diffTime = Date.now() - new Date(paidAt).getTime();
-              const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
-              if (!isUnder14Days) return false;
+                  const paidAt = o.completedAt || o.createdAt;
+                  const diffTime = Date.now() - new Date(paidAt).getTime();
+                  const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
+                  if (!isUnder14Days) return false;
 
-              const hasDownloaded = o.items?.some((it: any) => {
-                const libGame = libraryData?.find((lg: any) => lg.gameId === it.gameId);
-                return libGame && libGame.lastDownloadAt !== null;
-              });
-              if (hasDownloaded) return false;
+                  const hasDownloaded = o.items?.some((it: any) => {
+                    const libGame = libraryData?.find((lg: any) => lg.gameId === it.gameId);
+                    return libGame && (libGame.lastDownloadAt !== null || Number(libGame.playTimeMinutes ?? 0) > 0);
+                  });
+                  if (hasDownloaded) return false;
 
-              return true;
-            })();
+                  return true;
+                })();
 
             return (
               <div
@@ -387,6 +407,28 @@ export default function OrdersPage() {
                           <span>{isVi ? "Hủy Đơn" : isZh ? "取消" : "Cancel"}</span>
                         </button>
                       </>
+                    )}
+
+                    {(o.status === "Expired" || o.status === "Failed") && o.items?.[0]?.gameSlug && (
+                      <Link
+                        href={`/${locale}/game/${o.items[0].gameSlug}`}
+                        className="btn-secondary text-xs flex items-center gap-1.5 py-1 px-3"
+                      >
+                        <ArrowRight className="size-3.5" />
+                        <span>{isVi ? "Đặt Mua Lại" : isZh ? "重新下单" : "Buy Again"}</span>
+                      </Link>
+                    )}
+
+                    {o.status === "Paid" && !isEligibleForRefund && (o.totalAmount ?? 0) > 0 && (
+                      <span className="text-[11px] text-zinc-500">
+                        {o.refundIneligibleReason === "REFUND_GAME_DOWNLOADED"
+                          ? (isVi ? "Không thể hoàn tiền (đã tải/chơi game)" : isZh ? "无法退款（已下载或游玩）" : "Refund unavailable (already downloaded/played)")
+                          : o.refundIneligibleReason === "REFUND_TIME_EXCEEDED"
+                            ? (isVi ? "Quá hạn hoàn tiền 14 ngày" : isZh ? "已超过 14 天退款期限" : "14-day refund window expired")
+                            : o.refundIneligibleReason === "CANCELLATION_LIMIT_EXCEEDED"
+                              ? (isVi ? "Đã đạt giới hạn 3 lần yêu cầu hoàn tiền" : isZh ? "已达 3 次退款申请上限" : "Refund request limit (3) reached")
+                              : null}
+                      </span>
                     )}
                   </div>
 

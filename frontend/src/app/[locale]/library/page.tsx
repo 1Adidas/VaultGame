@@ -8,6 +8,8 @@ import { useLocale } from "next-intl";
 import Link from "next/link";
 import { formatDate, formatDateTimeShort, resolveImageUrl } from "@/lib/utils";
 import { useAuthStore } from "@/lib/auth/store";
+import { useToastStore } from "@/lib/toast/store";
+import { confirmAction } from "@/lib/confirm/store";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -31,6 +33,7 @@ interface LibraryItem {
   isDistributionRevoked?: boolean;
   revokeReason?: string | null;
   canRemove?: boolean;
+  playTimeMinutes?: number;
 }
 
 export default function LibraryPage() {
@@ -48,6 +51,7 @@ export default function LibraryPage() {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [launcherTarget, setLauncherTarget] = useState<{ id: string; title: string } | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const { success: toastSuccess, error: toastError } = useToastStore();
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -95,7 +99,7 @@ export default function LibraryPage() {
         refetch(),
       ]);
     } catch (e: any) {
-      alert(e?.response?.data?.error?.message || (isVi ? "Không thể ẩn game." : "Failed to hide game."));
+      toastError(e?.response?.data?.error?.message || (isVi ? "Không thể ẩn game." : "Failed to hide game."));
     }
   };
 
@@ -108,7 +112,7 @@ export default function LibraryPage() {
         refetch(),
       ]);
     } catch (e: any) {
-      alert(e?.response?.data?.error?.message || (isVi ? "Không thể khôi phục game." : "Failed to restore game."));
+      toastError(e?.response?.data?.error?.message || (isVi ? "Không thể khôi phục game." : "Failed to restore game."));
     }
   };
 
@@ -120,7 +124,12 @@ export default function LibraryPage() {
         ? `确定要从您的游戏库中移除《${title}》吗？`
         : `Are you sure you want to remove "${title}" from your library?`;
 
-    if (!window.confirm(confirmMessage)) return;
+    const confirmed = await confirmAction({
+      title: isVi ? "Gỡ game khỏi thư viện" : isZh ? "移除游戏" : "Remove Game",
+      message: confirmMessage,
+      danger: true,
+    });
+    if (!confirmed) return;
 
     try {
       await api.delete(`/library/${gameId}`);
@@ -130,11 +139,11 @@ export default function LibraryPage() {
         queryClient.invalidateQueries({ queryKey: ["games"] }),
       ]);
       refetch();
-      alert(isVi ? "Đã gỡ game thành công." : isZh ? "已成功移除游戏。" : "Game removed successfully.");
+      toastSuccess(isVi ? "Đã gỡ game thành công." : isZh ? "已成功移除游戏。" : "Game removed successfully.");
     } catch (error: any) {
       console.error("Failed to remove from library", error);
       const msg = error?.response?.data?.error?.message;
-      alert(msg || (isVi ? "Có lỗi xảy ra khi gỡ game." : isZh ? "移除游戏时发生错误。" : "Failed to remove game."));
+      toastError(msg || (isVi ? "Có lỗi xảy ra khi gỡ game." : isZh ? "移除游戏时发生错误。" : "Failed to remove game."));
     }
   };
 
@@ -352,6 +361,14 @@ export default function LibraryPage() {
                       <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
                         v{g.version ?? "1.0.0"}
                       </span>
+                      {(g.playTimeMinutes ?? 0) > 0 && (
+                        <>
+                          <span className="text-zinc-600" aria-hidden="true">·</span>
+                          <span className="text-[11px] text-zinc-400 tabular-nums">
+                            {g.playTimeMinutes} {isVi ? "phút" : isZh ? "分钟" : "min"}
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     {(g.gameStatus === "Archived" || g.isHidden) && (

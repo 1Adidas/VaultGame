@@ -87,8 +87,11 @@ public class GameListItem : INotifyPropertyChanged
     {
         get
         {
-            if (IsDistributionRevoked) return "Đã thu hồi phân phối";
             if (IsDownloading) return string.IsNullOrEmpty(DownloadProgressText) ? "Đang tải xuống..." : DownloadProgressText;
+            if (IsDistributionRevoked)
+            {
+                return IsInstalled ? "✓ Đã cài (Ngừng bán mới)" : "Ngừng bán mới (Còn bản quyền)";
+            }
             if (IsInstalled) return GameStatus == "Archived" ? "✓ Đã cài (Ngừng kinh doanh)" : "✓ Đã cài đặt";
             return GameStatus == "Archived" ? "Ngừng kinh doanh (Chưa tải)" : "Chưa tải về";
         }

@@ -8,6 +8,7 @@ public record ForgotPasswordRequest(string Email);
 public record ResetPasswordRequest(string Token, string NewPassword);
 public record GoogleLoginRequest(string IdToken);
 public record VerifyResetCodeRequest(string Email, string Code);
+public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
 public record AuthResponse(
     string AccessToken,
@@ -17,7 +18,7 @@ public record AuthResponse(
 
 public record VerifyEmailRequest(string Email, string OtpCode);
 public record UserDto(Guid Id, string Email, string FullName, string? AvatarUrl, IReadOnlyList<string> Roles);
-public record UserProfileDto(Guid Id, string Email, string FullName, string? AvatarUrl, DateOnly? DateOfBirth, DateTime CreatedAt, IReadOnlyList<string> Roles, bool IsLibraryPublic, bool IsPurchaseHistoryPublic);
+public record UserProfileDto(Guid Id, string Email, string FullName, string? AvatarUrl, DateOnly? DateOfBirth, DateTime CreatedAt, IReadOnlyList<string> Roles, bool IsLibraryPublic, bool IsPurchaseHistoryPublic, bool HasPassword = true);
 public record PublicUserProfileDto(Guid Id, string FullName, string? AvatarUrl, DateTime CreatedAt, bool IsLibraryPublic, bool IsPurchaseHistoryPublic);
 public record UpdateProfileRequest(string FullName, DateOnly? DateOfBirth, string? AvatarUrl, bool IsLibraryPublic, bool IsPurchaseHistoryPublic);
 
@@ -134,7 +135,7 @@ public record OrderDto(
     IReadOnlyList<OrderItemDto> Items, string? CancelReason = null, string? AdminNote = null,
     DateTime? CompletedAt = null, string? RefundMethod = null, string? RefundReference = null,
     DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null,
-    int MaxCancellationAttempts = 3);
+    int MaxCancellationAttempts = 3, bool IsRefundEligible = true, string? RefundIneligibleReason = null);
 public record OrderItemDto(Guid GameId, string GameTitle, string GameSlug, string? GameCoverUrl, decimal UnitPrice, decimal LineTotal);
 
 public record PaymentDto(Guid Id, Guid OrderId, string Status, decimal Amount, string? QrImageUrl, string? QrContent, DateTime? ExpiresAt, string OrderCode);
@@ -143,9 +144,10 @@ public record PaymentStatusDto(Guid Id, string Status, DateTime? PaidAt);
 public record LibraryGameDto(
     Guid GameId, string Title, string Slug, string? CoverUrl, DateTime AcquiredAt, string? Version, DateTime? LastDownloadAt,
     bool IsHidden = false, string GameStatus = "Published", bool IsDistributionRevoked = false, string? RevokeReason = null,
-    bool CanRemove = false);
+    bool CanRemove = false, int PlayTimeMinutes = 0);
 public record DownloadLinkDto(string Url, DateTime ExpiresAt, string FileName, long FileSizeBytes, Guid? RequestId = null);
 public record DownloadStatusUpdateRequest(string Status);
+public record RecordPlayTimeRequest(int Seconds);
 public record LaunchAuthorizeDto(bool Authorized, string LaunchToken, DateTime ExpiresAt, Guid GameId);
 
 public record AiChatRequest(string Message, string Locale = "vi", Guid? SessionId = null);

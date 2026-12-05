@@ -14,7 +14,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace GameVault.Infrastructure.Services;
 
-public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService email, IConfiguration config, ICacheService cache) : IAuthService
+public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService email, IConfiguration config, ICacheService cache, ICurrentUserContext? currentUser = null) : IAuthService
 {
     private const int MaxVerificationAttempts = 5;
 
@@ -240,14 +240,38 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         if (!user.IsEmailVerified)
             throw new AppException("AUTH_EMAIL_NOT_VERIFIED", "Tài khoản chưa xác thực email. Vui lòng kiểm tra email hoặc gửi lại mã xác thực.", 403);
 
+        if (string.Equals(currentUser?.ClientType, "Launcher", StringComparison.OrdinalIgnoreCase) &&
+            user.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+        {
+            throw new AppException("AUTH_ADMIN_LAUNCHER_FORBIDDEN", "Tài khoản Quản trị viên (Admin) không được phép sử dụng trên Launcher.", 403);
+        }
+
         return await BuildAuthResponse(user, ct);
     }
 
     public async Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, CancellationToken ct = default)
     {
         var hash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(request.RefreshToken ?? string.Empty)));
+        var now = DateTime.UtcNow;
+
+        var session = await db.UserSessions
+            .Include(s => s.User).ThenInclude(u => u.UserRoles).ThenInclude(ur => ur.Role)
+            .FirstOrDefaultAsync(s => s.RefreshTokenHash == hash, ct);
+
+        if (session is not null)
+        {
+            if (!session.User.IsActive)
+                throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
+            if (!session.User.IsEmailVerified)
+                throw new AppException("AUTH_EMAIL_NOT_VERIFIED", "Tài khoản chưa xác thực email.", 403);
+            if (session.IsRevoked || session.ExpiresAt <= now)
+                throw new AppException("AUTH_INVALID_REFRESH", "Invalid or revoked refresh token", 401);
+
+            return await RotateSessionResponse(session.User, session, ct);
+        }
+
         var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
-            .FirstOrDefaultAsync(u => u.RefreshTokenHash == hash && u.RefreshTokenExpiresAt > DateTime.UtcNow, ct)
+            .FirstOrDefaultAsync(u => u.RefreshTokenHash == hash && u.RefreshTokenExpiresAt > now, ct)
             ?? throw new AppException("AUTH_INVALID_REFRESH", "Invalid refresh token", 401);
 
         if (!user.IsActive)
@@ -259,16 +283,100 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         return await BuildAuthResponse(user, ct);
     }
 
-    public async Task LogoutAsync(Guid userId, CancellationToken ct = default)
+    public async Task LogoutAsync(Guid userId, Guid? sessionId = null, CancellationToken ct = default)
     {
         var user = await db.Users.FindAsync([userId], ct);
         if (user is null) return;
+
+        if (sessionId.HasValue)
+        {
+            var session = await db.UserSessions.FirstOrDefaultAsync(s => s.Id == sessionId.Value && s.UserId == userId, ct);
+            if (session is not null)
+            {
+                session.IsRevoked = true;
+                session.LastUsedAt = DateTime.UtcNow;
+                if (string.Equals(user.RefreshTokenHash, session.RefreshTokenHash, StringComparison.Ordinal))
+                {
+                    user.RefreshTokenHash = null;
+                    user.RefreshTokenExpiresAt = null;
+                }
+                await db.SaveChangesAsync(ct);
+                cache.Set($"auth:session:{session.Id}", new AuthSessionCacheState(true, session.ExpiresAt), TimeSpan.FromMinutes(10));
+                return;
+            }
+        }
+
+        // Fallback for legacy tokens without sid: revoke all user sessions
         user.RefreshTokenHash = null;
         user.RefreshTokenExpiresAt = null;
         user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
+        var activeSessions = await db.UserSessions.Where(s => s.UserId == userId && !s.IsRevoked).ToListAsync(ct);
+        foreach (var s in activeSessions)
+        {
+            s.IsRevoked = true;
+            cache.Set($"auth:session:{s.Id}", new AuthSessionCacheState(true, s.ExpiresAt), TimeSpan.FromMinutes(10));
+        }
         await db.SaveChangesAsync(ct);
         cache.Remove($"auth:user:{user.Id}");
+    }
+
+    public async Task<AuthResponse> CreateHandoffSessionAsync(Guid userId, string clientType = "Launcher", CancellationToken ct = default)
+    {
+        var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
+            .FirstOrDefaultAsync(u => u.Id == userId, ct)
+            ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
+
+        if (!user.IsActive)
+            throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
+
+        if (!user.IsEmailVerified)
+            throw new AppException("AUTH_EMAIL_NOT_VERIFIED", "Tài khoản chưa xác thực email.", 403);
+
+        if (clientType.Equals("Launcher", StringComparison.OrdinalIgnoreCase) &&
+            user.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+        {
+            throw new AppException("AUTH_ADMIN_LAUNCHER_FORBIDDEN", "Tài khoản Quản trị viên (Admin) không được phép sử dụng trên Launcher.", 403);
+        }
+
+        return await BuildAuthResponse(user, ct, clientType);
+    }
+
+    public async Task<AuthResponse> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
+            throw new AppException("AUTH_WEAK_PASSWORD", "Mật khẩu mới phải có tối thiểu 6 ký tự. / New password must be at least 6 characters.", 400);
+
+        var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
+            .FirstOrDefaultAsync(u => u.Id == userId, ct)
+            ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
+
+        if (!user.IsActive)
+            throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
+
+        if (!string.IsNullOrWhiteSpace(user.PasswordHash))
+        {
+            if (string.IsNullOrWhiteSpace(request.CurrentPassword) || !BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+                throw new AppException("AUTH_INVALID_PASSWORD", "Mật khẩu hiện tại không chính xác. / Current password is incorrect.", 400);
+        }
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        user.RefreshTokenHash = null;
+        user.RefreshTokenExpiresAt = null;
+        user.TokenVersion++;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        var activeSessions = await db.UserSessions.Where(s => s.UserId == userId && !s.IsRevoked).ToListAsync(ct);
+        foreach (var s in activeSessions)
+        {
+            s.IsRevoked = true;
+            cache.Set($"auth:session:{s.Id}", new AuthSessionCacheState(true, s.ExpiresAt), TimeSpan.FromMinutes(10));
+        }
+
+        await db.SaveChangesAsync(ct);
+        cache.Remove($"auth:user:{user.Id}");
+
+        return await BuildAuthResponse(user, ct);
     }
 
     public async Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default)
@@ -288,12 +396,13 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
             code: resetToken,
             validityNote: "Mã có hiệu lực trong vòng 15 phút và tối đa 5 lần nhập sai.");
 
-        var (sent, _) = await email.TrySendAsync(user.Email, "GameVault - Mã xác nhận đặt lại mật khẩu", resetBody, ct);
+        var (sent, sendError) = await email.TrySendAsync(user.Email, "GameVault - Mã xác nhận đặt lại mật khẩu", resetBody, ct);
 
         if (!sent)
         {
             tokenEntity.IsUsed = true;
             await db.SaveChangesAsync(ct);
+            throw new AppException("EMAIL_SEND_FAILED", sendError ?? "Không thể gửi mã xác nhận đặt lại mật khẩu lúc này.", 502);
         }
     }
 
@@ -323,6 +432,12 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         user.RefreshTokenExpiresAt = null;
         user.TokenVersion++;
         user.UpdatedAt = DateTime.UtcNow;
+        var activeSessions = await db.UserSessions.Where(s => s.UserId == user.Id && !s.IsRevoked).ToListAsync(ct);
+        foreach (var s in activeSessions)
+        {
+            s.IsRevoked = true;
+            cache.Set($"auth:session:{s.Id}", new AuthSessionCacheState(true, s.ExpiresAt), TimeSpan.FromMinutes(10));
+        }
         await db.SaveChangesAsync(ct);
         cache.Remove($"auth:user:{user.Id}");
     }
@@ -337,15 +452,27 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
             .OrderByDescending(t => t.CreatedAt)
             .FirstOrDefaultAsync(ct);
 
-        if (token is null || token.ExpiresAt < DateTime.UtcNow || token.FailedAttempts >= token.MaxAttempts)
+        if (token is null || token.ExpiresAt < DateTime.UtcNow)
             return false;
+
+        if (token.FailedAttempts >= token.MaxAttempts)
+        {
+            token.IsUsed = true;
+            await db.SaveChangesAsync(ct);
+            throw new AppException("AUTH_OTP_ATTEMPTS_EXCEEDED", "Bạn đã nhập sai quá số lần quy định (5 lần). Vui lòng yêu cầu mã mới.", 429);
+        }
 
         var expectedHash = HashVerificationCode(normalizedEmail, AuthTokenPurpose.PasswordReset, cleanCode);
         if (string.Equals(token.CodeHash, expectedHash, StringComparison.Ordinal))
             return true;
 
         token.FailedAttempts++;
-        if (token.FailedAttempts >= token.MaxAttempts) token.IsUsed = true;
+        if (token.FailedAttempts >= token.MaxAttempts)
+        {
+            token.IsUsed = true;
+            await db.SaveChangesAsync(ct);
+            throw new AppException("AUTH_OTP_ATTEMPTS_EXCEEDED", "Bạn đã nhập sai quá số lần quy định (5 lần). Vui lòng yêu cầu mã mới.", 429);
+        }
         await db.SaveChangesAsync(ct);
         return false;
     }
@@ -427,26 +554,77 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
             {
                 user.UpdatedAt = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
+                cache.Remove($"auth:user:{user.Id}");
             }
         }
 
         return await BuildAuthResponse(user, ct);
     }
 
-    private async Task<AuthResponse> BuildAuthResponse(User user, CancellationToken ct)
+    private async Task<AuthResponse> BuildAuthResponse(User user, CancellationToken ct, string? explicitClientType = null)
     {
         var roles = user.UserRoles.Select(ur => ur.Role.Name).ToList();
         var dto = new UserDto(user.Id, user.Email, user.FullName, user.AvatarUrl, roles);
         var refresh = jwt.GenerateRefreshToken();
         var (hash, expires) = jwt.HashRefreshToken(refresh);
+        var clientType = !string.IsNullOrWhiteSpace(explicitClientType)
+            ? explicitClientType
+            : (currentUser?.ClientType ?? "Web");
+
+        var session = new UserSession
+        {
+            UserId = user.Id,
+            ClientType = clientType,
+            RefreshTokenHash = hash,
+            ExpiresAt = expires,
+            CreatedAt = DateTime.UtcNow,
+            LastUsedAt = DateTime.UtcNow
+        };
+        db.UserSessions.Add(session);
+
+        // Prune very old/expired sessions for this user to keep table tidy
+        var cutoff = DateTime.UtcNow.AddDays(-1);
+        var expiredSessions = await db.UserSessions
+            .Where(s => s.UserId == user.Id && (s.ExpiresAt < cutoff || s.IsRevoked))
+            .OrderByDescending(s => s.CreatedAt)
+            .Skip(5)
+            .ToListAsync(ct);
+        if (expiredSessions.Count > 0)
+            db.UserSessions.RemoveRange(expiredSessions);
+
         user.RefreshTokenHash = hash;
         user.RefreshTokenExpiresAt = expires;
         user.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        var access = jwt.GenerateAccessToken(dto, user.TokenVersion);
+        cache.Set($"auth:session:{session.Id}", new AuthSessionCacheState(false, session.ExpiresAt), TimeSpan.FromMinutes(5));
+
+        var access = jwt.GenerateAccessToken(dto, user.TokenVersion, session.Id);
         var accessExpiryMinutes = int.Parse(config["JWT:AccessTokenExpirationMinutes"] ?? "15");
         return new AuthResponse(access, refresh, DateTime.UtcNow.AddMinutes(accessExpiryMinutes), dto);
     }
+
+    private async Task<AuthResponse> RotateSessionResponse(User user, UserSession session, CancellationToken ct)
+    {
+        var roles = user.UserRoles.Select(ur => ur.Role.Name).ToList();
+        var dto = new UserDto(user.Id, user.Email, user.FullName, user.AvatarUrl, roles);
+        var refresh = jwt.GenerateRefreshToken();
+        var (hash, expires) = jwt.HashRefreshToken(refresh);
+
+        session.RefreshTokenHash = hash;
+        session.ExpiresAt = expires;
+        session.LastUsedAt = DateTime.UtcNow;
+        user.RefreshTokenHash = hash;
+        user.RefreshTokenExpiresAt = expires;
+        user.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        cache.Set($"auth:session:{session.Id}", new AuthSessionCacheState(false, session.ExpiresAt), TimeSpan.FromMinutes(5));
+
+        var access = jwt.GenerateAccessToken(dto, user.TokenVersion, session.Id);
+        var accessExpiryMinutes = int.Parse(config["JWT:AccessTokenExpirationMinutes"] ?? "15");
+        return new AuthResponse(access, refresh, DateTime.UtcNow.AddMinutes(accessExpiryMinutes), dto);
+    }
+
+    public record AuthSessionCacheState(bool IsRevoked, DateTime ExpiresAt);
 
     public async Task ResendVerificationEmailAsync(ResendVerificationRequest request, CancellationToken ct = default)
     {
@@ -455,8 +633,14 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         if (user is null)
             throw new AppException("AUTH_USER_NOT_FOUND", "Email not registered", 404);
 
+        if (!user.IsActive)
+            throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
+
         if (user.IsEmailVerified)
             throw new AppException("AUTH_ALREADY_VERIFIED", "Email của bạn đã được xác thực trước đó.", 400);
+
+        if (!IsRealEmailDomain(user.Email))
+            throw new AppException("AUTH_EMAIL_FAKE", "Địa chỉ email không tồn tại hoặc không hỗ trợ nhận thư.", 400);
 
         var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
         var tokenEntity = await IssueVerificationTokenAsync(user.Email, AuthTokenPurpose.EmailVerification, otpCode, TimeSpan.FromMinutes(10), ct);
@@ -499,6 +683,7 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         user.IsEmailVerified = true;
         user.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        cache.Remove($"auth:user:{user.Id}");
 
         return await BuildAuthResponse(user, ct);
     }

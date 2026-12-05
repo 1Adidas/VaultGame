@@ -33,6 +33,11 @@ Thumbs.db
 # Test
 coverage/
 TestResults/
+frontend/tests/e2e/
+frontend/playwright-report/
+frontend/test-results/
+backend/tests/GameVault.IntegrationTests/
+backend/tests/GameVault.LauncherE2E/
 
 # Misc
 *.db

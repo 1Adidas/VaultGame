@@ -103,7 +103,12 @@ api.interceptors.response.use(
       });
     }
 
-    if (error.response?.status === 403 && error.response?.data?.error?.code === "AUTH_INACTIVE" && !isAuthAttempt) {
+    const errorCode = error.response?.data?.error?.code;
+    if (
+      error.response?.status === 403 &&
+      (errorCode === "AUTH_INACTIVE" || errorCode === "AUTH_EMAIL_NOT_VERIFIED") &&
+      !isAuthAttempt
+    ) {
       setTokens(null, null);
       if (typeof window !== "undefined") {
         import("@/lib/auth/store").then(({ useAuthStore }) => {
@@ -113,39 +118,50 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (error.response?.status === 401 && refreshToken && !original?._retry && !isAuthAttempt) {
-      original._retry = true;
-      try {
-        if (!refreshPromise) {
-          refreshPromise = axios
-            .post(`${API_URL}/api/v1/auth/refresh`, { refreshToken })
-            .then(({ data }) => {
-              const newAccess = data?.data?.accessToken ?? null;
-              const newRefresh = data?.data?.refreshToken ?? null;
-              if (newAccess && newRefresh) {
-                setTokens(newAccess, newRefresh, rememberSession);
-                return newAccess as string;
-              }
-              setTokens(null, null);
-              return null;
-            })
-            .catch(() => {
-              setTokens(null, null);
-              return null;
-            })
-            .finally(() => {
-              refreshPromise = null;
-            });
-        }
+    if (error.response?.status === 401 && !isAuthAttempt) {
+      if (refreshToken && !original?._retry) {
+        original._retry = true;
+        try {
+          if (!refreshPromise) {
+            refreshPromise = axios
+              .post(`${API_URL}/api/v1/auth/refresh`, { refreshToken })
+              .then(({ data }) => {
+                const newAccess = data?.data?.accessToken ?? null;
+                const newRefresh = data?.data?.refreshToken ?? null;
+                if (newAccess && newRefresh) {
+                  setTokens(newAccess, newRefresh, rememberSession);
+                  return newAccess as string;
+                }
+                setTokens(null, null);
+                return null;
+              })
+              .catch(() => {
+                setTokens(null, null);
+                return null;
+              })
+              .finally(() => {
+                refreshPromise = null;
+              });
+          }
 
-        const nextToken = await refreshPromise;
-        if (nextToken) {
-          original.headers = original.headers ?? {};
-          original.headers.Authorization = `Bearer ${nextToken}`;
-          return api(original);
+          const nextToken = await refreshPromise;
+          if (nextToken) {
+            original.headers = original.headers ?? {};
+            original.headers.Authorization = `Bearer ${nextToken}`;
+            return api(original);
+          }
+        } catch {
+          setTokens(null, null);
         }
-      } catch {
+      }
+
+      if (accessToken || refreshToken || original?._retry) {
         setTokens(null, null);
+        if (typeof window !== "undefined") {
+          import("@/lib/auth/store").then(({ useAuthStore }) => {
+            useAuthStore.setState({ user: null, isHydrated: true });
+          }).catch(() => {});
+        }
       }
     }
     return Promise.reject(error);

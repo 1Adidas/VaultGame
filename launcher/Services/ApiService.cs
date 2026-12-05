@@ -338,6 +338,18 @@ public class ApiService
         throw new Exception(result?.Error?.Message ?? result?.Message ?? "Máy chủ từ chối cấp quyền khởi chạy trò chơi.");
     }
 
+    public async Task RecordPlayTimeAsync(Guid gameId, int seconds, CancellationToken ct = default)
+    {
+        try
+        {
+            var payload = new { seconds = Math.Max(0, seconds) };
+            var json = JsonSerializer.Serialize(payload, JsonOptions);
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await SendWithRetryAsync(() => _httpClient.PostAsync($"/api/v1/library/{gameId}/playtime", content, ct), ct);
+        }
+        catch { }
+    }
+
     public async Task RemoveFromLibraryAsync(Guid gameId, CancellationToken ct = default)
     {
         using var response = await SendWithRetryAsync(() => _httpClient.DeleteAsync($"/api/v1/library/{gameId}", ct), ct);

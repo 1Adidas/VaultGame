@@ -27,6 +27,7 @@ public class User
     public ICollection<UserGame> UserGames { get; set; } = [];
     public ICollection<AIChatHistory> AIChatHistories { get; set; } = [];
     public ICollection<Notification> Notifications { get; set; } = [];
+    public ICollection<UserSession> Sessions { get; set; } = [];
 }
 
 public class Role
@@ -420,5 +421,18 @@ public class AdminAuditLog
     public string? Details { get; set; }
     public string? IpAddress { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class UserSession
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public string ClientType { get; set; } = "Web";
+    public string RefreshTokenHash { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public bool IsRevoked { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime LastUsedAt { get; set; } = DateTime.UtcNow;
 }
 

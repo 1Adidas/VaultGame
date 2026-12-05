@@ -1,11 +1,24 @@
 using System;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 
 namespace SampleGame;
 
 class Program
 {
+    private static byte[] DecodeBase64Url(string input)
+    {
+        var normalized = input.Replace('-', '+').Replace('_', '/');
+        switch (normalized.Length % 4)
+        {
+            case 2: normalized += "=="; break;
+            case 3: normalized += "="; break;
+        }
+        return Convert.FromBase64String(normalized);
+    }
+
     private static bool ValidateLaunchTokenArg(string[]? args)
     {
         if (args == null || args.Length == 0) return false;
@@ -15,10 +28,36 @@ class Program
         var rawToken = tokenArg.Substring("--gv-launch-token=".Length).Trim();
         var parts = rawToken.Split('.');
         if (parts.Length != 4) return false;
-        if (!Guid.TryParse(parts[0], out _) || !Guid.TryParse(parts[1], out _)) return false;
+        if (!Guid.TryParse(parts[0], out _) || !Guid.TryParse(parts[1], out var tokenGameId)) return false;
         if (!long.TryParse(parts[2], out var expiryTicks)) return false;
 
-        return DateTime.UtcNow.Ticks <= expiryTicks && !string.IsNullOrWhiteSpace(parts[3]);
+        var gameIdArg = args.FirstOrDefault(a => a.StartsWith("--gv-game-id=", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(gameIdArg))
+        {
+            var rawGameId = gameIdArg.Substring("--gv-game-id=".Length).Trim();
+            if (!Guid.TryParse(rawGameId, out var argGameId) || argGameId != tokenGameId)
+                return false;
+        }
+
+        var nowTicks = DateTime.UtcNow.Ticks;
+        if (nowTicks > expiryTicks || expiryTicks > DateTime.UtcNow.AddMinutes(10).Ticks)
+            return false;
+
+        try
+        {
+            var providedSig = DecodeBase64Url(parts[3]);
+            var secret = Environment.GetEnvironmentVariable("GAMEVAULT_LAUNCH_SECRET")
+                         ?? "GameVault_2026_Super_Secret_Key_At_Least_32_Characters";
+            var payload = $"{parts[0]}.{parts[1]}.{parts[2]}";
+            using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
+            var expectedSig = hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
+            return providedSig.Length == expectedSig.Length
+                   && CryptographicOperations.FixedTimeEquals(providedSig, expectedSig);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     static void Main(string[] args)

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useMemo, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
-import { api } from "@/lib/api/client";
+import { api, setTokens } from "@/lib/api/client";
+import { useToastStore } from "@/lib/toast/store";
 import { useLocale } from "next-intl";
 import { formatDate, resolveImageUrl } from "@/lib/utils";
 
@@ -18,6 +19,7 @@ interface UserProfile {
   roles?: string[];
   isLibraryPublic: boolean;
   isPurchaseHistoryPublic: boolean;
+  hasPassword?: boolean;
 }
 
 interface LibraryGame {
@@ -73,6 +75,11 @@ function ProfileContent() {
   const [isPurchaseHistoryPublic, setIsPurchaseHistoryPublic] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
+  const { success: toastSuccess, error: toastError } = useToastStore();
 
   // Avatar states
   const [previewAvatar, setPreviewAvatar] = useState<string | null>(null);
@@ -184,7 +191,7 @@ function ProfileContent() {
 
       canvas.toBlob(async (blob) => {
         if (!blob) {
-          alert(isVi ? "Lỗi xử lý ảnh." : "Image processing error.");
+          toastError(isVi ? "Lỗi xử lý ảnh." : isZh ? "图像处理出错。" : "Image processing error.");
           setUploadingAvatar(false);
           return;
         }
@@ -200,23 +207,24 @@ function ProfileContent() {
           setPreviewAvatar(absoluteUrl);
           setProfile(prev => prev ? { ...prev, avatarUrl: absoluteUrl } : null);
           updateUser({ avatarUrl: absoluteUrl });
+          toastSuccess(isVi ? "Đã cập nhật ảnh đại diện!" : isZh ? "头像更新成功！" : "Avatar updated!");
         } catch (error) {
           console.error("Failed to upload avatar", error);
-          alert(isVi ? "Upload ảnh thất bại. Vui lòng thử lại." : "Failed to upload avatar. Please try again.");
+          toastError(isVi ? "Upload ảnh thất bại. Vui lòng thử lại." : isZh ? "头像上传失败，请稍后重试。" : "Failed to upload avatar. Please try again.");
         } finally {
           setUploadingAvatar(false);
         }
       }, "image/png");
     } catch (err) {
       console.error("Failed to load image for cropping", err);
-      alert(isVi ? "Lỗi tải ảnh để cắt." : "Error loading image to crop.");
+      toastError(isVi ? "Lỗi tải ảnh để cắt." : isZh ? "加载裁剪图像失败。" : "Error loading image to crop.");
       setUploadingAvatar(false);
     }
   };
 
   useEffect(() => {
     const token = typeof window !== "undefined" ? (localStorage.getItem("gv_access") || sessionStorage.getItem("gv_access")) : null;
-    if (!token && !user) {
+    if (!token && !user && isOwnProfile) {
       router.push(`/${locale}/login`);
       return;
     }
@@ -255,7 +263,7 @@ function ProfileContent() {
         }
       } catch (error: any) {
         console.error("Failed to fetch profile", error);
-        if (error?.response?.status === 401) {
+        if (error?.response?.status === 401 && isOwnProfile) {
           router.push(`/${locale}/login`);
         }
       } finally {
@@ -295,12 +303,59 @@ function ProfileContent() {
       setIsPurchaseHistoryPublic(updated.isPurchaseHistoryPublic);
       updateUser({ fullName, avatarUrl: updated.avatarUrl || undefined });
       setSaveSuccess(true);
+      toastSuccess(isVi ? "Đã lưu thay đổi thành công." : isZh ? "资料更新成功。" : "Profile updated successfully.");
       setTimeout(() => setSaveSuccess(false), 2500);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to update profile", error);
-      alert(isVi ? "Lưu thông tin thất bại. Vui lòng thử lại." : "Failed to save profile.");
+      toastError(error?.response?.data?.error?.message || (isVi ? "Lưu thông tin thất bại. Vui lòng thử lại." : isZh ? "保存失败，请重试。" : "Failed to save profile."));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      toastError(isVi ? "Mật khẩu mới phải có tối thiểu 6 ký tự." : isZh ? "新密码至少需要 6 个字符。" : "New password must be at least 6 characters.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      toastError(isVi ? "Mật khẩu xác nhận không khớp." : isZh ? "两次输入的新密码不一致。" : "Password confirmation does not match.");
+      return;
+    }
+    if (profile?.hasPassword !== false && !currentPassword) {
+      toastError(isVi ? "Vui lòng nhập mật khẩu hiện tại." : isZh ? "请输入当前密码。" : "Please enter your current password.");
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      const res = await api.put("/users/change-password", {
+        currentPassword,
+        newPassword,
+      });
+      const authData = res.data?.data;
+      if (authData?.accessToken && authData?.refreshToken) {
+        const remember = typeof window !== "undefined" ? localStorage.getItem("gv_remember") !== "false" : true;
+        setTokens(authData.accessToken, authData.refreshToken, remember);
+      }
+      setProfile((prev) => (prev ? { ...prev, hasPassword: true } : prev));
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      toastSuccess(
+        isVi
+          ? "Đổi mật khẩu thành công! Các phiên đăng nhập cũ đã được bảo mật."
+          : isZh
+            ? "密码修改成功！其他旧会话已自动失效。"
+            : "Password updated! Other old sessions have been signed out."
+      );
+    } catch (error: any) {
+      toastError(
+        error?.response?.data?.error?.message ||
+          (isVi ? "Đổi mật khẩu thất bại." : isZh ? "修改密码失败。" : "Failed to update password.")
+      );
+    } finally {
+      setChangingPassword(false);
     }
   };
 
@@ -737,9 +792,91 @@ function ProfileContent() {
                 onClick={() => setActiveTab("library")}
                 className="px-4 py-2 rounded-lg border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-400 hover:text-white transition"
               >
-                {isVi ? "Hủy" : "Cancel"}
+                {isVi ? "Hủy" : isZh ? "取消" : "Cancel"}
               </button>
             </div>
+
+            {/* Section 3: Security & Change Password */}
+            <form onSubmit={handleChangePassword} className="space-y-4 pt-6 border-t border-zinc-800">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  {isVi ? "Bảo mật & Mật khẩu" : isZh ? "账号安全与修改密码" : "Security & Password"}
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {profile.hasPassword === false
+                    ? (isVi
+                        ? "Tài khoản Google chưa có mật khẩu riêng. Bạn có thể thiết lập mật khẩu đăng nhập tại đây."
+                        : isZh
+                          ? "您的 Google 账号尚未设置独立密码，可在此处设置密码。"
+                          : "Google accounts have no password yet. You can set one here.")
+                    : (isVi
+                        ? "Thay đổi mật khẩu đăng nhập định kỳ để bảo vệ tài khoản và thư viện game."
+                        : isZh
+                          ? "定期更新登录密码以保护您的账号和游戏库安全。"
+                          : "Update your password to keep your account and game library secure.")}
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {profile.hasPassword !== false && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">
+                      {isVi ? "Mật khẩu hiện tại" : isZh ? "当前密码" : "Current Password"}
+                    </label>
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      autoComplete="current-password"
+                      className="w-full px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 text-xs text-zinc-100 focus:outline-none focus:border-zinc-600 transition"
+                    />
+                  </div>
+                )}
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">
+                      {isVi ? "Mật khẩu mới" : isZh ? "新密码" : "New Password"}
+                    </label>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={6}
+                      placeholder={isVi ? "Tối thiểu 6 ký tự" : isZh ? "至少 6 个字符" : "At least 6 characters"}
+                      className="w-full px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-600 transition"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">
+                      {isVi ? "Xác nhận mật khẩu mới" : isZh ? "确认新密码" : "Confirm New Password"}
+                    </label>
+                    <input
+                      type="password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={6}
+                      className="w-full px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 text-xs text-zinc-100 focus:outline-none focus:border-zinc-600 transition"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-1">
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  className="px-5 py-2 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 font-medium text-xs transition disabled:opacity-50"
+                >
+                  {changingPassword
+                    ? (isVi ? "Đang cập nhật..." : isZh ? "正在更新..." : "Updating...")
+                    : (isVi ? "Đổi mật khẩu" : isZh ? "修改密码" : "Update Password")}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 

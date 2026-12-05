@@ -129,18 +129,25 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
             {
                 return BadRequest(ApiResponse<object>.Fail("FILE_TOO_LARGE", "Dung lượng tệp vượt quá giới hạn tối đa là 3GB."));
             }
+            var normalizedType = (type ?? string.Empty).Trim().ToLowerInvariant();
+            string[] allowedTypes = ["image", "cover", "screenshot", "screenshots", "trailer", "installer", "demo"];
+            if (!allowedTypes.Contains(normalizedType))
+            {
+                return BadRequest(ApiResponse<object>.Fail("INVALID_UPLOAD_TYPE", "Loại tệp tải lên không hợp lệ."));
+            }
+
             var game = await db.Games.FindAsync([id], ct);
             if (game is null) return NotFound(ApiResponse<object>.Fail("GAME_NOT_FOUND", "Game not found"));
             string gameFolder = string.IsNullOrEmpty(game.Slug) ? id.ToString() : game.Slug;
 
             await using var stream = file.OpenReadStream();
-            bool isInstallerUpload = string.Equals(type, "installer", StringComparison.OrdinalIgnoreCase);
-            var (fileId, url) = await drive.UploadAsync(stream, file.FileName, file.ContentType ?? "application/octet-stream", $"games/{gameFolder}/{type}", ct, makePublic: !isInstallerUpload);
+            bool isInstallerUpload = normalizedType == "installer";
+            var (fileId, url) = await drive.UploadAsync(stream, file.FileName, file.ContentType ?? "application/octet-stream", $"games/{gameFolder}/{normalizedType}", ct, makePublic: !isInstallerUpload);
             
             string buildUrl = url;
             string buildPath = url;
 
-            switch (type.ToLowerInvariant())
+            switch (normalizedType)
             {
                 case "image":
                 case "cover":
@@ -381,15 +388,19 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
     public async Task<ActionResult<ApiResponse<object>>> DeleteInstaller(Guid id, CancellationToken ct)
     {
         var game = await db.Games.AsNoTracking().FirstOrDefaultAsync(g => g.Id == id, ct);
-        if (game != null && game.Status == GameVault.Domain.Enums.GameStatus.Published)
+        if (game != null)
         {
-            var hasOrdersOrOwners = await db.OrderItems.AnyAsync(oi => oi.GameId == id, ct)
+            var hasOrdersOrOwners = await db.OrderItems.AnyAsync(
+                    oi => oi.GameId == id
+                        && oi.Order.Status != GameVault.Domain.Enums.OrderStatus.Cancelled
+                        && oi.Order.Status != GameVault.Domain.Enums.OrderStatus.Refunded,
+                    ct)
                 || await db.UserGames.AnyAsync(ug => ug.GameId == id, ct);
             if (hasOrdersOrOwners)
             {
                 return BadRequest(ApiResponse<object>.Fail(
                     "INSTALLER_REQUIRED_FOR_ACTIVE_GAME",
-                    "Không thể xóa bộ cài đặt của game đang Published đã có người mua/sở hữu. Vui lòng tải lên bộ cài mới hoặc chuyển game sang Archived."));
+                    "Không thể xóa bộ cài đặt của game đã có người mua/sở hữu (kể cả ở trạng thái Archived). Vui lòng tải lên bộ cài mới để thay thế."));
             }
         }
 
@@ -936,8 +947,18 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
     }
 
     [HttpGet("orders")]
-    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminOrderDto>>>> GetOrders(CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<AdminOrderDto>>.Ok(await admin.GetAdminOrdersAsync(ct)));
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminOrderDto>>>> GetOrders(
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        [FromQuery] string? q = null,
+        [FromQuery] string? status = null,
+        CancellationToken ct = default)
+    {
+        var (items, total) = await admin.GetAdminOrdersPagedAsync(page, pageSize, q, status, ct);
+        var effectivePage = Math.Max(1, page ?? 1);
+        var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
+        return Ok(ApiResponse<IReadOnlyList<AdminOrderDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));
+    }
 
     [HttpPost("orders/{id:guid}/cancel")]
     public async Task<ActionResult<ApiResponse<object>>> CancelOrder(Guid id, [FromQuery] string? reason, CancellationToken ct)
@@ -983,8 +1004,17 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         => Ok(ApiResponse<IReadOnlyList<AdminAuditLogDto>>.Ok(await admin.GetAuditLogsAsync(limit, ct)));
 
     [HttpGet("users")]
-    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminUserDto>>>> GetUsers(CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<AdminUserDto>>.Ok(await admin.GetAdminUsersAsync(ct)));
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminUserDto>>>> GetUsers(
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        [FromQuery] string? q = null,
+        CancellationToken ct = default)
+    {
+        var (items, total) = await admin.GetAdminUsersPagedAsync(page, pageSize, q, ct);
+        var effectivePage = Math.Max(1, page ?? 1);
+        var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
+        return Ok(ApiResponse<IReadOnlyList<AdminUserDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));
+    }
 
     [HttpPost("users/{userId:guid}/toggle-active")]
     public async Task<ActionResult<ApiResponse<object>>> ToggleUserActive(Guid userId, CancellationToken ct)
@@ -1023,8 +1053,18 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         => Ok(ApiResponse<AdminAnalyticsDto>.Ok(await admin.GetAnalyticsAsync(range, startDate, endDate, ct)));
 
     [HttpGet("games")]
-    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminGameListDto>>>> GetGames(CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<AdminGameListDto>>.Ok(await admin.GetAdminGamesAsync(ct)));
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminGameListDto>>>> GetGames(
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        [FromQuery] string? q = null,
+        [FromQuery] string? status = null,
+        CancellationToken ct = default)
+    {
+        var (items, total) = await admin.GetAdminGamesPagedAsync(page, pageSize, q, status, ct);
+        var effectivePage = Math.Max(1, page ?? 1);
+        var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
+        return Ok(ApiResponse<IReadOnlyList<AdminGameListDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));
+    }
 
     private static string? ResolveDemoEntryHtml(string extractDir)
     {

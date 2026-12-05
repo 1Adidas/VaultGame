@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useTranslations, useLocale } from "next-intl";
 import { useAdminStats, useCategories } from "@/hooks/useGames";
 import { useAuthStore } from "@/lib/auth/store";
+import { useToastStore } from "@/lib/toast/store";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { formatPrice, formatDate, formatDateTime, formatAnalyticsTime, resolveImageUrl } from "@/lib/utils";
 import { Button, Card, Input } from "@/components/ui/button";
@@ -151,7 +152,7 @@ export default function AnalyticsTab() {
                   if (customStart && customEnd) {
                     setFilterDates({ startDate: customStart, endDate: customEnd });
                   } else {
-                    alert(locale === "vi" ? "Vui lòng chọn đầy đủ ngày bắt đầu và kết thúc!" : "Please select both start and end dates!");
+                    useToastStore.getState().error(locale === "vi" ? "Vui lòng chọn đầy đủ ngày bắt đầu và kết thúc!" : "Please select both start and end dates!");
                   }
                 }}
                 className="bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs px-3.5 py-1.5 h-auto rounded-lg transition"

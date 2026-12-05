@@ -276,13 +276,13 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                         ? "登录后可将游戏永久添加入库并同步云端存档。"
                         : "Sign in to keep games in your vault and track wishlist."}
                   </p>
-                  <Link
+                  <a
                     href={`${prefix}/login`}
                     onClick={onClose}
                     className="block text-center py-1.5 px-3 rounded-lg text-xs font-semibold text-white bg-white/10 hover:bg-white/20 transition"
                   >
                     {isVi ? "Đăng Nhập Ngay" : isZh ? "立即登录" : "Sign In"}
-                  </Link>
+                  </a>
                 </div>
               )}
             </div>

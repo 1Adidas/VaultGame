@@ -1,28 +1,21 @@
 "use client";
 
-import { useState, useEffect, useRef, Fragment } from "react";
-import Link from "next/link";
-import { useTranslations, useLocale } from "next-intl";
-import { useAdminStats, useCategories } from "@/hooks/useGames";
-import { useAuthStore } from "@/lib/auth/store";
-import { api, type ApiResponse } from "@/lib/api/client";
-import { formatPrice, formatDate, formatDateTime, resolveImageUrl } from "@/lib/utils";
-import { Button, Card, Input } from "@/components/ui/button";
-import { useQuery } from "@tanstack/react-query";
-import {
-  LayoutDashboard, Gamepad2, ShoppingBag, Users as UsersIcon,
-  DollarSign, HelpCircle, Upload, Trash2, Edit, CheckCircle2,
-  XCircle, ToggleLeft, ToggleRight, Info, PlusCircle, Save, ExternalLink,
-  Bot, AlertTriangle, BarChart3, TrendingUp, Clock, ArrowUpRight, Download, Settings,
-  Sparkles, Globe, Loader2, Languages, Image as ImageIcon, Film, HardDrive,
-  Package, CreditCard, Shield, RefreshCw
-} from "lucide-react";
+import { useState } from "react";
+import { useLocale } from "next-intl";
+import { useRouter } from "next/navigation";
+import { useAdminStats } from "@/hooks/useGames";
+import { useToastStore } from "@/lib/toast/store";
+import { api } from "@/lib/api/client";
+import { formatPrice, formatDateTime } from "@/lib/utils";
+import { Card } from "@/components/ui/button";
 
 export default function OverviewTab() {
   const locale = useLocale();
-  const { data: stats, isLoading, refetch: refetchStats } = useAdminStats();
+  const router = useRouter();
+  const { data: stats, isLoading } = useAdminStats();
   const [isMigrating, setIsMigrating] = useState(false);
   const [isSyncingFromDrive, setIsSyncingFromDrive] = useState(false);
+  const { success: toastSuccess, error: toastError, info: toastInfo } = useToastStore();
 
   const handleMigrateToDrive = async () => {
     setIsMigrating(true);
@@ -32,23 +25,24 @@ export default function OverviewTab() {
         const m = data.data.migrated;
         const total = (m.images || 0) + (m.videos || 0) + (m.files || 0) + (m.demos || 0) + (m.avatars || 0) + (m.aiAvatars || 0);
         if (total === 0) {
-          alert(
+          toastInfo(
             locale === "vi"
               ? "Không có tệp cục bộ nào cần đồng bộ lên Drive (hoặc tất cả đã ở trên Drive)."
               : "No local files needed migration to Drive."
           );
         } else {
-          alert(
+          toastSuccess(
             locale === "vi"
-              ? `Đồng bộ thành công ${total} tệp lên Drive!\n- Ảnh: ${m.images} tệp\n- Video: ${m.videos} tệp\n- Tệp cài đặt: ${m.files} tệp\n- WebGL Demo: ${m.demos} tệp\n- Avatar: ${m.avatars} tệp`
-              : `Sync successful! ${total} files migrated.\n- Images: ${m.images}\n- Videos: ${m.videos}\n- Installers: ${m.files}\n- WebGL Demos: ${m.demos}\n- Avatars: ${m.avatars}`
+              ? `Đồng bộ thành công ${total} tệp lên Drive (Ảnh: ${m.images}, Video: ${m.videos}, Cài đặt: ${m.files}, Demo: ${m.demos}, Avatar: ${m.avatars})`
+              : `Sync successful! ${total} files migrated (Images: ${m.images}, Videos: ${m.videos}, Installers: ${m.files}, Demos: ${m.demos}, Avatars: ${m.avatars})`,
+            6000
           );
         }
       }
     } catch (error: any) {
       console.error(error);
       const msg = error.response?.data?.error?.message || error.response?.data?.message || (locale === "vi" ? "Đồng bộ thất bại hoặc xảy ra lỗi kết nối." : "Sync failed or connection error.");
-      alert(msg);
+      toastError(msg);
     } finally {
       setIsMigrating(false);
     }
@@ -60,15 +54,16 @@ export default function OverviewTab() {
       const { data } = await api.post("/admin/sync-drive-to-local");
       if (data.success) {
         const s = data.data.synced;
-        alert(
+        toastSuccess(
           locale === "vi"
-            ? `Đồng bộ Drive → Local thành công!\n- Ảnh: ${s.images} tệp\n- Video: ${s.videos} tệp\n- Tệp cài đặt: ${s.files} tệp\n- Demo: ${s.demos} tệp\n- Avatar: ${s.avatars} tệp`
-            : `Drive → Local sync successful!\n- Images: ${s.images}\n- Videos: ${s.videos}\n- Installers: ${s.files}\n- Demos: ${s.demos}\n- Avatars: ${s.avatars}`
+            ? `Đồng bộ Drive → Local thành công (Ảnh: ${s.images}, Video: ${s.videos}, Cài đặt: ${s.files}, Demo: ${s.demos}, Avatar: ${s.avatars})`
+            : `Drive → Local sync successful (Images: ${s.images}, Videos: ${s.videos}, Installers: ${s.files}, Demos: ${s.demos}, Avatars: ${s.avatars})`,
+          6000
         );
       }
     } catch (error) {
       console.error(error);
-      alert(locale === "vi" ? "Đồng bộ thất bại hoặc xảy ra lỗi kết nối." : "Sync failed or connection error.");
+      toastError(locale === "vi" ? "Đồng bộ thất bại hoặc xảy ra lỗi kết nối." : "Sync failed or connection error.");
     } finally {
       setIsSyncingFromDrive(false);
     }
@@ -85,7 +80,12 @@ export default function OverviewTab() {
     { label: "Lượt Nhận Miễn Phí", value: s.totalFreeClaims ?? 0, color: "text-sky-400" },
     { label: "Đơn Hàng Hoàn Tất", value: s.totalOrders ?? 0, color: "text-green-400" },
     { label: "Lượt Tải Hợp Lệ", value: s.totalDownloads ?? 0, color: "text-teal-400" },
-    { label: "Chờ Đối Soát / Hoàn Tiền", value: `${pendingLate} trễ · ${pendingRefunds} hoàn`, color: pendingLate + pendingRefunds > 0 ? "text-amber-400" : "text-zinc-300" },
+    {
+      label: "Chờ Đối Soát / Hoàn Tiền",
+      value: `${pendingLate} trễ · ${pendingRefunds} hoàn`,
+      color: pendingLate + pendingRefunds > 0 ? "text-amber-400" : "text-zinc-300",
+      href: `/${locale}/admin?tab=orders&filter=${pendingRefunds > 0 ? "refund" : pendingLate > 0 ? "late" : "refund"}`,
+    },
     { label: "Người Dùng Đăng Ký", value: s.totalUsers ?? 0, color: "text-blue-400" },
     { label: "Lượt Chơi Thử WebGL", value: s.totalDemoPlays ?? 0, color: "text-pink-400" },
   ];
@@ -103,7 +103,13 @@ export default function OverviewTab() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((c, i) => (
-          <Card key={i} className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur flex flex-col justify-between h-32">
+          <Card
+            key={i}
+            onClick={c.href ? () => router.push(c.href!) : undefined}
+            className={`p-6 bg-zinc-900/40 border-white/5 backdrop-blur flex flex-col justify-between h-32 ${
+              c.href ? "cursor-pointer hover:border-amber-500/30 transition" : ""
+            }`}
+          >
             <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider">{c.label}</span>
             <span className={`text-2xl font-bold ${c.color} mt-2`}>{c.value}</span>
           </Card>

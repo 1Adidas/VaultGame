@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { useGames, useCategories, useTags } from "@/hooks/useGames";
 import { GameGrid } from "@/components/game/GameCard";
-import { Star, Search, ChevronRight, X, Check } from "lucide-react";
+import { Star, Search, ChevronLeft, ChevronRight, X, Check } from "lucide-react";
 import { useLocale } from "next-intl";
+import { computeTotalPages } from "@/lib/storeRules";
 
 export default function GamesPage() {
   const locale = useLocale();
@@ -32,6 +33,7 @@ export default function GamesPage() {
   const [hasDemo, setHasDemo] = useState<boolean | undefined>(initHasDemo ? true : undefined);
   const [discounted, setDiscounted] = useState<boolean | undefined>(initDiscounted ? true : undefined);
   const [sort, setSort] = useState(initSort);
+  const [page, setPage] = useState(1);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
 
   // Sync state reactively whenever URL searchParams change (e.g. clicking between WebGL Demo and Deals tabs)
@@ -56,11 +58,17 @@ export default function GamesPage() {
     setSort(sortParam);
     setQ(qParam);
     setSearch(qParam);
+    setPage(1);
   }, [searchParams]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, categoryId, selectedTag, minPrice, maxPrice, minRating, maxMinAge, hasDemo, discounted, sort]);
 
   const { data: categories } = useCategories();
   const { data: tags } = useTags();
 
+  const pageSize = 24;
   const { data, isLoading } = useGames({
     q: search,
     categoryId,
@@ -72,8 +80,12 @@ export default function GamesPage() {
     hasDemo,
     discounted,
     sort,
-    pageSize: 24
+    page,
+    pageSize
   });
+
+  const totalCount = data?.meta?.total ?? 0;
+  const totalPages = computeTotalPages(totalCount, pageSize);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,6 +104,7 @@ export default function GamesPage() {
     setHasDemo(undefined);
     setDiscounted(undefined);
     setSort("newest");
+    setPage(1);
   };
 
   const handlePricePreset = (preset: string) => {
@@ -457,7 +470,46 @@ export default function GamesPage() {
               </button>
             </div>
           ) : (
-            <GameGrid games={data.games} />
+            <>
+              <GameGrid games={data.games} />
+              {totalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#0E131E] px-6 py-4">
+                  <span className="text-xs text-zinc-400">
+                    {isVi
+                      ? `Trang ${page} / ${totalPages} (${totalCount} game)`
+                      : isZh
+                      ? `第 ${page} / ${totalPages} 页（共 ${totalCount} 款）`
+                      : `Page ${page} of ${totalPages} (${totalCount} games)`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => {
+                        setPage((p) => Math.max(1, p - 1));
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+                    >
+                      <ChevronLeft className="size-3.5" />
+                      <span>{isVi ? "Trước" : isZh ? "上一页" : "Prev"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages}
+                      onClick={() => {
+                        setPage((p) => Math.min(totalPages, p + 1));
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+                    >
+                      <span>{isVi ? "Sau" : isZh ? "下一页" : "Next"}</span>
+                      <ChevronRight className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
         </div>

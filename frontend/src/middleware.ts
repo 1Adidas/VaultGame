@@ -6,7 +6,8 @@ const intlMiddleware = createMiddleware({ locales, defaultLocale, localePrefix: 
 
 export default function middleware(request: NextRequest) {
   const response = intlMiddleware(request);
-  if (/^\/(vi|en|zh)\/game\/[^/]+/.test(request.nextUrl.pathname)) {
+  const isAuthPage = /^\/(vi|en|zh)\/(login|register)(?:\/|$)/.test(request.nextUrl.pathname);
+  if (!isAuthPage) {
     response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
     response.headers.set("Cross-Origin-Embedder-Policy", "credentialless");
   }

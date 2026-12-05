@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<Guid, CancellationTokenSource> _downloadingTasks = new();
     private readonly Dictionary<Guid, GameListItem> _downloadingItems = new();
     private readonly SemaphoreSlim _loadLibraryLock = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, Task> _pendingPlayTimeTasks = new();
 
     private readonly List<NotificationDto> _notifications = new();
     private readonly System.Windows.Threading.DispatcherTimer _notificationTimer;
@@ -103,6 +104,12 @@ public partial class MainWindow : Window
         _notificationTimer.Stop();
         CancelAllDownloads();
         _gameManagerService.StopAllRunningGamesAndRelock();
+
+        var pendingFlush = _pendingPlayTimeTasks.Values.ToArray();
+        if (pendingFlush.Length > 0)
+        {
+            try { Task.WhenAll(pendingFlush).Wait(TimeSpan.FromSeconds(2)); } catch { }
+        }
     }
 
     protected override void OnClosed(EventArgs e)
@@ -743,6 +750,7 @@ public partial class MainWindow : Window
 
         if (confirm)
         {
+            _gameManagerService.StopAllRunningGamesAndRelock();
             ClearSessionAndShowLogin();
         }
     }
@@ -869,8 +877,9 @@ public partial class MainWindow : Window
                     item.CoverUrl = CreateSafeCoverImage(g.CoverUrl);
                 }
 
-                // Check local installation state
-                if (_gameManagerService.IsGameInstalled(g.GameId, out var metadata))
+                // Check local installation state (scoped strictly to the logged-in user)
+                if (_gameManagerService.IsGameInstalled(g.GameId, out var metadata, _session.User?.Id) ||
+                    _gameManagerService.TryAdoptLegacyInstallation(g.GameId, g.Slug, g.Title, g.LastDownloadAt, _session.User?.Id, out metadata))
                 {
                     item.IsInstalled = true;
                     item.InstalledMetadata = metadata;
@@ -1003,15 +1012,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (game.IsDistributionRevoked)
-        {
-            DarkMessageBoxWindow.ShowError(this,
-                $"Trò chơi '{game.Title}' đã bị thu hồi quyền phân phối nên không thể khởi chạy." +
-                (string.IsNullOrWhiteSpace(game.RevokeReason) ? "" : $"\nLý do: {game.RevokeReason}"),
-                "Ngừng phân phối");
-            return;
-        }
-
         btn.IsEnabled = false;
         try
         {
@@ -1022,7 +1022,20 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _gameManagerService.LaunchGame(game.InstalledMetadata, game.Title, launchAuth.LaunchToken);
+            _gameManagerService.LaunchGame(
+                game.InstalledMetadata,
+                game.Title,
+                launchAuth.LaunchToken,
+                onGameExited: (gid, elapsedSeconds) =>
+                {
+                    if (elapsedSeconds > 0)
+                    {
+                        var taskId = Guid.NewGuid();
+                        var uploadTask = Task.Run(() => _apiService.RecordPlayTimeAsync(gid, elapsedSeconds))
+                            .ContinueWith(_ => _pendingPlayTimeTasks.TryRemove(taskId, out Task? _), TaskScheduler.Default);
+                        _pendingPlayTimeTasks[taskId] = uploadTask;
+                    }
+                });
         }
         catch (AccountLockedException ex)
         {
@@ -1058,14 +1071,6 @@ public partial class MainWindow : Window
     {
         if (game.IsDownloading || _downloadingTasks.ContainsKey(game.GameId))
         {
-            return;
-        }
-
-        if (game.IsDistributionRevoked)
-        {
-            DarkMessageBoxWindow.ShowError(this,
-                $"Trò chơi '{game.Title}' đã bị thu hồi quyền phân phối nên không thể tải xuống.",
-                "Ngừng phân phối");
             return;
         }
 
@@ -1145,10 +1150,11 @@ public partial class MainWindow : Window
                 chosenInstallFolder,
                 progress,
                 cts.Token,
-                _apiService.CurrentAccessToken
+                _apiService.CurrentAccessToken,
+                _session.User?.Id
             );
 
-            if (_gameManagerService.IsGameInstalled(game.GameId, out var metadata))
+            if (_gameManagerService.IsGameInstalled(game.GameId, out var metadata, _session.User?.Id))
             {
                 game.IsInstalled = true;
                 game.InstalledMetadata = metadata;
@@ -1328,7 +1334,7 @@ public partial class MainWindow : Window
 
         if (confirm)
         {
-            _gameManagerService.UninstallGame(game.GameId);
+            _gameManagerService.UninstallGame(game.GameId, _session.User?.Id);
             game.IsInstalled = false;
             game.InstalledMetadata = null;
             ApplyCurrentFilters();
@@ -1358,7 +1364,7 @@ public partial class MainWindow : Window
             {
                 if (game.IsInstalled)
                 {
-                    _gameManagerService.UninstallGame(game.GameId);
+                    _gameManagerService.UninstallGame(game.GameId, _session.User?.Id);
                 }
 
                 await _apiService.RemoveFromLibraryAsync(game.GameId);
@@ -1430,6 +1436,23 @@ public partial class MainWindow : Window
             Process.Start(new ProcessStartInfo
             {
                 FileName = registerUrl,
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            BtnVisitWebsite_Click(sender, e);
+        }
+    }
+
+    private void BtnForgotPasswordWeb_Click(object sender, RoutedEventArgs e)
+    {
+        var forgotUrl = $"{_session.WebUrl.TrimEnd('/')}/vi/login?forgot=1";
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = forgotUrl,
                 UseShellExecute = true
             });
         }

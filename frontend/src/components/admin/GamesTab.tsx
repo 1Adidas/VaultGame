@@ -6,9 +6,12 @@ import { useTranslations, useLocale } from "next-intl";
 import { useAdminStats, useCategories } from "@/hooks/useGames";
 import { useAuthStore } from "@/lib/auth/store";
 import { api, type ApiResponse } from "@/lib/api/client";
+import { useToastStore } from "@/lib/toast/store";
+import { confirmAction } from "@/lib/confirm/store";
 import { formatPrice, formatDate, formatDateTime, resolveImageUrl } from "@/lib/utils";
 import { Button, Card, Input } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
+import { normalizeDiscountPrice } from "@/lib/storeRules";
 import {
   LayoutDashboard, Gamepad2, ShoppingBag, Users as UsersIcon,
   DollarSign, HelpCircle, Upload, Trash2, Edit, CheckCircle2,
@@ -23,13 +26,19 @@ import { generateSlug } from "./adminUtils";
 export default function GamesTab() {
   const locale = useLocale();
   const { data: categories } = useCategories();
+  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const pageSize = 20;
 
   // Queries
-  const { data: gamesList, refetch: refetchGames } = useQuery({
-    queryKey: ["admin-games-list"],
+  const { data: gamesResponse, refetch: refetchGames } = useQuery({
+    queryKey: ["admin-games-list", page, searchQuery],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/games");
-      return data.data;
+      const { data } = await api.get<ApiResponse<any[]>>("/admin/games", {
+        params: { page, pageSize, q: searchQuery || undefined },
+      });
+      return { items: data.data ?? [], meta: data.meta };
     }
   });
 
@@ -195,7 +204,7 @@ export default function GamesTab() {
         .map((t: any) => t.id);
       setSelectedTagIds(currentTagIds);
     }).catch(() => {
-      alert("Failed to load game details. Try again.");
+      useToastStore.getState().error("Failed to load game details. Try again.");
     });
   };
 
@@ -265,19 +274,19 @@ export default function GamesTab() {
       titleEn: curTitleEn || null, descriptionEn: curDescEn || null, shortDescriptionEn: curShortEn || null,
       titleZh: curTitleZh || null, descriptionZh: curDescZh || null, shortDescriptionZh: curShortZh || null,
       categoryIds: selectedCategoryIds, developer, publisher: publisher || null,
-      releaseDate: releaseDate || null, price, discountPrice: discountPrice || null,
+      releaseDate: releaseDate || null, price, discountPrice: normalizeDiscountPrice(discountPrice),
       minAge, isFeatured, status: status || "Draft", systemRequirements: reqJson, tagIds: selectedTagIds
     };
 
     const MAX_GAME_FILE_SIZE = 3 * 1024 * 1024 * 1024; // 3GB
     if (newGameAssets.installer && newGameAssets.installer.size > MAX_GAME_FILE_SIZE) {
-      alert(locale === "vi" 
+      useToastStore.getState().error(locale === "vi" 
         ? `Tệp cài đặt game "${newGameAssets.installer.name}" vượt quá dung lượng tối đa cho phép là 3GB!` 
         : `Game installer "${newGameAssets.installer.name}" exceeds 3GB limit!`);
       return;
     }
     if (newGameAssets.demo && newGameAssets.demo.size > MAX_GAME_FILE_SIZE) {
-      alert(locale === "vi" 
+      useToastStore.getState().error(locale === "vi" 
         ? `Tệp demo WebGL "${newGameAssets.demo.name}" vượt quá dung lượng tối đa cho phép là 3GB!` 
         : `WebGL demo "${newGameAssets.demo.name}" exceeds 3GB limit!`);
       return;
@@ -337,7 +346,7 @@ export default function GamesTab() {
         }
       }
 
-      alert(isCreating ? "Đã tạo trò chơi và tải lên tài nguyên thành công!" : "Đã lưu thông tin trò chơi và tài nguyên thành công!");
+      useToastStore.getState().success(isCreating ? "Đã tạo trò chơi và tải lên tài nguyên thành công!" : "Đã lưu thông tin trò chơi và tài nguyên thành công!");
       setIsCreating(false);
       setEditingGame(null);
       setNewGameAssets({ cover: null, screenshots: [], trailer: null, demo: null, installer: null });
@@ -345,7 +354,7 @@ export default function GamesTab() {
     } catch (error: any) {
       console.error(error);
       const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Lỗi khi lưu trò chơi. Vui lòng đảm bảo Game Slug là duy nhất.";
-      alert(`Lỗi: ${msg}`);
+      useToastStore.getState().error(`Lỗi: ${msg}`);
     } finally {
       setIsSubmittingGame(false);
       setSubmittingProgress("");
@@ -373,7 +382,7 @@ export default function GamesTab() {
 
     if (!srcDesc.trim() && !srcShort.trim()) {
       if (!silent) {
-        alert("Vui lòng nhập mô tả ngắn hoặc mô tả chi tiết trước khi dịch tự động!");
+        useToastStore.getState().error("Vui lòng nhập mô tả ngắn hoặc mô tả chi tiết trước khi dịch tự động!");
       }
       return;
     }
@@ -419,13 +428,13 @@ export default function GamesTab() {
         }
 
         if (!silent) {
-          alert("Đã dịch tự động mô tả game thành công sang các ngôn ngữ còn lại!");
+          useToastStore.getState().success("Đã dịch tự động mô tả game thành công sang các ngôn ngữ còn lại!");
         }
       }
     } catch (err: any) {
       console.error("Auto-translate error:", err);
       if (!silent) {
-        alert(`Lỗi dịch tự động: ${err?.response?.data?.error?.message || err?.response?.data?.message || err?.message || "Không thể kết nối dịch vụ AI"}`);
+        useToastStore.getState().error(`Lỗi dịch tự động: ${err?.response?.data?.error?.message || err?.response?.data?.message || err?.message || "Không thể kết nối dịch vụ AI"}`);
       }
     } finally {
       setIsTranslating(false);
@@ -439,12 +448,17 @@ export default function GamesTab() {
       ? `您确定要从系统中彻底删除游戏 "${gameTitle || id}" 吗？所有关联数据将被永久删除。`
       : `Are you sure you want to permanently delete "${gameTitle || id}" from the system? All associated data will be removed.`;
 
-    if (!window.confirm(confirmMsg)) return;
+    const confirmed = await confirmAction({
+      title: locale === "vi" ? "Xóa trò chơi vĩnh viễn" : locale === "zh" ? "彻底删除游戏" : "Delete Game Permanently",
+      message: confirmMsg,
+      danger: true,
+    });
+    if (!confirmed) return;
 
     try {
       await api.delete(`/admin/games/${id}`);
       refetchGames();
-      alert(
+      useToastStore.getState().success(
         locale === "vi"
           ? "Đã xóa trò chơi thành công!"
           : locale === "zh"
@@ -454,7 +468,7 @@ export default function GamesTab() {
     } catch (error: any) {
       console.error("Delete game error:", error);
       const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Unknown error";
-      alert(
+      useToastStore.getState().error(
         locale === "vi"
           ? `Lỗi khi xóa trò chơi: ${errMsg}`
           : locale === "zh"
@@ -468,7 +482,7 @@ export default function GamesTab() {
     if (!revokingGame) return;
     const nextRevoke = !revokingGame.isRevoked;
     if (nextRevoke && !revokeReason.trim()) {
-      alert(locale === "vi" ? "Vui lòng nhập lý do thu hồi phân phối." : "Please provide a reason for revoking distribution.");
+      useToastStore.getState().error(locale === "vi" ? "Vui lòng nhập lý do thu hồi phân phối." : "Please provide a reason for revoking distribution.");
       return;
     }
     setSubmittingRevoke(true);
@@ -480,7 +494,7 @@ export default function GamesTab() {
       refetchGames();
       setRevokingGame(null);
       setRevokeReason("");
-      alert(
+      useToastStore.getState().success(
         nextRevoke
           ? (locale === "vi" ? "Đã thu hồi quyền phân phối trò chơi." : "Game distribution revoked.")
           : (locale === "vi" ? "Đã khôi phục quyền phân phối trò chơi." : "Game distribution restored.")
@@ -488,7 +502,7 @@ export default function GamesTab() {
     } catch (error: any) {
       console.error("Toggle revoke error:", error);
       const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Unknown error";
-      alert(errMsg);
+      useToastStore.getState().error(errMsg);
     } finally {
       setSubmittingRevoke(false);
     }
@@ -497,13 +511,13 @@ export default function GamesTab() {
   const handleUploadSingleAsset = async (type: "image" | "trailer" | "demo" | "installer") => {
     const file = assetFiles[type];
     if (!file || !selectedGameForUpload) {
-      alert(locale === "vi" ? "Vui lòng chọn tệp trước khi bấm Tải lên!" : "Please select a file to upload first!");
+      useToastStore.getState().error(locale === "vi" ? "Vui lòng chọn tệp trước khi bấm Tải lên!" : "Please select a file to upload first!");
       return;
     }
 
     const MAX_GAME_FILE_SIZE = 3 * 1024 * 1024 * 1024; // 3GB
     if (file.size > MAX_GAME_FILE_SIZE) {
-      alert(locale === "vi" 
+      useToastStore.getState().error(locale === "vi" 
         ? `Tệp "${file.name}" vượt quá dung lượng tối đa cho phép là 3GB!` 
         : `File "${file.name}" exceeds the 3GB limit!`);
       return;
@@ -516,7 +530,7 @@ export default function GamesTab() {
 
     try {
       const res = await api.post(`/admin/games/${selectedGameForUpload.id}/upload`, form);
-      alert(locale === "vi" ? "Tải lên tài nguyên thành công!" : "Asset uploaded successfully!");
+      useToastStore.getState().success(locale === "vi" ? "Tải lên tài nguyên thành công!" : "Asset uploaded successfully!");
       
       // Clear file for this type
       setAssetFiles(prev => ({ ...prev, [type]: null }));
@@ -542,7 +556,7 @@ export default function GamesTab() {
     } catch (error: any) {
       console.error("Upload asset error:", error);
       const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Lỗi tải tệp lên";
-      alert(locale === "vi" ? `Lỗi tải lên tài nguyên: ${msg}` : `Error uploading asset: ${msg}`);
+      useToastStore.getState().error(locale === "vi" ? `Lỗi tải lên tài nguyên: ${msg}` : `Error uploading asset: ${msg}`);
     } finally {
       setUploadingType(null);
     }
@@ -550,7 +564,7 @@ export default function GamesTab() {
 
   const handleUploadScreenshots = async () => {
     if (!assetFiles.screenshots || assetFiles.screenshots.length === 0 || !selectedGameForUpload) {
-      alert(locale === "vi" ? "Vui lòng chọn ít nhất một ảnh gameplay!" : "Please select at least one gameplay screenshot!");
+      useToastStore.getState().error(locale === "vi" ? "Vui lòng chọn ít nhất một ảnh gameplay!" : "Please select at least one gameplay screenshot!");
       return;
     }
 
@@ -563,7 +577,7 @@ export default function GamesTab() {
         form.append("type", "screenshot");
         await api.post(`/admin/games/${selectedGameForUpload.id}/upload`, form);
       }
-      alert(locale === "vi" ? `Đã tải lên thành công ${assetFiles.screenshots.length} ảnh gameplay!` : `Successfully uploaded ${assetFiles.screenshots.length} screenshots!`);
+      useToastStore.getState().success(locale === "vi" ? `Đã tải lên thành công ${assetFiles.screenshots.length} ảnh gameplay!` : `Successfully uploaded ${assetFiles.screenshots.length} screenshots!`);
       setAssetFiles(prev => ({ ...prev, screenshots: [] }));
 
       // Reload screenshots list for modal
@@ -582,7 +596,7 @@ export default function GamesTab() {
     } catch (error: any) {
       console.error("Upload screenshots error:", error);
       const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Lỗi tải ảnh";
-      alert(locale === "vi" ? `Lỗi tải lên ảnh gameplay: ${msg}` : `Error uploading screenshots: ${msg}`);
+      useToastStore.getState().error(locale === "vi" ? `Lỗi tải lên ảnh gameplay: ${msg}` : `Error uploading screenshots: ${msg}`);
     } finally {
       setUploadingType(null);
     }
@@ -601,7 +615,12 @@ export default function GamesTab() {
       ? `Bạn có chắc chắn muốn gỡ bỏ hoàn toàn ${assetNames[assetType] || assetType} khỏi hệ thống và Google Drive?`
       : `Are you sure you want to completely remove ${assetNames[assetType] || assetType} from the system and Google Drive?`;
 
-    if (!window.confirm(confirmMsg)) return;
+    const confirmed = await confirmAction({
+      title: locale === "vi" ? "Gỡ bỏ tài nguyên" : "Remove Asset",
+      message: confirmMsg,
+      danger: true,
+    });
+    if (!confirmed) return;
 
     try {
       if (assetType === "screenshot" && extraId) {
@@ -609,7 +628,7 @@ export default function GamesTab() {
       } else {
         await api.delete(`/admin/games/${gameId}/${assetType}`);
       }
-      alert(locale === "vi" ? "Gỡ bỏ thành công khỏi máy và Google Drive!" : "Asset removed successfully from server & Drive!");
+      useToastStore.getState().success(locale === "vi" ? "Gỡ bỏ thành công khỏi máy và Google Drive!" : "Asset removed successfully from server & Drive!");
       
       // Update editingGame if open
       setEditingGame((prev: any) => {
@@ -652,7 +671,7 @@ export default function GamesTab() {
       refetchGames();
     } catch (error) {
       console.error(error);
-      alert(locale === "vi" ? "Không thể gỡ bỏ tệp." : "Failed to remove asset.");
+      useToastStore.getState().error(locale === "vi" ? "Không thể gỡ bỏ tệp." : "Failed to remove asset.");
     }
   };
 
@@ -668,7 +687,9 @@ export default function GamesTab() {
     );
   };
 
-  const games = gamesList ?? [];
+  const games = gamesResponse?.items ?? [];
+  const totalGames = gamesResponse?.meta?.total ?? games.length;
+  const totalPages = Math.max(1, Math.ceil(totalGames / pageSize));
 
   return (
     <div className="space-y-8">
@@ -1946,6 +1967,29 @@ export default function GamesTab() {
       {/* Games Table List */}
       {!isCreating && !editingGame && !selectedGameForUpload && (
         <Card className="p-4 sm:p-6 bg-zinc-900/40 border-white/5 backdrop-blur">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setPage(1);
+                setSearchQuery(searchInput.trim());
+              }}
+              className="flex items-center gap-2"
+            >
+              <Input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={locale === "vi" ? "Tìm tên hoặc slug game..." : locale === "zh" ? "搜索游戏名或 Slug..." : "Search title or slug..."}
+                className="w-60 bg-zinc-950/70 border-white/10 text-xs text-white"
+              />
+              <Button type="submit" size="sm" className="bg-violet-600 hover:bg-violet-500 text-white text-xs">
+                {locale === "vi" ? "Tìm" : locale === "zh" ? "搜索" : "Search"}
+              </Button>
+            </form>
+            <span className="text-xs text-zinc-400">
+              {locale === "vi" ? `Tổng: ${totalGames} trò chơi` : locale === "zh" ? `共 ${totalGames} 款游戏` : `Total: ${totalGames} games`}
+            </span>
+          </div>
           <div className="w-full overflow-x-auto scrollbar-thin pb-2">
             <table className="w-full min-w-[1020px] text-left text-sm text-zinc-400">
               <thead>
@@ -2008,7 +2052,7 @@ export default function GamesTab() {
                             await api.patch(`/admin/games/${g.id}/status`, { status: newStatus });
                             refetchGames();
                           } catch (err: any) {
-                            alert("Lỗi khi cập nhật trạng thái: " + (err?.response?.data?.error?.message || err?.response?.data?.message || err?.message));
+                            useToastStore.getState().error("Lỗi khi cập nhật trạng thái: " + (err?.response?.data?.error?.message || err?.response?.data?.message || err?.message));
                           }
                         }}
                         className={`text-xs font-medium px-3 py-1 rounded-full border outline-none cursor-pointer transition appearance-none text-center ${
@@ -2112,6 +2156,33 @@ export default function GamesTab() {
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <div className="mt-4 pt-4 border-t border-white/5 flex items-center justify-between text-xs text-zinc-400">
+              <span>
+                {locale === "vi" ? `Trang ${page}/${totalPages}` : locale === "zh" ? `第 ${page}/${totalPages} 页` : `Page ${page}/${totalPages}`}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="border-white/10 text-zinc-300 text-xs"
+                >
+                  {locale === "vi" ? "Trước" : locale === "zh" ? "上一页" : "Prev"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="border-white/10 text-zinc-300 text-xs"
+                >
+                  {locale === "vi" ? "Sau" : locale === "zh" ? "下一页" : "Next"}
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
       )}
 

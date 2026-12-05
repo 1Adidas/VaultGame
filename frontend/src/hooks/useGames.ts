@@ -75,6 +75,8 @@ export function useLibrary(includeHidden = false) {
     enabled: !!user,
     staleTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 8000,
   });
 }
 
@@ -88,6 +90,8 @@ export function useWishlist() {
       return data.data;
     },
     enabled: !!user,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 
@@ -103,6 +107,8 @@ export function useOrders() {
     enabled: !!user,
     staleTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: 15000,
   });
 }
 
@@ -113,6 +119,9 @@ export function useAdminStats() {
       const { data } = await api.get<ApiResponse<Record<string, unknown>>>("/admin/dashboard/stats");
       return data.data;
     },
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 15000,
   });
 }
 

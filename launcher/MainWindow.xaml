@@ -115,7 +115,16 @@
                         <TextBox x:Name="txtLoginEmail" Margin="0,0,0,16" Padding="14,10" />
 
                         <!-- Password Input -->
-                        <TextBlock Text="Mật khẩu" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Mật khẩu" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Click="BtnForgotPasswordWeb_Click" Background="Transparent" BorderThickness="0" Padding="4,0" Cursor="Hand" ToolTip="Khôi phục mật khẩu trên Website">
+                                <TextBlock Text="Quên mật khẩu?" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8" />
+                            </Button>
+                        </Grid>
                         <PasswordBox x:Name="txtLoginPassword" Margin="0,0,0,18" Padding="14,10" KeyDown="TxtLoginPassword_KeyDown" />
 
                         <!-- Hidden Internal Config -->
@@ -412,11 +421,12 @@
                                                         <Image Source="{Binding CoverUrl}" Stretch="UniformToFill" />
 
                                                         <!-- Dark Vignette Gradient at Bottom -->
-                                                        <Rectangle VerticalAlignment="Bottom" Height="80">
+                                                        <Rectangle VerticalAlignment="Bottom" Height="96">
                                                             <Rectangle.Fill>
                                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                                                     <GradientStop Color="Transparent" Offset="0" />
-                                                                    <GradientStop Color="#F0090D17" Offset="1" />
+                                                                    <GradientStop Color="#B8090D17" Offset="0.55" />
+                                                                    <GradientStop Color="#FA090D17" Offset="1" />
                                                                 </LinearGradientBrush>
                                                             </Rectangle.Fill>
                                                         </Rectangle>
@@ -430,7 +440,7 @@
                                                         <Border VerticalAlignment="Bottom" Padding="10,8">
                                                             <StackPanel>
                                                                 <TextBlock Text="{Binding Title}" FontWeight="Black" FontSize="13" Foreground="White" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{Binding Version, StringFormat='Phiên bản: v{0}'}" FontSize="10" Foreground="#64748B" Margin="0,2,0,0" />
+                                                                <TextBlock Text="{Binding Version, StringFormat='Phiên bản: v{0}'}" FontSize="10" FontWeight="Medium" Foreground="#CBD5E1" Margin="0,2,0,0" />
                                                             </StackPanel>
                                                         </Border>
                                                     </Grid>

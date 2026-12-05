@@ -1,24 +1,66 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { formatPrice, formatDateTime } from "@/lib/utils";
 import { Button, Card } from "@/components/ui/button";
+import { useToastStore } from "@/lib/toast/store";
+import { useAdminStats } from "@/hooks/useGames";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, XCircle, AlertTriangle, Clock, CreditCard, History } from "lucide-react";
+import { matchesOrderTab, type OrderFilterTab } from "@/lib/storeRules";
 
-type OrderFilter = "all" | "normal" | "cancellation" | "late";
+type OrderFilter = OrderFilterTab;
+
+const VALID_FILTERS: OrderFilter[] = ["all", "normal", "cancelled", "refund", "late"];
 
 export default function OrdersTab() {
   const locale = useLocale();
+  const searchParams = useSearchParams();
   const isVi = locale === "vi";
+  const isZh = locale === "zh";
 
-  const { data: ordersList, isLoading, refetch: refetchOrders } = useQuery({
-    queryKey: ["admin-orders-list"],
+  const initialFilterParam = searchParams.get("filter") as OrderFilter | null;
+  const initialQueryParam = searchParams.get("q")?.trim() ?? "";
+
+  const [statusFilter, setStatusFilter] = useState<OrderFilter>(
+    initialFilterParam && VALID_FILTERS.includes(initialFilterParam) ? initialFilterParam : "all"
+  );
+  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState(initialQueryParam);
+  const [searchQuery, setSearchQuery] = useState(initialQueryParam);
+  const pageSize = 20;
+
+  useEffect(() => {
+    const filterParam = searchParams.get("filter") as OrderFilter | null;
+    if (filterParam && VALID_FILTERS.includes(filterParam)) {
+      setStatusFilter(filterParam);
+      setPage(1);
+    }
+    const qParam = searchParams.get("q")?.trim();
+    if (typeof qParam === "string" && qParam.length > 0) {
+      setSearchInput(qParam);
+      setSearchQuery(qParam);
+      setPage(1);
+    }
+  }, [searchParams]);
+
+  const { data: adminStats, refetch: refetchAdminStats } = useAdminStats();
+
+  const { data: ordersResponse, isLoading, refetch: refetchOrders } = useQuery({
+    queryKey: ["admin-orders-list", page, searchQuery, statusFilter],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/orders");
-      return data.data;
+      const { data } = await api.get<ApiResponse<any[]>>("/admin/orders", {
+        params: {
+          page,
+          pageSize,
+          q: searchQuery || undefined,
+          status: statusFilter !== "late" && statusFilter !== "all" ? statusFilter : undefined,
+        },
+      });
+      return { items: data.data ?? [], meta: data.meta };
     }
   });
 
@@ -29,8 +71,6 @@ export default function OrdersTab() {
       return data.data;
     }
   });
-
-  const [statusFilter, setStatusFilter] = useState<OrderFilter>("all");
 
   // Direct cancel (Pending / Expired only)
   const [cancelingOrder, setCancelingOrder] = useState<{ id: string; code: string } | null>(null);
@@ -67,6 +107,8 @@ export default function OrdersTab() {
   const extractErr = (err: any, fallback: string) =>
     err?.response?.data?.error?.message || err?.response?.data?.message || fallback;
 
+  const { success: toastSuccess, error: toastError } = useToastStore();
+
   const submitCancelOrder = async () => {
     if (!cancelingOrder) return;
     setSubmittingCancel(true);
@@ -74,12 +116,13 @@ export default function OrdersTab() {
       await api.post(`/admin/orders/${cancelingOrder.id}/cancel`, null, {
         params: { reason: cancelReason.trim() || undefined }
       });
-      alert(isVi ? "Đã hủy đơn hàng!" : "Order cancelled successfully!");
+      toastSuccess(isVi ? "Đã hủy đơn hàng!" : "Order cancelled successfully!");
       setCancelingOrder(null);
       setCancelReason("");
       refetchOrders();
+      refetchAdminStats();
     } catch (err: any) {
-      alert(extractErr(err, isVi ? "Hủy đơn hàng thất bại." : "Failed to cancel order."));
+      toastError(extractErr(err, isVi ? "Hủy đơn hàng thất bại." : "Failed to cancel order."));
     } finally {
       setSubmittingCancel(false);
     }
@@ -88,7 +131,7 @@ export default function OrdersTab() {
   const submitApproveCancellation = async () => {
     if (!approvingOrder) return;
     if (!adminNote.trim()) {
-      alert(isVi ? "Ghi chú đối soát (AdminNote) là bắt buộc khi duyệt hủy." : "Admin note is required to approve cancellation.");
+      toastError(isVi ? "Ghi chú đối soát (AdminNote) là bắt buộc khi duyệt hủy." : "Admin note is required to approve cancellation.");
       return;
     }
     setSubmittingApprove(true);
@@ -98,13 +141,14 @@ export default function OrdersTab() {
         refundMethod: refundMethod || "BankTransfer",
         refundReference: refundReference.trim() || undefined,
       });
-      alert(isVi ? "Đã duyệt hủy và thu hồi license. Vui lòng hoàn tiền thật và xác nhận Bước 2." : "Cancellation approved. Complete transfer then confirm refund.");
+      toastSuccess(isVi ? "Đã duyệt hủy và thu hồi license. Vui lòng hoàn tiền thật và xác nhận Bước 2." : "Cancellation approved. Complete transfer then confirm refund.");
       setApprovingOrder(null);
       setAdminNote("");
       setRefundReference("");
       refetchOrders();
+      refetchAdminStats();
     } catch (err: any) {
-      alert(extractErr(err, isVi ? "Duyệt yêu cầu hủy thất bại." : "Failed to approve cancellation."));
+      toastError(extractErr(err, isVi ? "Duyệt yêu cầu hủy thất bại." : "Failed to approve cancellation."));
     } finally {
       setSubmittingApprove(false);
     }
@@ -113,7 +157,7 @@ export default function OrdersTab() {
   const submitRejectCancellation = async () => {
     if (!rejectingOrder) return;
     if (!adminNote.trim()) {
-      alert(isVi ? "Vui lòng nhập lý do từ chối gửi khách hàng." : "Rejection note is required.");
+      toastError(isVi ? "Vui lòng nhập lý do từ chối gửi khách hàng." : "Rejection note is required.");
       return;
     }
     setSubmittingReject(true);
@@ -121,12 +165,13 @@ export default function OrdersTab() {
       await api.post(`/admin/orders/${rejectingOrder.id}/reject-cancellation`, {
         adminNote: adminNote.trim(),
       });
-      alert(isVi ? "Đã từ chối yêu cầu hoàn tiền. Khách có thể gửi lại nếu bổ sung lý do." : "Request rejected.");
+      toastSuccess(isVi ? "Đã từ chối yêu cầu hoàn tiền. Khách có thể gửi lại nếu bổ sung lý do." : "Request rejected.");
       setRejectingOrder(null);
       setAdminNote("");
       refetchOrders();
+      refetchAdminStats();
     } catch (err: any) {
-      alert(extractErr(err, isVi ? "Từ chối yêu cầu hủy thất bại." : "Failed to reject request."));
+      toastError(extractErr(err, isVi ? "Từ chối yêu cầu hủy thất bại." : "Failed to reject request."));
     } finally {
       setSubmittingReject(false);
     }
@@ -135,7 +180,7 @@ export default function OrdersTab() {
   const submitCompleteRefund = async () => {
     if (!completingRefundOrder) return;
     if (!completeRefundRef.trim()) {
-      alert(isVi ? "Mã tham chiếu hoàn tiền (RefundReference) là bắt buộc." : "Refund reference is required.");
+      toastError(isVi ? "Mã tham chiếu hoàn tiền (RefundReference) là bắt buộc." : "Refund reference is required.");
       return;
     }
     setSubmittingCompleteRefund(true);
@@ -145,13 +190,14 @@ export default function OrdersTab() {
         refundMethod: completeRefundMethod || "BankTransfer",
         adminNote: completeRefundNote.trim() || undefined,
       });
-      alert(isVi ? "Đã xác nhận hoàn tiền thành công! Đơn hàng chuyển sang Refunded." : "Order marked as Refunded.");
+      toastSuccess(isVi ? "Đã xác nhận hoàn tiền thành công! Đơn hàng chuyển sang Refunded." : "Order marked as Refunded.");
       setCompletingRefundOrder(null);
       setCompleteRefundRef("");
       setCompleteRefundNote("");
       refetchOrders();
+      refetchAdminStats();
     } catch (err: any) {
-      alert(extractErr(err, isVi ? "Không thể hoàn tất hoàn tiền." : "Failed to complete refund."));
+      toastError(extractErr(err, isVi ? "Không thể hoàn tất hoàn tiền." : "Failed to complete refund."));
     } finally {
       setSubmittingCompleteRefund(false);
     }
@@ -160,7 +206,7 @@ export default function OrdersTab() {
   const submitReconcileLatePayment = async () => {
     if (!reconcilingLate) return;
     if (!reconcileNote.trim()) {
-      alert(isVi ? "Vui lòng nhập ghi chú đối soát bắt buộc." : "Admin reconciliation note is required.");
+      toastError(isVi ? "Vui lòng nhập ghi chú đối soát bắt buộc." : "Admin reconciliation note is required.");
       return;
     }
     setSubmittingReconcile(true);
@@ -170,38 +216,42 @@ export default function OrdersTab() {
         adminNote: reconcileNote.trim(),
         refundReference: reconcileRef.trim() || undefined,
       });
-      alert(isVi ? "Đã đối soát giao dịch trễ thành công!" : "Late payment reconciled!");
+      toastSuccess(isVi ? "Đã đối soát giao dịch trễ thành công!" : "Late payment reconciled!");
       setReconcilingLate(null);
       setReconcileNote("");
       setReconcileRef("");
       refetchLatePayments();
       refetchOrders();
+      refetchAdminStats();
     } catch (err: any) {
-      alert(extractErr(err, isVi ? "Đối soát thất bại." : "Reconciliation failed."));
+      toastError(extractErr(err, isVi ? "Đối soát thất bại." : "Reconciliation failed."));
     } finally {
       setSubmittingReconcile(false);
     }
   };
 
-  if (isLoading) return <p className="text-zinc-500">Đang tải danh sách đơn hàng...</p>;
+  if (isLoading) return <p className="text-zinc-500">{isVi ? "Đang tải danh sách đơn hàng..." : isZh ? "正在加载订单列表..." : "Loading orders..."}</p>;
 
-  const orders = ordersList ?? [];
+  const orders = ordersResponse?.items ?? [];
+  const totalFilteredOrders = ordersResponse?.meta?.total ?? orders.length;
+  const totalPages = Math.max(1, Math.ceil(totalFilteredOrders / pageSize));
   const latePayments = latePaymentsList ?? [];
-  const pendingLateCount = latePayments.filter((lp: any) => lp.status === "PendingReview").length;
-  const pendingCancelCount = orders.filter((o: any) => o.status === "CancellationPending" || o.status === "CancellationApproved").length;
+  const pendingLateCount = typeof adminStats?.pendingLatePayments === "number"
+    ? adminStats.pendingLatePayments
+    : latePayments.filter((lp: any) => lp.status === "PendingReview").length;
+  const globalTotalOrders = typeof adminStats?.totalOrders === "number" ? adminStats.totalOrders : null;
+  const globalPendingRefunds = typeof adminStats?.pendingRefunds === "number"
+    ? adminStats.pendingRefunds
+    : orders.filter((o: any) => o.status === "CancellationPending" || o.status === "CancellationApproved").length;
 
-  const filteredOrders = orders.filter((o: any) => {
-    if (statusFilter === "all") return true;
-    if (statusFilter === "cancellation") return o.status === "CancellationPending" || o.status === "CancellationApproved" || o.status === "Refunded";
-    if (statusFilter === "normal") return o.status !== "CancellationPending" && o.status !== "CancellationApproved";
-    return true;
-  });
+  const filteredOrders = orders.filter((o: any) => matchesOrderTab(o.status, statusFilter));
 
   const getStatusStyle = (status: string) => {
     switch (status) {
       case "Paid": return "bg-green-500/10 text-green-400 border-green-500/20";
       case "Pending": return "bg-yellow-500/10 text-yellow-400 border-yellow-500/20";
       case "Expired": return "bg-zinc-500/15 text-zinc-300 border-zinc-500/30";
+      case "Failed": return "bg-rose-500/10 text-rose-400 border-rose-500/20";
       case "Cancelled": return "bg-red-500/10 text-red-400 border-red-500/20";
       case "CancellationPending": return "bg-amber-500/10 text-amber-400 border-amber-500/20";
       case "CancellationApproved": return "bg-teal-500/10 text-teal-400 border-teal-500/20";
@@ -216,6 +266,7 @@ export default function OrdersTab() {
         case "Paid": return "Đã thanh toán";
         case "Pending": return "Chờ thanh toán";
         case "Expired": return "Hết hạn QR";
+        case "Failed": return "Thất bại";
         case "Cancelled": return "Đã hủy";
         case "CancellationPending": return "Chờ duyệt hủy";
         case "CancellationApproved": return "Chờ hoàn tiền";
@@ -234,44 +285,75 @@ export default function OrdersTab() {
           <p className="text-sm text-zinc-400 mt-1">Theo dõi giao dịch, quy trình hoàn tiền 2 bước và đối soát thanh toán QR quá hạn.</p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 items-center">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPage(1);
+              setSearchQuery(searchInput.trim());
+            }}
+            className="flex items-center gap-1.5 mr-2"
+          >
+            <input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder={isVi ? "Tìm mã đơn / email / game..." : isZh ? "搜索订单号/邮箱/游戏..." : "Search code / email / game..."}
+              className="rounded-xl border border-white/10 bg-zinc-900/60 px-3 py-1.5 text-xs text-white outline-none focus:border-violet-500 w-52"
+            />
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              {isVi ? "Tìm" : isZh ? "搜索" : "Find"}
+            </button>
+          </form>
           <button
-            onClick={() => setStatusFilter("all")}
+            onClick={() => { setStatusFilter("all"); setPage(1); }}
             className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
               statusFilter === "all"
                 ? "bg-violet-600 border-violet-500 text-white"
                 : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
             }`}
           >
-            Tất cả ({orders.length})
+            {isVi ? "Tất cả" : isZh ? "全部" : "All"}{globalTotalOrders !== null ? ` (${globalTotalOrders})` : statusFilter === "all" ? ` (${totalFilteredOrders})` : ""}
           </button>
           <button
-            onClick={() => setStatusFilter("normal")}
+            onClick={() => { setStatusFilter("normal"); setPage(1); }}
             className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
               statusFilter === "normal"
                 ? "bg-violet-600 border-violet-500 text-white"
                 : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
             }`}
           >
-            Đơn thường
+            {isVi ? "Đơn thường" : isZh ? "普通订单" : "Standard"}{statusFilter === "normal" ? ` (${totalFilteredOrders})` : ""}
           </button>
           <button
-            onClick={() => setStatusFilter("cancellation")}
+            onClick={() => { setStatusFilter("cancelled"); setPage(1); }}
             className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${
-              statusFilter === "cancellation"
+              statusFilter === "cancelled"
                 ? "bg-violet-600 border-violet-500 text-white"
                 : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
             }`}
           >
-            Hủy & Hoàn tiền
-            {pendingCancelCount > 0 && (
+            {isVi ? "Đã hủy / Lỗi" : isZh ? "已取消/失败" : "Cancelled"}{statusFilter === "cancelled" ? ` (${totalFilteredOrders})` : ""}
+          </button>
+          <button
+            onClick={() => { setStatusFilter("refund"); setPage(1); }}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${
+              statusFilter === "refund"
+                ? "bg-violet-600 border-violet-500 text-white"
+                : "bg-zinc-900/40 border-white/5 text-zinc-400 hover:text-white"
+            }`}
+          >
+            {isVi ? "Hoàn tiền" : isZh ? "退款处理" : "Refunds"}{statusFilter === "refund" ? ` (${totalFilteredOrders})` : ""}
+            {globalPendingRefunds > 0 && (
               <span className="px-1.5 py-0.5 text-[10px] bg-amber-500 text-zinc-950 font-bold rounded-full">
-                {pendingCancelCount}
+                {globalPendingRefunds}
               </span>
             )}
           </button>
           <button
-            onClick={() => setStatusFilter("late")}
+            onClick={() => { setStatusFilter("late"); setPage(1); }}
             className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${
               statusFilter === "late"
                 ? "bg-violet-600 border-violet-500 text-white"
@@ -521,6 +603,33 @@ export default function OrdersTab() {
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <div className="mt-4 pt-4 border-t border-white/5 flex items-center justify-between text-xs text-zinc-400">
+              <span>
+                {isVi ? `Trang ${page}/${totalPages} (${totalFilteredOrders} đơn hàng)` : isZh ? `第 ${page}/${totalPages} 页（共 ${totalFilteredOrders} 笔订单）` : `Page ${page}/${totalPages} (${totalFilteredOrders} orders)`}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="border-white/10 text-zinc-300 text-xs"
+                >
+                  {isVi ? "Trước" : isZh ? "上一页" : "Prev"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="border-white/10 text-zinc-300 text-xs"
+                >
+                  {isVi ? "Sau" : isZh ? "下一页" : "Next"}
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
       )}
 

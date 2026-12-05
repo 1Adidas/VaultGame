@@ -7,6 +7,7 @@ import { ArrowLeft, FileText, ShieldCheck } from "lucide-react";
 export default function TermsOfServicePage() {
   const locale = useLocale();
   const isVi = locale === "vi";
+  const isZh = locale === "zh";
 
   return (
     <div className="max-w-3xl mx-auto space-y-8 py-8 px-4">
@@ -15,19 +16,19 @@ export default function TermsOfServicePage() {
         className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-400 hover:text-white transition-colors"
       >
         <ArrowLeft className="size-3.5" />
-        <span>{isVi ? "Quay lại Trung tâm hỗ trợ" : "Back to Support Hub"}</span>
+        <span>{isVi ? "Quay lại Trung tâm hỗ trợ" : isZh ? "返回支持中心" : "Back to Support Hub"}</span>
       </Link>
 
       <div className="space-y-3">
         <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-0.5 text-xs font-semibold text-zinc-300">
           <FileText className="size-3.5" />
-          <span>{isVi ? "Quy định & Thỏa thuận" : "Legal & Agreement"}</span>
+          <span>{isVi ? "Quy định & Thỏa thuận" : isZh ? "条款与协议" : "Legal & Agreement"}</span>
         </div>
         <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-          {isVi ? "Điều Khoản Dịch Vụ" : "Terms of Service"}
+          {isVi ? "Điều Khoản Dịch Vụ" : isZh ? "服务条款" : "Terms of Service"}
         </h1>
         <p className="text-xs text-zinc-500">
-          {isVi ? "Cập nhật lần cuối: Tháng 10, 2026 • Áp dụng cho mọi tài khoản trên Game Vault" : "Last updated: October 2026 • Applies to all Game Vault accounts"}
+          {isVi ? "Cập nhật lần cuối: Tháng 10, 2026 • Áp dụng cho mọi tài khoản trên Game Vault" : isZh ? "最后更新：2026 年 10 月 • 适用于所有 Game Vault 账号" : "Last updated: October 2026 • Applies to all Game Vault accounts"}
         </p>
       </div>
       
@@ -64,6 +65,40 @@ export default function TermsOfServicePage() {
                 Quy chế giao dịch và thanh toán
               </h2>
               <p className="text-zinc-400">Các giao dịch mua game được thực hiện thông qua hình thức chuyển khoản ngân hàng bằng mã QR tự động (VietQR). Sau khi ngân hàng xác nhận, game sẽ được thêm vào thư viện của bạn ngay lập tức.</p>
+            </section>
+          </>
+        ) : isZh ? (
+          <>
+            <section className="space-y-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span className="size-5 rounded-full bg-white/10 text-[11px] flex items-center justify-center font-bold">1</span>
+                接受条款
+              </h2>
+              <p className="text-zinc-400">欢迎使用 Game Vault。注册账号、浏览或使用我们的数字商店服务，即表示您同意遵守并受本服务条款约束。</p>
+            </section>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span className="size-5 rounded-full bg-white/10 text-[11px] flex items-center justify-center font-bold">2</span>
+                用户账号责任
+              </h2>
+              <p className="text-zinc-400">您有责任妥善保管账号密码并对账号下的所有活动负责。未经授权共享账号可能导致账号被暂停或永久封禁。</p>
+            </section>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span className="size-5 rounded-full bg-white/10 text-[11px] flex items-center justify-center font-bold">3</span>
+                知识产权与试玩演示
+              </h2>
+              <p className="text-zinc-400">商店内所有游戏程序、WebGL 试玩版本、图像与视频均受版权保护，严禁未经许可进行商业分发、破解或逆向工程。</p>
+            </section>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span className="size-5 rounded-full bg-white/10 text-[11px] flex items-center justify-center font-bold">4</span>
+                支付与交易规则
+              </h2>
+              <p className="text-zinc-400">平台订单通过 VietQR 自动银行转账二维码完成结算，银行确认收款后游戏授权将立即自动发放至您的游戏库。</p>
             </section>
           </>
         ) : (

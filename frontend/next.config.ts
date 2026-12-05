@@ -20,7 +20,13 @@ const nextConfig: NextConfig = {
       "@radix-ui/react-toast",
     ],
   },
-  images: { remotePatterns: [{ protocol: "http", hostname: "localhost" }, { protocol: "https", hostname: "**" }] },
+  images: {
+    remotePatterns: [
+      { protocol: "http", hostname: "localhost" },
+      { protocol: "http", hostname: "127.0.0.1" },
+      { protocol: "https", hostname: "**" },
+    ],
+  },
   async headers() {
     return [
       {

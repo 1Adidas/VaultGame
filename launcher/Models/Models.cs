@@ -92,6 +92,7 @@ public record LaunchAuthorizeDto(
 public class InstalledGameMetadata
 {
     public Guid GameId { get; set; }
+    public Guid? InstalledByUserId { get; set; }
     public string Slug { get; set; } = string.Empty;
     public string InstallPath { get; set; } = string.Empty;
     public string ExecutablePath { get; set; } = string.Empty;

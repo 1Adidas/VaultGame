@@ -60,6 +60,7 @@ public static class CancellationRequestStatus
 public static class DownloadHistoryStatus
 {
     public const string Initiated = "Initiated";
+    public const string Downloading = "Downloading";
     public const string Completed = "Completed";
     public const string Failed = "Failed";
     public const string Cancelled = "Cancelled";

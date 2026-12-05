@@ -48,7 +48,7 @@ export default function RegisterPage() {
               : `Welcome to Game Vault, ${user.fullName}! 🎉`);
         toastSuccess(msg);
       }
-      router.push(`/${locale}`);
+      window.location.assign(`/${locale}`);
     } catch (err: any) {
       console.error(err);
       toastError(err.response?.data?.error?.message || "Google registration failed");
@@ -145,7 +145,7 @@ export default function RegisterPage() {
             ? "账号注册成功！欢迎来到 Game Vault！🚀"
             : "Account registered successfully! Welcome to Game Vault! 🚀"
       );
-      router.push(`/${locale}`);
+      window.location.assign(`/${locale}`);
     } catch (err: any) {
       console.error(err);
       toastError(

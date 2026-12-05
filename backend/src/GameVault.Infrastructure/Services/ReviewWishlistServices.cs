@@ -11,11 +11,35 @@ namespace GameVault.Infrastructure.Services;
 public class ReviewService(AppDbContext db, INotificationService notifications) : IReviewService
 {
     public async Task<IReadOnlyList<ReviewDto>> GetByGameSlugAsync(string slug, CancellationToken ct = default)
+        => (await GetByGameSlugPagedAsync(slug, null, null, ct)).Items;
+
+    public async Task<(IReadOnlyList<ReviewDto> Items, int TotalRootReviews)> GetByGameSlugPagedAsync(string slug, int? page, int? pageSize, CancellationToken ct = default)
     {
-        return await db.Reviews.AsNoTracking()
+        var baseRootsQuery = db.Reviews.AsNoTracking()
+            .Where(r => r.Game.Slug == slug && r.IsApproved && r.ParentId == null)
+            .OrderByDescending(r => r.CreatedAt);
+
+        var totalRoots = await baseRootsQuery.CountAsync(ct);
+
+        List<Guid> rootIds;
+        if (page.HasValue && pageSize.HasValue && pageSize.Value > 0)
+        {
+            var p = Math.Max(1, page.Value);
+            var ps = Math.Clamp(pageSize.Value, 1, 100);
+            rootIds = await baseRootsQuery.Skip((p - 1) * ps).Take(ps).Select(r => r.Id).ToListAsync(ct);
+        }
+        else
+        {
+            rootIds = await baseRootsQuery.Select(r => r.Id).ToListAsync(ct);
+        }
+
+        if (rootIds.Count == 0)
+            return ([], totalRoots);
+
+        var items = await db.Reviews.AsNoTracking()
             .Include(r => r.User).ThenInclude(u => u.UserRoles).ThenInclude(ur => ur.Role)
             .Include(r => r.Game)
-            .Where(r => r.Game.Slug == slug && r.IsApproved)
+            .Where(r => r.Game.Slug == slug && r.IsApproved && (rootIds.Contains(r.Id) || (r.ParentId.HasValue && rootIds.Contains(r.ParentId.Value))))
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => new ReviewDto(
                 r.Id, r.GameId, r.UserId, r.User.FullName, r.User.AvatarUrl, r.Rating, r.Title, r.Comment,
@@ -23,6 +47,8 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
                 r.User.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin) ? "Admin" : "Customer"
             ))
             .ToListAsync(ct);
+
+        return (items, totalRoots);
     }
 
     public async Task<ReviewDto> CreateAsync(Guid gameId, Guid userId, CreateReviewRequest request, CancellationToken ct = default)
@@ -150,18 +176,20 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
             throw new AppException("INVALID_RATING", "Số sao đánh giá phải từ 1 đến 5.", 400);
 
         var isAdmin = await db.UserRoles.AnyAsync(ur => ur.UserId == userId && ur.Role.Name == RoleNames.Admin, ct);
+        var isOwned = !isAdmin && await db.UserGames.AnyAsync(ug => ug.UserId == userId && ug.GameId == review.GameId, ct);
 
         if (review.ParentId.HasValue || isAdmin)
         {
             review.Rating = null;
         }
-        else if (request.Rating.HasValue && !review.IsVerifiedPurchase)
+        else if (request.Rating.HasValue && !isOwned)
         {
             throw new AppException("PURCHASE_REQUIRED_FOR_RATING", "Bạn cần sở hữu tựa game này để chấm điểm đánh giá số sao.", 400);
         }
         else
         {
-            review.Rating = request.Rating;
+            review.IsVerifiedPurchase = isOwned;
+            review.Rating = isOwned ? request.Rating : null;
         }
 
         review.Comment = request.Comment.Trim();
@@ -204,7 +232,7 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
             .ToListAsync(ct);
 
         var ratedReviews = ratings.Where(r => r.HasValue).Select(r => (int)r!.Value).ToList();
-        game.AvgRating = ratedReviews.Any() ? (decimal)ratedReviews.Average() : 0;
+        game.AvgRating = ratedReviews.Any() ? Math.Round((decimal)ratedReviews.Average(), 2) : 0;
         game.ReviewCount = ratedReviews.Count;
         await db.SaveChangesAsync(ct);
     }
@@ -218,7 +246,7 @@ public class WishlistService(AppDbContext db) : IWishlistService
             .Include(w => w.Game).ThenInclude(g => g.GameCategories).ThenInclude(gc => gc.Category)
             .Include(w => w.Game).ThenInclude(g => g.Images)
             .Include(w => w.Game).ThenInclude(g => g.UnityDemo)
-            .Where(w => w.UserId == userId)
+            .Where(w => w.UserId == userId && w.Game.Status != GameStatus.Draft && !w.Game.IsDistributionRevoked)
             .OrderByDescending(w => w.AddedAt)
             .Select(w => w.Game).ToListAsync(ct);
         return games.Select(g => GameService.MapList(g, "vi")).ToList();

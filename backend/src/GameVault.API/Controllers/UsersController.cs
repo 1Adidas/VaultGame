@@ -19,7 +19,7 @@ namespace GameVault.API.Controllers;
 [ApiController]
 [Route("api/v1/users")]
 [Authorize]
-public class UsersController(AppDbContext db, IGoogleDriveService drive) : ControllerBase
+public class UsersController(AppDbContext db, IGoogleDriveService drive, IAuthService auth) : ControllerBase
 {
     private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
@@ -34,7 +34,7 @@ public class UsersController(AppDbContext db, IGoogleDriveService drive) : Contr
         if (user is null) return NotFound();
 
         var roles = user.UserRoles.Select(ur => ur.Role.Name).ToList();
-        var profile = new UserProfileDto(user.Id, user.Email, user.FullName, user.AvatarUrl, user.DateOfBirth, user.CreatedAt, roles, user.IsLibraryPublic, user.IsPurchaseHistoryPublic);
+        var profile = new UserProfileDto(user.Id, user.Email, user.FullName, user.AvatarUrl, user.DateOfBirth, user.CreatedAt, roles, user.IsLibraryPublic, user.IsPurchaseHistoryPublic, !string.IsNullOrWhiteSpace(user.PasswordHash));
         
         return Ok(ApiResponse<UserProfileDto>.Ok(profile));
     }
@@ -44,6 +44,9 @@ public class UsersController(AppDbContext db, IGoogleDriveService drive) : Contr
     {
         if (string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Trim().Length > 120)
             return BadRequest(ApiResponse<UserProfileDto>.Fail("INVALID_NAME", "Họ tên không hợp lệ."));
+
+        if (request.DateOfBirth.HasValue && (request.DateOfBirth.Value > DateOnly.FromDateTime(DateTime.UtcNow) || request.DateOfBirth.Value < new DateOnly(1900, 1, 1)))
+            return BadRequest(ApiResponse<UserProfileDto>.Fail("INVALID_DATE_OF_BIRTH", "Ngày sinh không hợp lệ (phải từ năm 1900 đến hiện tại)."));
 
         var user = await db.Users
             .Include(u => u.UserRoles)
@@ -78,10 +81,14 @@ public class UsersController(AppDbContext db, IGoogleDriveService drive) : Contr
         await db.SaveChangesAsync(ct);
 
         var roles = user.UserRoles.Select(ur => ur.Role.Name).ToList();
-        var profile = new UserProfileDto(user.Id, user.Email, user.FullName, user.AvatarUrl, user.DateOfBirth, user.CreatedAt, roles, user.IsLibraryPublic, user.IsPurchaseHistoryPublic);
+        var profile = new UserProfileDto(user.Id, user.Email, user.FullName, user.AvatarUrl, user.DateOfBirth, user.CreatedAt, roles, user.IsLibraryPublic, user.IsPurchaseHistoryPublic, !string.IsNullOrWhiteSpace(user.PasswordHash));
         
         return Ok(ApiResponse<UserProfileDto>.Ok(profile));
     }
+
+    [HttpPut("change-password")]
+    public async Task<ActionResult<ApiResponse<AuthResponse>>> ChangePassword(ChangePasswordRequest request, CancellationToken ct)
+        => Ok(ApiResponse<AuthResponse>.Ok(await auth.ChangePasswordAsync(UserId, request, ct)));
 
     [HttpPost("avatar")]
     [RequestSizeLimit(6 * 1024 * 1024)]
@@ -133,6 +140,7 @@ public class UsersController(AppDbContext db, IGoogleDriveService drive) : Contr
     }
 
     [HttpGet("profile/{id:guid}")]
+    [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<PublicUserProfileDto>>> GetPublicProfile(Guid id, CancellationToken ct)
     {
         var user = await db.Users.AsNoTracking()
