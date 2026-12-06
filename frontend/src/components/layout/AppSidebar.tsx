@@ -106,15 +106,15 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
   };
 
   const navItemClass = (active: boolean) =>
-    `group relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-300 ease-out select-none ${active
-      ? "bg-gradient-to-r from-white to-zinc-100 text-black shadow-lg shadow-white/10 font-bold translate-x-1.5 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-r-full before:bg-gradient-to-b before:from-cyan-400 before:to-violet-600 before:shadow-[0_0_8px_rgba(0,242,254,0.8)]"
-      : "text-zinc-400 hover:text-white hover:bg-white/[0.06] hover:translate-x-1.5 hover:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
+    `group relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 ease-out select-none border ${active
+      ? "bg-white/[0.1] text-white font-semibold border-white/[0.14] border-l-2 border-l-indigo-400"
+      : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
     }`;
 
   const iconClass = (active: boolean) =>
-    `size-4 transition-all duration-300 ${active
-      ? "text-black scale-105"
-      : "text-zinc-400 group-hover:text-cyan-400 group-hover:scale-115 group-hover:-rotate-6"
+    `size-4 transition-colors duration-200 ${active
+      ? "text-white"
+      : "text-zinc-400 group-hover:text-white"
     }`;
 
   return (
@@ -164,8 +164,8 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
 
           {/* Section 1: Storefront */}
           <div className="space-y-1">
-            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-              {isVi ? "Cửa Hàng Trò Chơi" : isZh ? "正版游戏商城" : "Storefront"}
+            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              {isVi ? "Cửa hàng trò chơi" : isZh ? "正版游戏商城" : "Storefront"}
             </span>
 
             <Link
@@ -175,7 +175,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
             >
               <div className="flex items-center gap-2.5">
                 <Compass className={iconClass(isActive(prefix, true))} />
-                <span>{isVi ? "Trang Chủ Khám Phá" : isZh ? "精选首页" : "Discover Home"}</span>
+                <span>{isVi ? "Trang chủ khám phá" : isZh ? "精选首页" : "Discover Home"}</span>
               </div>
             </Link>
 
@@ -186,7 +186,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
             >
               <div className="flex items-center gap-2.5">
                 <Layers className={iconClass(isGamesPath && !hasDemoParam && !discountedParam && !categoryIdParam)} />
-                <span>{isVi ? "Tất Cả Trò Chơi" : isZh ? "全部游戏库" : "All Games"}</span>
+                <span>{isVi ? "Tất cả trò chơi" : isZh ? "全部游戏库" : "All Games"}</span>
               </div>
             </Link>
 
@@ -197,7 +197,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
             >
               <div className="flex items-center gap-2.5">
                 <Play className={iconClass(isGamesPath && hasDemoParam)} />
-                <span>{isVi ? "Chơi Thử WebGL" : isZh ? "WebGL 试玩" : "Instant Demos"}</span>
+                <span>{isVi ? "Chơi thử WebGL" : isZh ? "WebGL 试玩" : "Instant Demos"}</span>
               </div>
             </Link>
 
@@ -208,7 +208,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
             >
               <div className="flex items-center gap-2.5">
                 <Tag className={iconClass(isGamesPath && discountedParam)} />
-                <span>{isVi ? "Ưu Đãi Tuần Này" : isZh ? "本周特惠" : "Special Deals"}</span>
+                <span>{isVi ? "Ưu đãi tuần này" : isZh ? "本周特惠" : "Special Deals"}</span>
               </div>
             </Link>
 
@@ -228,8 +228,8 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
           {/* Section 2: Personal Vault (Hidden for Admin) */}
           {!effectiveUser?.roles?.includes("Admin") && (
             <div className="space-y-1">
-              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                {isVi ? "Bộ Sưu Tập Của Bạn" : isZh ? "个人空间" : "My Vault"}
+              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                {isVi ? "Bộ sưu tập của bạn" : isZh ? "个人空间" : "My Vault"}
               </span>
 
               {effectiveUser ? (
@@ -241,7 +241,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                   >
                     <div className="flex items-center gap-2.5">
                       <Library className={iconClass(isActive(`${prefix}/library`))} />
-                      <span>{isVi ? "Thư Viện Trò Chơi" : isZh ? "我的游戏库" : "Game Library"}</span>
+                      <span>{isVi ? "Thư viện trò chơi" : isZh ? "我的游戏库" : "Game Library"}</span>
                     </div>
                   </Link>
 
@@ -252,7 +252,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                   >
                     <div className="flex items-center gap-2.5">
                       <Heart className={iconClass(isActive(`${prefix}/wishlist`))} />
-                      <span>{isVi ? "Danh Sách Ước" : isZh ? "愿望单" : "Wishlist"}</span>
+                      <span>{isVi ? "Danh sách ước" : isZh ? "愿望单" : "Wishlist"}</span>
                     </div>
                   </Link>
 
@@ -263,7 +263,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                   >
                     <div className="flex items-center gap-2.5">
                       <ShoppingBag className={iconClass(isActive(`${prefix}/orders`))} />
-                      <span>{isVi ? "Lịch Sử Đơn Hàng" : isZh ? "订单记录" : "Orders"}</span>
+                      <span>{isVi ? "Lịch sử đơn hàng" : isZh ? "订单记录" : "Orders"}</span>
                     </div>
                   </Link>
                 </>
@@ -314,8 +314,8 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
           {/* Section 4: Hot Categories List */}
           {visibleCategories && visibleCategories.length > 0 && (
             <div className="space-y-1">
-              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                {isVi ? "Thể Loại Nổi Bật" : isZh ? "热门分类" : "Top Genres"}
+              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                {isVi ? "Thể loại nổi bật" : isZh ? "热门分类" : "Top Genres"}
               </span>
 
               <div className="space-y-0.5 pt-1">
@@ -327,12 +327,12 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                       href={`${prefix}/games?categoryId=${cat.id}`}
                       onClick={onClose}
                       className={`group/cat flex items-center justify-between px-3 py-1.5 rounded-lg text-xs transition-all duration-200 select-none ${catActive
-                          ? "bg-white/10 text-white font-semibold translate-x-1"
-                          : "text-zinc-400 hover:text-white hover:bg-white/[0.04] hover:translate-x-1"
+                          ? "bg-white/10 text-white font-semibold"
+                          : "text-zinc-300 hover:text-white hover:bg-white/[0.04]"
                         }`}
                     >
                       <span className="truncate">{cat.name}</span>
-                      <span className="text-[10px] text-zinc-600 group-hover/cat:text-cyan-400 group-hover/cat:translate-x-0.5 transition-all font-mono">→</span>
+                      <span className="text-[11px] text-zinc-400 group-hover/cat:text-white group-hover/cat:translate-x-0.5 transition-all font-mono">→</span>
                     </Link>
                   );
                 })}

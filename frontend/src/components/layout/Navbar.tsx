@@ -164,16 +164,22 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
             <img src="/logo.png" alt="GameVault Logo" className="size-5 object-contain drop-shadow" />
             <span className="font-semibold text-white tracking-tight">GameVault</span>
             <span className="text-zinc-600">/</span>
-            <span className="text-zinc-400 font-medium">
+            <span className="text-zinc-300 font-medium">
               {pathname === prefix
-                ? (isVi ? "Trang Chủ Khám Phá" : isZh ? "首页" : "Discover")
+                ? (isVi ? "Trang chủ khám phá" : isZh ? "首页" : "Discover")
                 : pathname.includes("/games")
-                ? (isVi ? "Kho Game" : isZh ? "游戏商城" : "Store")
+                ? (isVi ? "Kho game" : isZh ? "游戏商城" : "Store")
                 : pathname.includes("/library")
-                ? (isVi ? "Thư Viện" : isZh ? "我的游戏库" : "Library")
+                ? (isVi ? "Bộ sưu tập / Thư viện" : isZh ? "我的游戏库" : "My Vault / Library")
+                : pathname.includes("/wishlist")
+                ? (isVi ? "Bộ sưu tập / Danh sách ước" : isZh ? "愿望单" : "My Vault / Wishlist")
+                : pathname.includes("/orders")
+                ? (isVi ? "Bộ sưu tập / Lịch sử đơn hàng" : isZh ? "订单记录" : "My Vault / Orders")
+                : pathname.includes("/profile")
+                ? (isVi ? "Hồ sơ cá nhân" : isZh ? "个人资料" : "Profile")
                 : pathname.includes("/admin")
-                ? (isVi ? "Bảng Quản Trị" : isZh ? "管理控制台" : "Admin Console")
-                : (isVi ? "Cửa Hàng" : "Store")}
+                ? (isVi ? "Bảng quản trị" : isZh ? "管理控制台" : "Admin Console")
+                : (isVi ? "Cửa hàng" : "Store")}
             </span>
           </div>
         </div>
@@ -340,7 +346,7 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="text-[11px] font-medium text-zinc-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition cursor-pointer"
+                className="text-[11px] font-medium text-zinc-300 hover:text-white px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition cursor-pointer"
               >
                 {t("logout")}
               </button>

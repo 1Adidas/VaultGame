@@ -3,7 +3,7 @@
 import { useLibrary } from "@/hooks/useGames";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
-import { LayoutGrid, List, MoreHorizontal } from "lucide-react";
+import { LayoutGrid, List, MoreHorizontal, Play, ExternalLink, Eye, EyeOff, Trash2 } from "lucide-react";
 import { useLocale } from "next-intl";
 import Link from "next/link";
 import { formatDate, formatDateTimeShort, resolveImageUrl } from "@/lib/utils";
@@ -193,23 +193,36 @@ export default function LibraryPage() {
       {/* Epic-style Clean Header & Toolbar */}
       <header className="space-y-5 border-b border-white/[0.08] pb-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-baseline gap-3">
+          <div className="flex items-center gap-3">
             <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.02em]">
-              {isVi ? "Thư Viện Trò Chơi" : isZh ? "游戏库" : "Library"}
+              {isVi ? "Thư viện trò chơi" : isZh ? "游戏库" : "Library"}
             </h1>
-            <span className="text-sm font-medium text-zinc-400 tabular-nums">
-              {items.length}
+            <span className="rounded-full bg-white/[0.08] px-2.5 py-0.5 text-xs font-medium text-zinc-300 font-mono tabular-nums">
+              {items.length} {isVi ? "game" : isZh ? "款" : items.length === 1 ? "game" : "games"}
             </span>
           </div>
-          <label className="flex items-center gap-2 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showHidden}
-              onChange={(e) => setShowHidden(e.target.checked)}
-              className="rounded border-zinc-700 bg-zinc-900 text-white"
-            />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showHidden}
+            onClick={() => setShowHidden((prev) => !prev)}
+            className="inline-flex items-center gap-2.5 text-xs text-zinc-300 hover:text-white cursor-pointer select-none py-1"
+          >
+            <span
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                showHidden
+                  ? "bg-indigo-500 border-indigo-400"
+                  : "bg-zinc-800 border-white/[0.12]"
+              }`}
+            >
+              <span
+                className={`inline-block size-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                  showHidden ? "translate-x-4" : "translate-x-0.5"
+                }`}
+              />
+            </span>
             <span>{isVi ? "Hiện game đã ẩn" : isZh ? "显示已隐藏游戏" : "Show hidden"}</span>
-          </label>
+          </button>
         </div>
 
         {items.length > 0 && (
@@ -301,41 +314,40 @@ export default function LibraryPage() {
             const coverUrl = resolveImageUrl(g.coverUrl);
             const isMenuOpen = openMenuId === g.gameId;
             const statusText = g.lastDownloadAt
-              ? `${isVi ? "Tải " : isZh ? "下载于 " : "Downloaded "}${formatDateTimeShort(g.lastDownloadAt)}`
+              ? `${isVi ? "Tải lần cuối " : isZh ? "上次下载 " : "Last downloaded "}${formatDateTimeShort(g.lastDownloadAt)}`
               : g.acquiredAt
-                ? `${isVi ? "Đã sở hữu " : isZh ? "入库于 " : "Added "}${formatDate(g.acquiredAt)}`
+                ? `${isVi ? "Thêm vào thư viện ngày " : isZh ? "入库于 " : "Added on "}${formatDate(g.acquiredAt)}`
                 : null;
 
             return (
               <article key={g.gameId} className="group flex flex-col">
-                {/* Artwork: Click directly to launch in Launcher (Epic pattern) */}
-                <button
-                  type="button"
-                  onClick={() => openInLauncher(g.gameId, g.title)}
-                  className="relative block aspect-video w-full overflow-hidden rounded-md bg-zinc-900 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+                {/* Artwork: Click to view game details (matches Wishlist/Store); use Play/Install button to launch */}
+                <Link
+                  href={`/${locale}/game/${g.slug || ""}`}
+                  className="group/art relative block aspect-video w-full overflow-hidden rounded-md bg-zinc-900 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                 >
                   {coverUrl ? (
                     <img
                       src={coverUrl}
                       referrerPolicy="no-referrer"
                       alt={g.title}
-                      className="size-full object-cover transition duration-200 ease-out group-hover:scale-[1.03] group-hover:brightness-110"
+                      className="size-full object-cover object-center transition duration-200 ease-out group-hover/art:scale-[1.03] group-hover/art:brightness-110"
                     />
                   ) : (
                     <div className="flex size-full items-center justify-center text-xs text-zinc-500">
                       {g.title}
                     </div>
                   )}
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/25 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 flex items-end px-3 pb-2.5">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/25 to-transparent opacity-0 transition-opacity duration-200 group-hover/art:opacity-100 flex items-end px-3 pb-2.5">
                     <span className="text-xs font-medium text-white">
-                      {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
+                      {isVi ? "Xem trang cửa hàng" : isZh ? "查看游戏详情" : "View in Store"}
                     </span>
                   </div>
-                </button>
+                </Link>
 
-                {/* Title + Epic-style ··· Overflow Menu */}
+                {/* Title + Metadata + Primary Action + ··· Overflow Menu */}
                 <div className="mt-3 flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <Link
                       href={`/${locale}/game/${g.slug || ""}`}
                       className="block truncate text-sm font-semibold text-zinc-100 hover:text-white transition-colors"
@@ -343,38 +355,37 @@ export default function LibraryPage() {
                       {g.title}
                     </Link>
 
-                    <div className="flex items-center gap-2 text-xs text-zinc-400">
-                      {g.isDistributionRevoked ? (
-                        <span className="text-[11px] font-medium text-rose-400">
-                          {isVi ? "Đã thu hồi phân phối" : "Distribution revoked"}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openInLauncher(g.gameId, g.title)}
-                          className="font-medium text-zinc-300 hover:text-white underline-offset-4 hover:underline transition-colors cursor-pointer"
-                        >
-                          {isVi ? "Cài đặt / Chơi" : isZh ? "安装 / 启动" : "Install / Play"}
-                        </button>
-                      )}
-                      <span className="text-zinc-600" aria-hidden="true">·</span>
-                      <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-400">
+                      <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
                         v{g.version ?? "1.0.0"}
                       </span>
                       {(g.playTimeMinutes ?? 0) > 0 && (
                         <>
                           <span className="text-zinc-600" aria-hidden="true">·</span>
-                          <span className="text-[11px] text-zinc-400 tabular-nums">
-                            {g.playTimeMinutes} {isVi ? "phút" : isZh ? "分钟" : "min"}
+                          <span className="text-[11px] text-zinc-300 tabular-nums">
+                            {isVi
+                              ? `Đã chơi ${g.playTimeMinutes} phút`
+                              : isZh
+                                ? `已游玩 ${g.playTimeMinutes} 分钟`
+                                : `${g.playTimeMinutes} min played`}
                           </span>
                         </>
                       )}
                     </div>
 
-                    {(g.gameStatus === "Archived" || g.isHidden) && (
-                      <div className="flex flex-wrap gap-1.5">
+                    {statusText && (
+                      <p className="text-[11px] text-zinc-400 truncate">{statusText}</p>
+                    )}
+
+                    {(g.gameStatus === "Archived" || g.isHidden || g.isDistributionRevoked) && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {g.isDistributionRevoked && (
+                          <span className="text-[10px] font-medium text-rose-400 border border-rose-500/20 bg-rose-500/10 px-1.5 py-0.5 rounded">
+                            {isVi ? "Đã thu hồi phân phối" : "Distribution revoked"}
+                          </span>
+                        )}
                         {g.gameStatus === "Archived" && (
-                          <span className="text-[10px] text-zinc-400 border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] text-zinc-300 border border-zinc-700 bg-zinc-900/80 px-1.5 py-0.5 rounded">
                             {isVi ? "Ngừng kinh doanh" : "Discontinued"}
                           </span>
                         )}
@@ -386,12 +397,21 @@ export default function LibraryPage() {
                       </div>
                     )}
 
-                    {statusText && (
-                      <p className="text-[11px] text-zinc-500 truncate">{statusText}</p>
+                    {!g.isDistributionRevoked && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openInLauncher(g.gameId, g.title)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] px-3 text-xs font-medium text-zinc-100 hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Play className="size-3 fill-current" />
+                          <span>{isVi ? "Chơi / Cài đặt" : isZh ? "安装 / 启动" : "Play / Install"}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
-                  {/* Overflow Menu */}
+                  {/* Overflow Menu (40px tap target, secondary actions only) */}
                   <div
                     className="relative shrink-0"
                     ref={isMenuOpen ? menuContainerRef : null}
@@ -402,7 +422,7 @@ export default function LibraryPage() {
                       aria-haspopup="menu"
                       aria-expanded={isMenuOpen}
                       aria-label={isVi ? `Tùy chọn cho ${g.title}` : `Options for ${g.title}`}
-                      className="p-1.5 -mr-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                      className="size-10 -mr-2 -mt-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] inline-flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <MoreHorizontal className="size-4" />
                     </button>
@@ -410,26 +430,17 @@ export default function LibraryPage() {
                     {isMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 mt-1.5 w-52 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
+                        className="absolute right-0 mt-1 w-52 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
                       >
-                        {!g.isDistributionRevoked && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => openInLauncher(g.gameId, g.title)}
-                            className="w-full px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/[0.07] transition-colors cursor-pointer"
-                          >
-                            {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
-                          </button>
-                        )}
                         {!g.isDistributionRevoked && (
                           <Link
                             role="menuitem"
                             href={`/${locale}/game/${g.slug || ""}`}
                             onClick={() => setOpenMenuId(null)}
-                            className="block w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors"
+                            className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-zinc-200 hover:text-white hover:bg-white/[0.07] transition-colors"
                           >
-                            {isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}
+                            <ExternalLink className="size-3.5 text-zinc-400" />
+                            <span>{isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}</span>
                           </Link>
                         )}
                         <div className="my-1 border-t border-white/[0.07]" />
@@ -439,9 +450,10 @@ export default function LibraryPage() {
                               type="button"
                               role="menuitem"
                               onClick={() => restoreGame(g.gameId)}
-                              className="w-full px-3 py-2 text-left text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                              className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
                             >
-                              {isVi ? "Khôi phục hiển thị" : "Restore visibility"}
+                              <Eye className="size-3.5" />
+                              <span>{isVi ? "Khôi phục hiển thị" : "Restore visibility"}</span>
                             </button>
                           )
                         ) : (
@@ -449,9 +461,10 @@ export default function LibraryPage() {
                             type="button"
                             role="menuitem"
                             onClick={() => hideGame(g.gameId)}
-                            className="w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+                            className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-zinc-200 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
                           >
-                            {isVi ? "Ẩn khỏi danh sách" : "Hide from library"}
+                            <EyeOff className="size-3.5 text-zinc-400" />
+                            <span>{isVi ? "Ẩn khỏi danh sách" : "Hide from library"}</span>
                           </button>
                         )}
                         {g.canRemove && (
@@ -459,9 +472,10 @@ export default function LibraryPage() {
                             type="button"
                             role="menuitem"
                             onClick={() => removeFromLibrary(g.gameId, g.title)}
-                            className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                           >
-                            {isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}
+                            <Trash2 className="size-3.5" />
+                            <span>{isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}</span>
                           </button>
                         )}
                       </div>
@@ -479,9 +493,9 @@ export default function LibraryPage() {
             const coverUrl = resolveImageUrl(g.coverUrl);
             const isMenuOpen = openMenuId === g.gameId;
             const statusText = g.lastDownloadAt
-              ? `${isVi ? "Tải gần nhất " : isZh ? "上次下载 " : "Downloaded "}${formatDateTimeShort(g.lastDownloadAt)}`
+              ? `${isVi ? "Tải lần cuối " : isZh ? "上次下载 " : "Last downloaded "}${formatDateTimeShort(g.lastDownloadAt)}`
               : g.acquiredAt
-                ? `${isVi ? "Đã sở hữu " : isZh ? "入库于 " : "Added "}${formatDate(g.acquiredAt)}`
+                ? `${isVi ? "Thêm vào thư viện ngày " : isZh ? "入库于 " : "Added on "}${formatDate(g.acquiredAt)}`
                 : "";
 
             return (
@@ -490,24 +504,23 @@ export default function LibraryPage() {
                 className="flex items-center justify-between gap-4 py-3.5 hover:bg-white/[0.02] -mx-3 px-3 rounded-lg transition-colors"
               >
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <button
-                    type="button"
-                    onClick={() => openInLauncher(g.gameId, g.title)}
-                    className="w-24 sm:w-28 aspect-video shrink-0 overflow-hidden rounded bg-zinc-900 cursor-pointer"
+                  <Link
+                    href={`/${locale}/game/${g.slug || ""}`}
+                    className="w-24 sm:w-28 aspect-video shrink-0 overflow-hidden rounded bg-zinc-900"
                   >
                     {coverUrl ? (
                       <img
                         src={coverUrl}
                         referrerPolicy="no-referrer"
                         alt={g.title}
-                        className="size-full object-cover"
+                        className="size-full object-cover object-center"
                       />
                     ) : (
                       <div className="flex size-full items-center justify-center text-[10px] text-zinc-500">
                         {g.title}
                       </div>
                     )}
-                  </button>
+                  </Link>
 
                   <div className="min-w-0 space-y-0.5">
                     <Link
@@ -534,79 +547,84 @@ export default function LibraryPage() {
                       {isVi ? "Đã thu hồi phân phối" : "Distribution revoked"}
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => openInLauncher(g.gameId, g.title)}
-                      className="h-8 px-3.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition-colors cursor-pointer"
-                    >
-                      {isVi ? "Mở trong Launcher" : isZh ? "在启动器中打开" : "Open in Launcher"}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => openInLauncher(g.gameId, g.title)}
+                        className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition-colors cursor-pointer"
+                      >
+                        <Play className="size-3 fill-current" />
+                        <span>{isVi ? "Chơi / Cài đặt" : isZh ? "安装 / 启动" : "Play / Install"}</span>
+                      </button>
                   )}
 
                   <div
                     className="relative"
                     ref={isMenuOpen ? menuContainerRef : null}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setOpenMenuId(isMenuOpen ? null : g.gameId)}
-                      aria-haspopup="menu"
-                      aria-expanded={isMenuOpen}
-                      aria-label={isVi ? `Tùy chọn cho ${g.title}` : `Options for ${g.title}`}
-                      className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-                    >
-                      <MoreHorizontal className="size-4" />
-                    </button>
-
-                    {isMenuOpen && (
-                      <div
-                        role="menu"
-                        className="absolute right-0 mt-1.5 w-52 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
+                      <button
+                        type="button"
+                        onClick={() => setOpenMenuId(isMenuOpen ? null : g.gameId)}
+                        aria-haspopup="menu"
+                        aria-expanded={isMenuOpen}
+                        aria-label={isVi ? `Tùy chọn cho ${g.title}` : `Options for ${g.title}`}
+                        className="size-10 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] inline-flex items-center justify-center transition-colors cursor-pointer"
                       >
-                        {!g.isDistributionRevoked && (
-                          <Link
-                            role="menuitem"
-                            href={`/${locale}/game/${g.slug || ""}`}
-                            onClick={() => setOpenMenuId(null)}
-                            className="block w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors"
-                          >
-                            {isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}
-                          </Link>
-                        )}
-                        <div className="my-1 border-t border-white/[0.07]" />
-                        {g.isHidden ? (
-                          !g.isDistributionRevoked && (
+                        <MoreHorizontal className="size-4" />
+                      </button>
+
+                      {isMenuOpen && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 mt-1 w-52 rounded-lg border border-white/[0.1] bg-[#121622] py-1 shadow-xl z-30"
+                        >
+                          {!g.isDistributionRevoked && (
+                            <Link
+                              role="menuitem"
+                              href={`/${locale}/game/${g.slug || ""}`}
+                              onClick={() => setOpenMenuId(null)}
+                              className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-zinc-200 hover:text-white hover:bg-white/[0.07] transition-colors"
+                            >
+                              <ExternalLink className="size-3.5 text-zinc-400" />
+                              <span>{isVi ? "Xem trang cửa hàng" : isZh ? "前往商店页面" : "Go to Store Page"}</span>
+                            </Link>
+                          )}
+                          <div className="my-1 border-t border-white/[0.07]" />
+                          {g.isHidden ? (
+                            !g.isDistributionRevoked && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => restoreGame(g.gameId)}
+                                className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                              >
+                                <Eye className="size-3.5" />
+                                <span>{isVi ? "Khôi phục hiển thị" : "Restore visibility"}</span>
+                              </button>
+                            )
+                          ) : (
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => restoreGame(g.gameId)}
-                              className="w-full px-3 py-2 text-left text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                              onClick={() => hideGame(g.gameId)}
+                              className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-zinc-200 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
                             >
-                              {isVi ? "Khôi phục hiển thị" : "Restore visibility"}
+                              <EyeOff className="size-3.5 text-zinc-400" />
+                              <span>{isVi ? "Ẩn khỏi danh sách" : "Hide from library"}</span>
                             </button>
-                          )
-                        ) : (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => hideGame(g.gameId)}
-                            className="w-full px-3 py-2 text-left text-xs text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
-                          >
-                            {isVi ? "Ẩn khỏi danh sách" : "Hide from library"}
-                          </button>
-                        )}
-                        {g.canRemove && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => removeFromLibrary(g.gameId, g.title)}
-                            className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                          >
-                            {isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}
-                          </button>
-                        )}
-                      </div>
-                    )}
+                          )}
+                          {g.canRemove && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => removeFromLibrary(g.gameId, g.title)}
+                              className="flex items-center gap-2 w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="size-3.5" />
+                              <span>{isVi ? "Gỡ khỏi thư viện" : isZh ? "移出游戏库" : "Remove from Library"}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </div>
                 </div>
               </article>

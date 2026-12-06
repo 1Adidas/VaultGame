@@ -1625,7 +1625,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                       </button>
                     )}
 
-                    {!isAdmin && !g.isOwned && g.status !== "Archived" && (
+                    {!isAdmin && g.status !== "Archived" && (
                       <button
                         onClick={toggleWishlist}
                         className={`btn-secondary w-full flex items-center justify-center gap-2 transition-colors ${isWishlisted ? "text-rose-400 border-rose-500/30 bg-rose-500/10" : ""
@@ -1634,8 +1634,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                         <Heart className={`size-4 ${isWishlisted ? "fill-rose-400" : ""}`} />
                         <span>
                           {isWishlisted
-                            ? (isVi ? "Đã Lưu Yêu Thích" : isZh ? "已在愿望单" : "Wishlisted")
-                            : (isVi ? "Thêm Vào Yêu Thích" : isZh ? "加入愿望单" : "Add to Wishlist")}
+                            ? (isVi ? "Đã lưu yêu thích" : isZh ? "已在愿望单" : "Wishlisted")
+                            : (isVi ? "Thêm vào yêu thích" : isZh ? "加入愿望单" : "Add to Wishlist")}
                         </span>
                       </button>
                     )}
