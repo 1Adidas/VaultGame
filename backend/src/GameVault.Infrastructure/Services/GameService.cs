@@ -142,7 +142,14 @@ public class GameService(AppDbContext db, ICacheService cache, IConfiguration co
         if (game.UnityDemo is null || !game.UnityDemo.IsActive)
             throw new AppException("DEMO_NOT_FOUND", "Trò chơi này hiện chưa có bản chơi thử.", 404);
 
-        game.DemoPlayCount++;
+        var isAdmin = userId.HasValue && await db.UserRoles
+            .AsNoTracking()
+            .AnyAsync(ur => ur.UserId == userId.Value && ur.Role.Name == RoleNames.Admin, ct);
+
+        if (!isAdmin)
+        {
+            game.DemoPlayCount++;
+        }
 
         var history = new Domain.Entities.DemoPlayHistory
         {

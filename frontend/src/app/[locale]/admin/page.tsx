@@ -7,7 +7,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/auth/store";
 import {
   LayoutDashboard, Gamepad2, ShoppingBag, Users as UsersIcon,
-  DollarSign, HelpCircle, BarChart3, Loader2, Shield
+  DollarSign, HelpCircle, BarChart3, Loader2
 } from "lucide-react";
 
 function TabLoading() {
@@ -34,9 +34,6 @@ const UsersTab = dynamic(() => import("@/components/admin/UsersTab"), {
   loading: () => <TabLoading />,
 });
 const RevenueTab = dynamic(() => import("@/components/admin/RevenueTab"), {
-  loading: () => <TabLoading />,
-});
-const AuditLogsTab = dynamic(() => import("@/components/admin/AuditLogsTab"), {
   loading: () => <TabLoading />,
 });
 const HelpTab = dynamic(() => import("@/components/admin/HelpTab"), {
@@ -66,7 +63,6 @@ export default function AdminPage() {
     { id: "orders", label: isVi ? "Đơn hàng" : isZh ? "订单管理" : "Orders", icon: ShoppingBag },
     { id: "users", label: isVi ? "Người dùng" : isZh ? "用户管理" : "Users", icon: UsersIcon },
     { id: "revenue", label: isVi ? "Doanh thu" : isZh ? "营收报表" : "Revenue", icon: DollarSign },
-    { id: "audit", label: isVi ? "Nhật ký hệ thống" : isZh ? "审计日志" : "Audit Logs", icon: Shield },
     { id: "help", label: isVi ? "Hướng dẫn & Hỗ trợ" : isZh ? "帮助指南" : "Help & Guide", icon: HelpCircle },
   ];
 
@@ -129,7 +125,6 @@ export default function AdminPage() {
         {activeTab === "orders" && <OrdersTab />}
         {activeTab === "users" && <UsersTab />}
         {activeTab === "revenue" && <RevenueTab />}
-        {activeTab === "audit" && <AuditLogsTab />}
         {activeTab === "help" && <HelpTab />}
       </main>
     </div>

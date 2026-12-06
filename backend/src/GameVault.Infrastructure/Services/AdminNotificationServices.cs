@@ -856,6 +856,20 @@ public class AdminService(
             ? new HashSet<Guid>()
             : await db.UserGames.AsNoTracking().Where(ug => pagedGameIds.Contains(ug.GameId)).Select(ug => ug.GameId).Distinct().ToHashSetAsync(ct);
 
+        var adminUserIds = await db.UserRoles.AsNoTracking()
+            .Where(ur => ur.Role.Name == RoleNames.Admin)
+            .Select(ur => ur.UserId)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var demoCountsByGame = pagedGameIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await db.DemoPlayHistories.AsNoTracking()
+                .Where(d => pagedGameIds.Contains(d.GameId) && (d.UserId == null || !adminUserIds.Contains(d.UserId.Value)))
+                .GroupBy(d => d.GameId)
+                .Select(grp => new { GameId = grp.Key, Count = grp.Count() })
+                .ToDictionaryAsync(x => x.GameId, x => x.Count, ct);
+
         var mapped = games.Select(g => new AdminGameListDto(
             g.Id,
             g.Title,
@@ -870,7 +884,7 @@ public class AdminService(
             string.Join(", ", g.GameCategories.Select(gc => gc.Category.Name)),
             g.Images.Where(i => i.IsPrimary).Select(i => i.Url).FirstOrDefault()
                 ?? g.Images.Select(i => i.Url).FirstOrDefault(),
-            g.DemoPlayCount,
+            demoCountsByGame.GetValueOrDefault(g.Id, 0),
             g.Images.Any(),
             g.Videos.Any(),
             g.UnityDemo != null && g.UnityDemo.IsActive,
@@ -1514,7 +1528,17 @@ public class AdminService(
         }
 
         var demoPlayHistories = await db.DemoPlayHistories.Where(d => d.UserId == userId).ToListAsync(ct);
-        db.DemoPlayHistories.RemoveRange(demoPlayHistories);
+        if (demoPlayHistories.Count > 0)
+        {
+            var removedDemoCounts = demoPlayHistories.GroupBy(d => d.GameId).ToDictionary(grp => grp.Key, grp => grp.Count());
+            var demoGameIds = removedDemoCounts.Keys.ToList();
+            var demoGames = await db.Games.Where(g => demoGameIds.Contains(g.Id)).ToListAsync(ct);
+            foreach (var dg in demoGames)
+            {
+                dg.DemoPlayCount = Math.Max(0, dg.DemoPlayCount - removedDemoCounts[dg.Id]);
+            }
+            db.DemoPlayHistories.RemoveRange(demoPlayHistories);
+        }
 
         var tokens = await db.AuthVerificationTokens.Where(t => t.Email == user.Email).ToListAsync(ct);
         db.AuthVerificationTokens.RemoveRange(tokens);

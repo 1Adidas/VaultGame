@@ -492,6 +492,14 @@ export default function GamesTab() {
         reason: revokeReason.trim() || undefined,
       });
       refetchGames();
+      setEditingGame((prev: any) =>
+        prev && prev.id === revokingGame.id
+          ? { ...prev, isDistributionRevoked: nextRevoke, status: nextRevoke && prev.status === "Published" ? "Archived" : prev.status }
+          : prev
+      );
+      if (nextRevoke && status === "Published") {
+        setStatus("Archived");
+      }
       setRevokingGame(null);
       setRevokeReason("");
       useToastStore.getState().success(
@@ -1256,6 +1264,46 @@ export default function GamesTab() {
                 )}
               </div>
             </div>
+
+            {editingGame && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-zinc-950/60 px-4 py-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                    <Shield className={`size-4 ${editingGame.isDistributionRevoked ? "text-rose-400" : "text-zinc-400"}`} />
+                    <span>
+                      Quyền phân phối:{" "}
+                      {editingGame.isDistributionRevoked ? (
+                        <span className="text-rose-400">Đã thu hồi (chặn tải &amp; khởi chạy)</span>
+                      ) : (
+                        <span className="text-emerald-400">Bình thường</span>
+                      )}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Lưu trữ (Archived) chỉ ngừng bán mới; Thu hồi phân phối sẽ khóa luôn quyền tải/chơi của người đã mua (DMCA / lỗi nghiêm trọng).
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setRevokingGame({
+                      id: editingGame.id,
+                      title: editingGame.title || title,
+                      isRevoked: !!editingGame.isDistributionRevoked,
+                    });
+                    setRevokeReason("");
+                  }}
+                  className={`text-xs font-semibold ${
+                    editingGame.isDistributionRevoked
+                      ? "bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-600 hover:text-white"
+                      : "bg-rose-600/20 text-rose-300 border border-rose-500/30 hover:bg-rose-600 hover:text-white"
+                  }`}
+                >
+                  {editingGame.isDistributionRevoked ? "Khôi phục phân phối" : "Thu hồi phân phối"}
+                </Button>
+              </div>
+            )}
 
             {/* System Requirements */}
             <div className="p-4 bg-zinc-950/40 rounded-2xl border border-white/5 space-y-4">
@@ -2126,18 +2174,6 @@ export default function GamesTab() {
                           className="hover:bg-violet-500/10 hover:text-violet-400 p-2"
                         >
                           <Edit className="size-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setRevokingGame({ id: g.id, title: g.title, isRevoked: !!g.isDistributionRevoked });
-                            setRevokeReason("");
-                          }}
-                          title={g.isDistributionRevoked ? "Khôi phục quyền phân phối" : "Thu hồi quyền phân phối"}
-                          className={`p-2 ${g.isDistributionRevoked ? "text-amber-400 hover:bg-amber-500/10" : "hover:bg-rose-500/10 hover:text-rose-400"}`}
-                        >
-                          <Shield className="size-4" />
                         </Button>
                         {!g.hasOrders && (
                           <Button
