@@ -188,6 +188,16 @@ public class AdminService(
         if (game.IsDistributionRevoked && targetStatus == GameStatus.Published)
             throw new AppException("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối, cần gỡ thu hồi trước khi chuyển sang Published.", 400);
 
+        if (targetStatus == GameStatus.Draft && game.Status != GameStatus.Draft)
+        {
+            var hasHistory = await db.OrderItems.AnyAsync(oi => oi.GameId == id, ct)
+                || await db.UserGames.AnyAsync(ug => ug.GameId == id, ct);
+            if (hasHistory)
+            {
+                throw new AppException("GAME_CANNOT_REVERT_TO_DRAFT", "Trò chơi đã phát sinh đơn hàng hoặc đã có người sở hữu không thể chuyển về Draft. Vui lòng sử dụng trạng thái Archived.", 400);
+            }
+        }
+
         var oldActivePrice = game.DiscountPrice ?? game.Price;
         var newActivePrice = request.DiscountPrice ?? request.Price;
         bool isDiscounted = targetStatus == GameStatus.Published && !game.IsDistributionRevoked && newActivePrice < oldActivePrice;

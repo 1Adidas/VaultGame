@@ -74,6 +74,15 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         var normalizedStatus = request.Status?.Trim();
         if (string.Equals(normalizedStatus, GameVault.Domain.Enums.GameStatus.Draft, StringComparison.OrdinalIgnoreCase))
         {
+            if (game.Status != GameVault.Domain.Enums.GameStatus.Draft)
+            {
+                var hasHistory = await db.OrderItems.AnyAsync(oi => oi.GameId == id, ct)
+                    || await db.UserGames.AnyAsync(ug => ug.GameId == id, ct);
+                if (hasHistory)
+                {
+                    return BadRequest(ApiResponse<object>.Fail("GAME_CANNOT_REVERT_TO_DRAFT", "Trò chơi đã phát sinh đơn hàng hoặc đã có người sở hữu không thể chuyển về Draft. Vui lòng sử dụng trạng thái Archived."));
+                }
+            }
             game.Status = GameVault.Domain.Enums.GameStatus.Draft;
         }
         else if (string.Equals(normalizedStatus, GameVault.Domain.Enums.GameStatus.Published, StringComparison.OrdinalIgnoreCase))

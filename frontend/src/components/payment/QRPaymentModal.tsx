@@ -54,6 +54,7 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
 
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const simulateTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
   const runIdRef = useRef(0);
   const hasConfirmedRef = useRef(false);
@@ -68,6 +69,10 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
+    }
+    if (simulateTimerRef.current) {
+      clearTimeout(simulateTimerRef.current);
+      simulateTimerRef.current = null;
     }
   };
 
@@ -152,6 +157,24 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
 
       startPolling(paymentData.id);
       startCountdown(paymentData.id);
+
+      const isSimulateEnabled =
+        process.env.NEXT_PUBLIC_SEPAY_SIMULATE?.trim().toLowerCase() === "true";
+      if (isSimulateEnabled) {
+        simulateTimerRef.current = setTimeout(async () => {
+          if (!isMountedRef.current || hasConfirmedRef.current || runIdRef.current !== currentRunId) {
+            return;
+          }
+          try {
+            await api.post(`/dev/simulate-payment/${paymentData.id}`);
+            if (isMountedRef.current && runIdRef.current === currentRunId) {
+              await handlePaymentConfirmed();
+            }
+          } catch (simErr) {
+            console.error("Auto simulate payment failed:", simErr);
+          }
+        }, 8000);
+      }
     } catch (error: any) {
       if (isMountedRef.current && runIdRef.current === currentRunId) {
         console.error("Payment initiation failed:", error);
