@@ -389,6 +389,9 @@ public class OrderCancellationRequest
     public string? AdminNote { get; set; }
     public string? RefundMethod { get; set; }
     public string? RefundReference { get; set; }
+    public string? RefundBankName { get; set; }
+    public string? RefundAccountNumber { get; set; }
+    public string? RefundAccountHolder { get; set; }
     public Guid? ReviewedByAdminId { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public Guid? RefundedByAdminId { get; set; }

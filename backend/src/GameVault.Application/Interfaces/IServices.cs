@@ -96,7 +96,7 @@ public interface IAdminService
     Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);
     Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default);
     Task<(IReadOnlyList<AdminUserDto> Items, int Total)> GetAdminUsersPagedAsync(int? page, int? pageSize, string? q = null, CancellationToken ct = default);
-    Task ToggleUserActiveAsync(Guid userId, CancellationToken ct = default);
+    Task ToggleUserActiveAsync(Guid userId, string? reason = null, CancellationToken ct = default);
     Task<AdminRevenueDto> GetRevenueDetailsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default);
     Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);

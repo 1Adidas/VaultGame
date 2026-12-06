@@ -39,7 +39,7 @@ export default function AuditLogsTab() {
         <div>
           <h1 className="text-3xl font-bold text-white flex items-center gap-2.5">
             <Shield className="size-7 text-violet-400" />
-            Nhật Ký Hệ Thống (Audit Logs)
+            Nhật Ký Quản Trị Hệ Thống (Audit Logs)
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
             Ghi nhận toàn bộ thao tác nhạy cảm của quản trị viên: khóa tài khoản, duyệt hoàn tiền, đối soát thanh toán, thu hồi phân phối, xóa dữ liệu.

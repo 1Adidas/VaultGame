@@ -78,7 +78,7 @@ export default function OrdersTab() {
   const [submittingCancel, setSubmittingCancel] = useState(false);
 
   // Step 1 Refund Approval
-  const [approvingOrder, setApprovingOrder] = useState<{ id: string; code: string } | null>(null);
+  const [approvingOrder, setApprovingOrder] = useState<{ id: string; code: string; bankSummary?: string } | null>(null);
   const [adminNote, setAdminNote] = useState("");
   const [refundMethod, setRefundMethod] = useState("BankTransfer");
   const [refundReference, setRefundReference] = useState("");
@@ -89,7 +89,7 @@ export default function OrdersTab() {
   const [submittingReject, setSubmittingReject] = useState(false);
 
   // Step 2 Complete Refund -> Refunded
-  const [completingRefundOrder, setCompletingRefundOrder] = useState<{ id: string; code: string; refundMethod?: string } | null>(null);
+  const [completingRefundOrder, setCompletingRefundOrder] = useState<{ id: string; code: string; refundMethod?: string; bankSummary?: string } | null>(null);
   const [completeRefundRef, setCompleteRefundRef] = useState("");
   const [completeRefundMethod, setCompleteRefundMethod] = useState("BankTransfer");
   const [completeRefundNote, setCompleteRefundNote] = useState("");
@@ -498,6 +498,16 @@ export default function OrdersTab() {
                           <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${getStatusStyle(o.status)}`}>
                             {getStatusLabel(o.status)}
                           </span>
+                          {o.isOverdueRefund && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold border bg-rose-500/15 text-rose-400 border-rose-500/30">
+                              Quá hạn chuyển &gt;24h
+                            </span>
+                          )}
+                          {(o.downloadUsageSummary || o.playTimeMinutes > 0) && (
+                            <span className="text-[10px] text-zinc-400">
+                              Sử dụng: {o.downloadUsageSummary || "Chưa tải"} · {o.playTimeMinutes ?? 0} phút
+                            </span>
+                          )}
                           {o.cancelReason && (
                             <span className="text-[10px] text-zinc-400 break-words">
                               Lý do: {o.cancelReason}
@@ -532,6 +542,11 @@ export default function OrdersTab() {
                                     <span className="text-zinc-500">{formatDateTime(req.createdAt)}</span>
                                   </div>
                                   <div className="text-zinc-400">Lý do: {req.reason}</div>
+                                  {(req.refundBankName || req.refundAccountNumber || req.refundAccountHolder) && (
+                                    <div className="text-sky-300 font-mono">
+                                      TK nhận hoàn: {[req.refundBankName, req.refundAccountNumber, req.refundAccountHolder].filter(Boolean).join(" · ")}
+                                    </div>
+                                  )}
                                   {req.adminNote && <div className="text-zinc-400">Admin: {req.adminNote}</div>}
                                 </div>
                               ))}
@@ -550,7 +565,9 @@ export default function OrdersTab() {
                             <>
                               <button
                                 onClick={() => {
-                                  setApprovingOrder({ id: o.id, code: o.orderCode });
+                                  const bankReq = (o.cancellationRequests ?? []).find((r: any) => r.refundAccountNumber || r.refundBankName || r.refundAccountHolder);
+                                  const bankSummary = bankReq ? [bankReq.refundBankName, bankReq.refundAccountNumber, bankReq.refundAccountHolder].filter(Boolean).join(" · ") : undefined;
+                                  setApprovingOrder({ id: o.id, code: o.orderCode, bankSummary });
                                   setAdminNote("");
                                   setRefundMethod("BankTransfer");
                                   setRefundReference("");
@@ -573,7 +590,9 @@ export default function OrdersTab() {
                           {o.status === "CancellationApproved" && (
                             <button
                               onClick={() => {
-                                setCompletingRefundOrder({ id: o.id, code: o.orderCode, refundMethod: o.refundMethod });
+                                const bankReq = (o.cancellationRequests ?? []).find((r: any) => r.refundAccountNumber || r.refundBankName || r.refundAccountHolder);
+                                const bankSummary = bankReq ? [bankReq.refundBankName, bankReq.refundAccountNumber, bankReq.refundAccountHolder].filter(Boolean).join(" · ") : undefined;
+                                setCompletingRefundOrder({ id: o.id, code: o.orderCode, refundMethod: o.refundMethod, bankSummary });
                                 setCompleteRefundMethod(o.refundMethod || "BankTransfer");
                                 setCompleteRefundRef("");
                                 setCompleteRefundNote("");
@@ -673,6 +692,12 @@ export default function OrdersTab() {
               <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
                 Hệ thống sẽ thu hồi quyền sở hữu game và chuyển đơn sang trạng thái Chờ hoàn tiền (CancellationApproved). Sau khi chuyển tiền thật cho khách, hãy bấm "Hoàn tất hoàn tiền" để chuyển sang Refunded.
               </p>
+              {approvingOrder.bankSummary && (
+                <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+                  <span className="font-semibold">TK nhận hoàn khách cung cấp:</span>{" "}
+                  <span className="font-mono">{approvingOrder.bankSummary}</span>
+                </div>
+              )}
             </div>
             <div className="space-y-3">
               <div>
@@ -775,6 +800,12 @@ export default function OrdersTab() {
               <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
                 Chỉ bấm xác nhận sau khi đã chuyển tiền thành công cho khách hàng. Đơn hàng sẽ chuyển sang trạng thái Refunded vĩnh viễn.
               </p>
+              {completingRefundOrder.bankSummary && (
+                <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+                  <span className="font-semibold">TK nhận hoàn khách cung cấp:</span>{" "}
+                  <span className="font-mono">{completingRefundOrder.bankSummary}</span>
+                </div>
+              )}
             </div>
             <div className="space-y-3">
               <div>

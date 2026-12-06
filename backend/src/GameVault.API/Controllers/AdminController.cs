@@ -292,6 +292,8 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
                     break;
             }
             await db.SaveChangesAsync(ct);
+            await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.UploadAsset", "Game", id.ToString(),
+                $"Uploaded {normalizedType}: {file.FileName} ({file.Length} bytes)", ct: ct);
             cache.InvalidateGames();
             return Ok(ApiResponse<object>.Ok(new { fileId, url }));
         }
@@ -1026,14 +1028,14 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
     }
 
     [HttpPost("users/{userId:guid}/toggle-active")]
-    public async Task<ActionResult<ApiResponse<object>>> ToggleUserActive(Guid userId, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<object>>> ToggleUserActive(Guid userId, [FromBody] ToggleUserActiveRequest? request = null, CancellationToken ct = default)
     {
         var currentUserId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         if (currentUserId == userId)
         {
             return BadRequest(ApiResponse<object>.Fail("CANNOT_BLOCK_SELF", "Bạn không thể tự khóa tài khoản của chính mình / You cannot lock your own account."));
         }
-        await admin.ToggleUserActiveAsync(userId, ct);
+        await admin.ToggleUserActiveAsync(userId, request?.Reason, ct);
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 

@@ -7,6 +7,7 @@ using GameVault.Application.Interfaces;
 using GameVault.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace GameVault.API.Controllers;
@@ -59,6 +60,7 @@ public class LibraryController(ILibraryService library, AppDbContext db, IConfig
         => Ok(ApiResponse<DownloadLinkDto>.Ok(await library.GetDownloadLinkAsync(UserId, gameId, ct)));
 
     [HttpGet("{gameId:guid}/installer/stream")]
+    [EnableRateLimiting("installer-download")]
     public async Task<IActionResult> InstallerStream(
         Guid gameId,
         [FromQuery] Guid requestId,

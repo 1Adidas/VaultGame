@@ -489,6 +489,8 @@ public class AdminService(
         var totalFreeClaims = await db.Games.SumAsync(g => g.FreeClaimCount, ct);
         var pendingLatePayments = await db.LatePaymentTransactions.CountAsync(lp => lp.Status == LatePaymentStatus.PendingReview, ct);
         var pendingRefunds = await db.Orders.CountAsync(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved, ct);
+        var overdueCutoff = DateTime.UtcNow.AddHours(-24);
+        var overdueRefundsCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.CancellationApproved && o.UpdatedAt < overdueCutoff, ct);
 
         var revenueByGameId = await db.OrderItems.AsNoTracking()
             .Where(oi => (oi.Order.Status == OrderStatus.Paid || oi.Order.Status == OrderStatus.CancellationPending) && oi.LineTotal > 0)
@@ -530,7 +532,8 @@ public class AdminService(
 
         return new AdminStatsDto(
             revenue, paidOrdersCount, usersCount, gamesCount, downloadsCount, demosCount,
-            top, recentDemos, totalPurchases, totalFreeClaims, pendingLatePayments, pendingRefunds);
+            top, recentDemos, totalPurchases, totalFreeClaims, pendingLatePayments, pendingRefunds,
+            overdueRefundsCount);
     }
 
     public async Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default)
@@ -579,28 +582,68 @@ public class AdminService(
 
         var orders = await query.ToListAsync(ct);
 
-        var mapped = orders.Select(o => new AdminOrderDto(
-            o.Id,
-            o.OrderCode,
-            o.User.Email,
-            o.User.FullName,
-            o.TotalAmount,
-            o.Status,
-            o.CreatedAt,
-            o.Items.Select(i => new AdminOrderItemDto(i.Game.Title, i.UnitPrice, i.LineTotal)).ToList(),
-            o.CancelReason,
-            o.AdminNote,
-            o.CompletedAt,
-            o.RefundMethod,
-            o.RefundReference,
-            o.RefundedAt,
-            o.CancellationRequests
-                .OrderByDescending(r => r.CreatedAt)
-                .Select(r => new OrderCancellationRequestDto(
-                    r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
-                    r.CreatedAt, r.ReviewedAt, r.RefundedAt))
-                .ToList()
-        )).ToList();
+        var orderUserIds = orders.Select(o => o.UserId).Distinct().ToList();
+        var orderGameIds = orders.SelectMany(o => o.Items.Select(i => i.GameId)).Distinct().ToList();
+
+        var ownedUsage = orderUserIds.Count > 0 && orderGameIds.Count > 0
+            ? await db.UserGames.AsNoTracking()
+                .Where(ug => orderUserIds.Contains(ug.UserId) && orderGameIds.Contains(ug.GameId))
+                .ToListAsync(ct)
+            : new List<UserGame>();
+
+        var dlUsage = orderUserIds.Count > 0 && orderGameIds.Count > 0
+            ? await db.DownloadHistories.AsNoTracking()
+                .Where(d => orderUserIds.Contains(d.UserId) && orderGameIds.Contains(d.GameId))
+                .ToListAsync(ct)
+            : new List<DownloadHistory>();
+
+        var overdueCutoff = DateTime.UtcNow.AddHours(-24);
+        var activeDlCutoff = DateTime.UtcNow.AddMinutes(-30);
+
+        var mapped = orders.Select(o =>
+        {
+            var gameIds = o.Items.Select(i => i.GameId).ToHashSet();
+            var userOwned = ownedUsage.Where(ug => ug.UserId == o.UserId && gameIds.Contains(ug.GameId) && (ug.OrderId == o.Id || ug.OrderId == null)).ToList();
+            var playMinutes = userOwned.Sum(ug => ug.PlayTimeMinutes);
+            var dls = dlUsage.Where(d => d.UserId == o.UserId && gameIds.Contains(d.GameId) && d.DownloadedAt >= o.CreatedAt).ToList();
+
+            string downloadUsageSummary =
+                (dls.Any(d => d.DownloadStatus == DownloadHistoryStatus.Completed) || userOwned.Any(ug => ug.LastDownloadAt != null))
+                    ? "Đã tải hoàn tất"
+                    : dls.Any(d => d.DownloadStatus == DownloadHistoryStatus.Downloading && d.DownloadedAt >= activeDlCutoff)
+                        ? "Đang tải dở"
+                        : dls.Any(d => d.DownloadStatus == DownloadHistoryStatus.Failed || d.DownloadStatus == DownloadHistoryStatus.Cancelled || d.DownloadStatus == DownloadHistoryStatus.Downloading)
+                            ? "Tải lỗi / Hủy"
+                            : "Chưa tải";
+
+            var isOverdueRefund = o.Status == OrderStatus.CancellationApproved && o.UpdatedAt < overdueCutoff;
+
+            return new AdminOrderDto(
+                o.Id,
+                o.OrderCode,
+                o.User.Email,
+                o.User.FullName,
+                o.TotalAmount,
+                o.Status,
+                o.CreatedAt,
+                o.Items.Select(i => new AdminOrderItemDto(i.Game.Title, i.UnitPrice, i.LineTotal)).ToList(),
+                o.CancelReason,
+                o.AdminNote,
+                o.CompletedAt,
+                o.RefundMethod,
+                o.RefundReference,
+                o.RefundedAt,
+                o.CancellationRequests
+                    .OrderByDescending(r => r.CreatedAt)
+                    .Select(r => new OrderCancellationRequestDto(
+                        r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
+                        r.CreatedAt, r.ReviewedAt, r.RefundedAt,
+                        r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder))
+                    .ToList(),
+                downloadUsageSummary,
+                playMinutes,
+                isOverdueRefund);
+        }).ToList();
 
         return (mapped, total);
     }
@@ -613,6 +656,7 @@ public class AdminService(
     {
         var query = db.Users.AsNoTracking()
             .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
+            .Where(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(q))
@@ -651,10 +695,23 @@ public class AdminService(
         return (mapped, total);
     }
 
-    public async Task ToggleUserActiveAsync(Guid userId, CancellationToken ct = default)
+    public async Task ToggleUserActiveAsync(Guid userId, string? reason = null, CancellationToken ct = default)
     {
         var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role).FirstOrDefaultAsync(u => u.Id == userId, ct)
             ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
+
+        if (userId == CurrentAdminId)
+            throw new AppException("CANNOT_LOCK_SELF", "Không thể tự khóa tài khoản quản trị của chính mình.", 400);
+
+        if (user.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+            throw new AppException("CANNOT_LOCK_ADMIN", "Không thể khóa hoặc thay đổi trạng thái tài khoản Quản trị viên (Admin).", 400);
+
+        var willLock = user.IsActive;
+        var cleanReason = reason?.Trim();
+        if (willLock && string.IsNullOrWhiteSpace(cleanReason))
+        {
+            throw new AppException("LOCK_REASON_REQUIRED", "Vui lòng nhập lý do khóa tài khoản để lưu vết kiểm toán và thông báo cho người dùng.", 400);
+        }
 
         user.IsActive = !user.IsActive;
         user.TokenVersion++;
@@ -676,7 +733,41 @@ public class AdminService(
         await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail,
             user.IsActive ? "User.Unlock" : "User.Lock",
             "User", userId.ToString(),
-            $"{(user.IsActive ? "Unlocked" : "Locked")} user {user.Email}", ct: ct);
+            user.IsActive
+                ? $"Unlocked user {user.Email}"
+                : $"Locked user {user.Email}. Reason={cleanReason}", ct: ct);
+
+        try
+        {
+            var body = user.IsActive
+                ? EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "TRẠNG THÁI TÀI KHOẢN",
+                    fullName: user.FullName,
+                    introParagraph: "Tài khoản GameVault của bạn đã được mở khóa và có thể đăng nhập lại bình thường.",
+                    details:
+                    [
+                        ("Tài khoản", user.Email),
+                        ("Trạng thái", "Đang hoạt động"),
+                    ])
+                : EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "CẢNH BÁO BẢO MẬT TÀI KHOẢN",
+                    fullName: user.FullName,
+                    introParagraph: "Tài khoản GameVault của bạn đã tạm thời bị khóa bởi quản trị viên.",
+                    details:
+                    [
+                        ("Tài khoản", user.Email),
+                        ("Trạng thái", "Đã khóa"),
+                        ("Lý do khóa", cleanReason ?? "Vi phạm điều khoản sử dụng"),
+                    ],
+                    closingParagraph: "Nếu bạn cho rằng đây là nhầm lẫn hoặc cần khiếu nại bảo toàn thư viện game, vui lòng liên hệ hỗ trợ qua email support@gamevault.com.");
+
+            _ = email.TrySendAsync(
+                user.Email,
+                user.IsActive ? "GameVault - Tài khoản của bạn đã được mở khóa" : "GameVault - Thông báo tạm khóa tài khoản",
+                body,
+                CancellationToken.None);
+        }
+        catch { }
     }
 
     public async Task<AdminRevenueDto> GetRevenueDetailsAsync(CancellationToken ct = default)
@@ -886,6 +977,25 @@ public class AdminService(
         // Revoke only licenses strictly tied to this order
         var previousItems = order.Items.Select(oi => oi.GameId).ToList();
         var userGames = await db.UserGames.Where(ug => ug.UserId == order.UserId && ug.OrderId == orderId).ToListAsync(ct);
+
+        var pendingReq = order.CancellationRequests
+            .Where(r => r.Status == CancellationRequestStatus.Pending)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefault();
+
+        if (pendingReq != null && previousItems.Count > 0)
+        {
+            var downloadedAfterRequest = await db.DownloadHistories.AsNoTracking()
+                .AnyAsync(d => d.UserId == order.UserId && previousItems.Contains(d.GameId)
+                    && d.DownloadStatus == DownloadHistoryStatus.Completed && d.DownloadedAt >= pendingReq.CreatedAt, ct);
+            var playedAfterRequest = userGames.Any(ug =>
+                (ug.LastPlayedAt != null && ug.LastPlayedAt >= pendingReq.CreatedAt) ||
+                (ug.LastDownloadAt != null && ug.LastDownloadAt >= pendingReq.CreatedAt));
+
+            if (downloadedAfterRequest || playedAfterRequest)
+                throw new AppException("ORDER_REFUND_INELIGIBLE", "Người dùng đã tải hoàn tất hoặc mở chơi game sau khi gửi yêu cầu hoàn tiền.", 400);
+        }
+
         if (userGames.Count > 0)
         {
             db.UserGames.RemoveRange(userGames);
@@ -913,10 +1023,6 @@ public class AdminService(
         order.RefundReference = reference;
         order.UpdatedAt = DateTime.UtcNow;
 
-        var pendingReq = order.CancellationRequests
-            .Where(r => r.Status == CancellationRequestStatus.Pending)
-            .OrderByDescending(r => r.CreatedAt)
-            .FirstOrDefault();
         if (pendingReq != null)
         {
             pendingReq.Status = CancellationRequestStatus.Approved;
@@ -984,16 +1090,21 @@ public class AdminService(
         if (revokedGameIds.Count == 0) return;
 
         var reviews = await db.Reviews
-            .Where(r => r.UserId == userId && revokedGameIds.Contains(r.GameId) && (r.IsVerifiedPurchase || r.Rating != null))
+            .Where(r => r.UserId == userId && revokedGameIds.Contains(r.GameId) && r.ParentId == null)
             .ToListAsync(ct);
 
         if (reviews.Count == 0) return;
 
-        foreach (var r in reviews)
+        var reviewIds = reviews.Select(r => r.Id).ToList();
+        var childReplies = await db.Reviews
+            .Where(r => r.ParentId.HasValue && reviewIds.Contains(r.ParentId.Value))
+            .ToListAsync(ct);
+
+        if (childReplies.Count > 0)
         {
-            r.IsVerifiedPurchase = false;
-            r.Rating = null;
+            db.Reviews.RemoveRange(childReplies);
         }
+        db.Reviews.RemoveRange(reviews);
         await db.SaveChangesAsync(ct);
 
         var games = await db.Games.Where(g => revokedGameIds.Contains(g.Id)).ToListAsync(ct);
@@ -1038,6 +1149,7 @@ public class AdminService(
             .Where(r => r.Status == CancellationRequestStatus.Pending)
             .OrderByDescending(r => r.CreatedAt)
             .FirstOrDefault();
+
         if (pendingReq != null)
         {
             pendingReq.Status = CancellationRequestStatus.Rejected;
@@ -1293,6 +1405,10 @@ public class AdminService(
         else if (action == LatePaymentStatus.Ignored)
         {
             late.Status = LatePaymentStatus.Ignored;
+            await notifications.CreateAsync(order.UserId, NotificationType.System,
+                $"Kết quả đối soát giao dịch #{order.OrderCode}",
+                $"Giao dịch {late.TransactionId} ({late.Amount:N0} VND) không đủ điều kiện kích hoạt đơn hàng #{order.OrderCode}. Ghi chú đối soát: {note}",
+                order.Id, "Order", null, ct);
         }
         else
         {
@@ -1344,6 +1460,23 @@ public class AdminService(
                         closingParagraph: "Khoản tiền sẽ được xử lý hoàn trả theo quy định đối soát của GameVault.");
 
                     _ = email.TrySendAsync(user.Email, $"GameVault - Thông báo đối soát hoàn trả giao dịch đơn hàng #{order.OrderCode}", body, CancellationToken.None);
+                }
+                else if (late.Status == LatePaymentStatus.Ignored)
+                {
+                    var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                        categoryLabel: "ĐỐI SOÁT GIAO DỊCH",
+                        fullName: user.FullName,
+                        introParagraph: $"Giao dịch ghi nhận cho đơn hàng #{order.OrderCode} đã được kiểm tra nhưng chưa đủ điều kiện kích hoạt.",
+                        details:
+                        [
+                            ("Mã đơn hàng", $"#{order.OrderCode}"),
+                            ("Mã giao dịch", late.TransactionId),
+                            ("Số tiền ghi nhận", $"{late.Amount:N0} {order.Currency}"),
+                            ("Kết luận đối soát", note),
+                        ],
+                        closingParagraph: "Nếu bạn có biên lai chuyển khoản hợp lệ cần kiểm tra lại, vui lòng liên hệ hỗ trợ qua email support@gamevault.com.");
+
+                    _ = email.TrySendAsync(user.Email, $"GameVault - Kết quả đối soát giao dịch đơn hàng #{order.OrderCode}", body, CancellationToken.None);
                 }
             }
         }

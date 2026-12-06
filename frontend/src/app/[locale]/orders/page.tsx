@@ -35,6 +35,9 @@ export default function OrdersPage() {
 
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [refundBankName, setRefundBankName] = useState("");
+  const [refundAccountNumber, setRefundAccountNumber] = useState("");
+  const [refundAccountHolder, setRefundAccountHolder] = useState("");
   const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
   const [submittingCancel, setSubmittingCancel] = useState(false);
   const [activePayOrderId, setActivePayOrderId] = useState<string | null>(null);
@@ -81,9 +84,22 @@ export default function OrdersPage() {
       toastError(isVi ? "Vui lòng nhập lý do hủy đơn!" : isZh ? "请输入取消/退款理由！" : "Please provide a reason for cancellation!");
       return;
     }
+    if (!refundBankName.trim() || !refundAccountNumber.trim() || !refundAccountHolder.trim()) {
+      toastError(
+        isVi
+          ? "Vui lòng nhập đầy đủ thông tin tài khoản ngân hàng nhận tiền hoàn (Tên ngân hàng, Số tài khoản, Chủ tài khoản)!"
+          : "Please enter full bank details for the refund (Bank name, Account number, Account holder)!"
+      );
+      return;
+    }
     setSubmittingCancel(true);
     try {
-      await api.post(`/orders/${orderId}/cancel-request`, { reason: cancelReason });
+      await api.post(`/orders/${orderId}/cancel-request`, {
+        reason: cancelReason,
+        bankName: refundBankName.trim(),
+        bankAccountNumber: refundAccountNumber.trim(),
+        bankAccountHolder: refundAccountHolder.trim(),
+      });
       await refetch();
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("gv:refresh-notifications"));
@@ -97,6 +113,9 @@ export default function OrdersPage() {
       );
       setCancellingOrderId(null);
       setCancelReason("");
+      setRefundBankName("");
+      setRefundAccountNumber("");
+      setRefundAccountHolder("");
     } catch (e: any) {
       console.error(e);
       const errMsg = e?.response?.data?.error?.message || (isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : isZh ? "提交请求失败，请稍后重试！" : "Failed to submit request. Please try again!");
@@ -457,11 +476,52 @@ export default function OrdersPage() {
                         className="w-full rounded-xl border border-white/10 bg-[#0E131E] p-3 text-xs sm:text-sm text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
                       />
                     </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300">
+                          {isVi ? "Ngân hàng nhận tiền hoàn *" : "Refund Bank *"}
+                        </label>
+                        <input
+                          type="text"
+                          value={refundBankName}
+                          onChange={(e) => setRefundBankName(e.target.value)}
+                          placeholder="VD: Vietcombank, VPBank, MB..."
+                          className="w-full rounded-xl border border-white/10 bg-[#0E131E] px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300">
+                          {isVi ? "Số tài khoản *" : "Account Number *"}
+                        </label>
+                        <input
+                          type="text"
+                          value={refundAccountNumber}
+                          onChange={(e) => setRefundAccountNumber(e.target.value)}
+                          placeholder="VD: 0123456789"
+                          className="w-full rounded-xl border border-white/10 bg-[#0E131E] px-3 py-2 text-xs font-mono text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300">
+                          {isVi ? "Tên chủ tài khoản *" : "Account Holder *"}
+                        </label>
+                        <input
+                          type="text"
+                          value={refundAccountHolder}
+                          onChange={(e) => setRefundAccountHolder(e.target.value)}
+                          placeholder="VD: NGUYEN VAN A"
+                          className="w-full rounded-xl border border-white/10 bg-[#0E131E] px-3 py-2 text-xs uppercase text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                        />
+                      </div>
+                    </div>
                     <div className="flex justify-end gap-2">
                       <button
                         onClick={() => {
                           setCancellingOrderId(null);
                           setCancelReason("");
+                          setRefundBankName("");
+                          setRefundAccountNumber("");
+                          setRefundAccountHolder("");
                         }}
                         className="btn-secondary text-xs py-1.5 px-3"
                       >
@@ -507,6 +567,12 @@ export default function OrdersPage() {
                               <span className="text-zinc-500">{formatDateTimeShort(req.createdAt)}</span>
                             </div>
                             <p className="text-zinc-400">{isVi ? "Lý do:" : "Reason:"} {req.reason}</p>
+                            {(req.refundBankName || req.refundAccountNumber || req.refundAccountHolder) && (
+                              <p className="text-sky-300">
+                                {isVi ? "TK nhận hoàn:" : "Refund account:"}{" "}
+                                {[req.refundBankName, req.refundAccountNumber, req.refundAccountHolder].filter(Boolean).join(" · ")}
+                              </p>
+                            )}
                             {req.adminNote && <p className="text-zinc-200">{isVi ? "Phản hồi Admin:" : "Admin note:"} {req.adminNote}</p>}
                           </div>
                         ))}

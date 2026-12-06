@@ -127,7 +127,8 @@ public record ReviewDto(Guid Id, Guid GameId, Guid UserId, string UserName, stri
 public record OrderCancellationRequestDto(
     Guid Id, string Status, string Reason, string? AdminNote,
     string? RefundMethod, string? RefundReference,
-    DateTime CreatedAt, DateTime? ReviewedAt, DateTime? RefundedAt);
+    DateTime CreatedAt, DateTime? ReviewedAt, DateTime? RefundedAt,
+    string? RefundBankName = null, string? RefundAccountNumber = null, string? RefundAccountHolder = null);
 
 public record CreateOrderRequest(IReadOnlyList<Guid> GameIds);
 public record OrderDto(
@@ -157,7 +158,8 @@ public record AdminStatsDto(
     decimal TotalRevenue, int TotalOrders, int TotalUsers, int TotalGames,
     int TotalDownloads, int TotalDemoPlays, IReadOnlyList<TopGameDto> TopGames,
     IReadOnlyList<DemoPlayHistoryDto> RecentDemoPlays,
-    int TotalPurchases = 0, int TotalFreeClaims = 0, int PendingLatePayments = 0, int PendingRefunds = 0);
+    int TotalPurchases = 0, int TotalFreeClaims = 0, int PendingLatePayments = 0, int PendingRefunds = 0,
+    int OverdueRefundsCount = 0);
 
 public record DemoPlayHistoryDto(
     Guid Id, string GameTitle, string? UserFullName, string? UserEmail, DateTime PlayedAt, int? PlayDurationSeconds);
@@ -190,7 +192,8 @@ public record AdminOrderDto(
     decimal TotalAmount, string Status, DateTime CreatedAt, IReadOnlyList<AdminOrderItemDto> Items,
     string? CancelReason = null, string? AdminNote = null,
     DateTime? CompletedAt = null, string? RefundMethod = null, string? RefundReference = null,
-    DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null);
+    DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null,
+    string? DownloadUsageSummary = null, int PlayTimeMinutes = 0, bool IsOverdueRefund = false);
 
 public record AdminOrderItemDto(string GameTitle, decimal UnitPrice, decimal LineTotal);
 
@@ -265,7 +268,7 @@ public record AdminAnalyticsDto(
 );
 
 public record ResendVerificationRequest(string Email);
-public record RequestCancellationRequest(string Reason);
+public record RequestCancellationRequest(string Reason, string? BankName = null, string? BankAccountNumber = null, string? BankAccountHolder = null);
 public record ApproveCancellationRequest(string AdminNote, string? RefundMethod = null, string? RefundReference = null);
 public record RejectCancellationRequest(string AdminNote);
 public record CompleteRefundRequest(string RefundReference, string? RefundMethod = null, string? AdminNote = null);
@@ -281,3 +284,4 @@ public record ReconcileLatePaymentRequest(string Action, string AdminNote, strin
 public record AdminAuditLogDto(
     Guid Id, string AdminEmail, string Action, string TargetEntityType, string? TargetEntityId,
     string? Details, string? IpAddress, DateTime CreatedAt);
+public record ToggleUserActiveRequest(string? Reason = null);

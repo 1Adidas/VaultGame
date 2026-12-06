@@ -24,6 +24,7 @@ public class OrdersController(IOrderService orders, IPaymentService payments) : 
     private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     [HttpPost]
+    [EnableRateLimiting("orders-create")]
     public async Task<ActionResult<ApiResponse<OrderDto>>> Create(CreateOrderRequest request, CancellationToken ct)
         => Ok(ApiResponse<OrderDto>.Ok(await orders.CreateAsync(UserId, request, ct)));
 
@@ -43,6 +44,7 @@ public class OrdersController(IOrderService orders, IPaymentService payments) : 
         => Ok(ApiResponse<PaymentDto>.Ok(await payments.InitiatePaymentAsync(UserId, id, ct)));
 
     [HttpPost("{id:guid}/resend")]
+    [EnableRateLimiting("email-otp")]
     public async Task<ActionResult<ApiResponse<object>>> ResendReceipt(Guid id, CancellationToken ct)
     {
         await orders.ResendReceiptEmailAsync(UserId, id, ct);

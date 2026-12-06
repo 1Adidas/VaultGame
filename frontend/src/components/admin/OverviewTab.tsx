@@ -74,6 +74,7 @@ export default function OverviewTab() {
   const s = stats as any;
   const pendingLate = s.pendingLatePayments ?? 0;
   const pendingRefunds = s.pendingRefunds ?? 0;
+  const overdueRefunds = s.overdueRefundsCount ?? 0;
   const cards = [
     { label: "Tổng Doanh Thu", value: formatPrice(s.totalRevenue ?? 0), color: "text-violet-400" },
     { label: "Lượt Mua Trả Phí", value: s.totalPurchases ?? 0, color: "text-emerald-400" },
@@ -82,8 +83,10 @@ export default function OverviewTab() {
     { label: "Lượt Tải Hợp Lệ", value: s.totalDownloads ?? 0, color: "text-teal-400" },
     {
       label: "Chờ Đối Soát / Hoàn Tiền",
-      value: `${pendingLate} trễ · ${pendingRefunds} hoàn`,
-      color: pendingLate + pendingRefunds > 0 ? "text-amber-400" : "text-zinc-300",
+      value: overdueRefunds > 0
+        ? `${pendingLate} trễ · ${pendingRefunds} hoàn (${overdueRefunds} quá hạn >24h!)`
+        : `${pendingLate} trễ · ${pendingRefunds} hoàn`,
+      color: overdueRefunds > 0 ? "text-rose-400" : pendingLate + pendingRefunds > 0 ? "text-amber-400" : "text-zinc-300",
       href: `/${locale}/admin?tab=orders&filter=${pendingRefunds > 0 ? "refund" : pendingLate > 0 ? "late" : "refund"}`,
     },
     { label: "Người Dùng Đăng Ký", value: s.totalUsers ?? 0, color: "text-blue-400" },

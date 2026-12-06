@@ -19,6 +19,9 @@ export default function UsersTab() {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [lockingUser, setLockingUser] = useState<{ id: string; name: string } | null>(null);
+  const [lockReason, setLockReason] = useState("");
+  const [submittingLock, setSubmittingLock] = useState(false);
   const pageSize = 20;
 
   const { data: usersResponse, isLoading, refetch: refetchUsers } = useQuery({
@@ -34,18 +37,6 @@ export default function UsersTab() {
   const { success: toastSuccess, error: toastError } = useToastStore();
 
   const handleToggleActive = async (userId: string, active: boolean, name: string) => {
-    const action = active ? "BLOCK" : "UNBLOCK";
-    const confirmMsg = locale === "vi"
-      ? `Bạn có chắc chắn muốn ${active ? "KHÓA" : "MỞ KHÓA"} tài khoản của ${name}?`
-      : `Are you sure you want to ${action} ${name}'s account?`;
-
-    const confirmed = await confirmAction({
-      title: locale === "vi" ? (active ? "Khóa tài khoản" : "Mở khóa tài khoản") : "Confirm Account Status",
-      message: confirmMsg,
-      danger: active,
-    });
-    if (!confirmed) return;
-
     if (user?.id === userId) {
       toastError(locale === "vi"
         ? "Không thể tự khóa tài khoản của chính mình!"
@@ -53,14 +44,51 @@ export default function UsersTab() {
       return;
     }
 
+    if (active) {
+      setLockingUser({ id: userId, name });
+      setLockReason("");
+      return;
+    }
+
+    const confirmed = await confirmAction({
+      title: locale === "vi" ? "Mở khóa tài khoản" : "Unlock Account",
+      message: locale === "vi"
+        ? `Bạn có chắc chắn muốn MỞ KHÓA tài khoản của ${name}?`
+        : `Are you sure you want to UNLOCK ${name}'s account?`,
+      danger: false,
+    });
+    if (!confirmed) return;
+
     try {
-      await api.post(`/admin/users/${userId}/toggle-active`);
+      await api.post(`/admin/users/${userId}/toggle-active`, {});
       refetchUsers();
-      toastSuccess(locale === "vi" ? "Thay đổi trạng thái tài khoản thành công!" : "Account status toggled!");
+      toastSuccess(locale === "vi" ? "Đã mở khóa tài khoản thành công!" : "Account unlocked!");
     } catch (error: any) {
       console.error(error);
       const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Không thể thay đổi trạng thái tài khoản." : "Failed to toggle account status.");
       toastError(errMsg);
+    }
+  };
+
+  const submitLockUser = async () => {
+    if (!lockingUser) return;
+    if (!lockReason.trim()) {
+      toastError(locale === "vi" ? "Vui lòng nhập lý do khóa tài khoản." : "Please provide a lock reason.");
+      return;
+    }
+    setSubmittingLock(true);
+    try {
+      await api.post(`/admin/users/${lockingUser.id}/toggle-active`, { reason: lockReason.trim() });
+      setLockingUser(null);
+      setLockReason("");
+      refetchUsers();
+      toastSuccess(locale === "vi" ? "Đã khóa tài khoản và gửi thông báo cho người dùng!" : "Account locked!");
+    } catch (error: any) {
+      console.error(error);
+      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Không thể khóa tài khoản." : "Failed to lock account.");
+      toastError(errMsg);
+    } finally {
+      setSubmittingLock(false);
     }
   };
 
@@ -244,6 +272,51 @@ export default function UsersTab() {
           </div>
         )}
       </Card>
+
+      {lockingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <Card className="w-full max-w-md bg-zinc-900 border-zinc-800 p-6 shadow-2xl space-y-5">
+            <div>
+              <h3 className="text-lg font-bold text-white">
+                {locale === "vi" ? `Khóa tài khoản: ${lockingUser.name}` : `Lock Account: ${lockingUser.name}`}
+              </h3>
+              <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+                {locale === "vi"
+                  ? "Lý do khóa tài khoản là bắt buộc, được lưu vào nhật ký kiểm toán và gửi email thông báo cho người dùng."
+                  : "A lock reason is required, recorded in audit logs, and emailed to the user."}
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-zinc-400 uppercase block">
+                {locale === "vi" ? "Lý do khóa tài khoản (Bắt buộc)" : "Lock Reason (Required)"}
+              </label>
+              <textarea
+                value={lockReason}
+                onChange={(e) => setLockReason(e.target.value)}
+                placeholder={locale === "vi" ? "Ví dụ: Gian lận thanh toán / Spam bình luận vi phạm..." : "Enter reason..."}
+                className="w-full h-24 rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-sm text-white outline-none focus:border-violet-500 resize-none"
+              />
+            </div>
+            <div className="flex justify-end gap-3">
+              <Button
+                variant="outline"
+                onClick={() => { setLockingUser(null); setLockReason(""); }}
+                disabled={submittingLock}
+                className="text-xs border-zinc-800 text-zinc-400"
+              >
+                {locale === "vi" ? "Hủy" : "Cancel"}
+              </Button>
+              <Button
+                onClick={submitLockUser}
+                disabled={submittingLock || !lockReason.trim()}
+                className="text-xs bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+              >
+                {submittingLock ? "Đang xử lý..." : (locale === "vi" ? "Xác nhận khóa" : "Confirm Lock")}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

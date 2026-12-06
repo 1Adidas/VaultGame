@@ -19,7 +19,7 @@ internal static class OrderLockRegistry
     public static SemaphoreSlim GetLock(Guid orderId) => Locks.GetOrAdd(orderId, _ => new SemaphoreSlim(1, 1));
 }
 
-public class OrderService(AppDbContext db, IEmailService email, INotificationService notificationService) : IOrderService
+public class OrderService(AppDbContext db, IEmailService email, INotificationService notificationService, IConfiguration? config = null) : IOrderService
 {
     public async Task<OrderDto> CreateAsync(Guid userId, CreateOrderRequest request, CancellationToken ct = default)
     {
@@ -80,16 +80,21 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
             o.Items.Count == requestedSet.Count &&
             o.Items.All(i => requestedSet.Contains(i.GameId)));
 
+        var orderExpiryMinutes = int.TryParse(config?["SePay:PaymentExpiryMinutes"], out var parsedOrderExp) && parsedOrderExp > 0 ? parsedOrderExp : 15;
         if (matchingPending is not null)
         {
-            var isPaymentExpired = matchingPending.Payment is not null &&
+            var isPaymentExpired = (matchingPending.Payment is not null &&
                 (matchingPending.Payment.Status == PaymentStatus.Expired ||
-                 (matchingPending.Payment.ExpiresAt.HasValue && matchingPending.Payment.ExpiresAt.Value <= DateTime.UtcNow));
+                 (matchingPending.Payment.ExpiresAt.HasValue && matchingPending.Payment.ExpiresAt.Value <= DateTime.UtcNow)))
+                || (matchingPending.Payment is null && matchingPending.CreatedAt.AddMinutes(orderExpiryMinutes) <= DateTime.UtcNow);
 
             if (isPaymentExpired)
             {
                 matchingPending.Status = OrderStatus.Expired;
-                matchingPending.Payment!.Status = PaymentStatus.Expired;
+                if (matchingPending.Payment is not null)
+                {
+                    matchingPending.Payment.Status = PaymentStatus.Expired;
+                }
                 matchingPending.UpdatedAt = DateTime.UtcNow;
             }
             else if (matchingPending.TotalAmount == expectedTotal)
@@ -125,6 +130,15 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
         {
             order.Status = OrderStatus.Paid;
             order.CompletedAt = DateTime.UtcNow;
+
+            var previouslyClaimedGameIds = await db.OrderItems.AsNoTracking()
+                .Where(oi => distinctIds.Contains(oi.GameId)
+                             && oi.Order.UserId == userId
+                             && oi.Order.Status == OrderStatus.Paid)
+                .Select(oi => oi.GameId)
+                .Distinct()
+                .ToHashSetAsync(ct);
+
             foreach (var item in order.Items)
             {
                 if (!await db.UserGames.AnyAsync(ug => ug.UserId == userId && ug.GameId == item.GameId, ct))
@@ -132,7 +146,10 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
                     db.UserGames.Add(new UserGame { UserId = userId, GameId = item.GameId, OrderId = order.Id });
                 }
                 var claimedGame = games.FirstOrDefault(g => g.Id == item.GameId);
-                if (claimedGame != null) claimedGame.FreeClaimCount++;
+                if (claimedGame != null && !previouslyClaimedGameIds.Contains(item.GameId))
+                {
+                    claimedGame.FreeClaimCount++;
+                }
             }
 
             await CancelConflictingPendingOrdersAsync(db, userId, order.Id, order.OrderCode, distinctIds, ct);
@@ -193,8 +210,9 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
             .Select(ug => new { ug.OrderId, ug.GameId })
             .ToListAsync(ct);
 
+        var activeDownloadCutoff = DateTime.UtcNow.AddMinutes(-30);
         var completedDownloads = await db.DownloadHistories.AsNoTracking()
-            .Where(dh => dh.UserId == userId && (dh.DownloadStatus == DownloadHistoryStatus.Completed || dh.DownloadStatus == DownloadHistoryStatus.Downloading))
+            .Where(dh => dh.UserId == userId && (dh.DownloadStatus == DownloadHistoryStatus.Completed || (dh.DownloadStatus == DownloadHistoryStatus.Downloading && dh.DownloadedAt >= activeDownloadCutoff)))
             .Select(dh => new { dh.GameId, dh.DownloadedAt })
             .ToListAsync(ct);
 
@@ -218,8 +236,9 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
             .Select(ug => new { ug.OrderId, ug.GameId })
             .ToListAsync(ct);
 
+        var activeDownloadCutoff = DateTime.UtcNow.AddMinutes(-30);
         var completedDownloads = await db.DownloadHistories.AsNoTracking()
-            .Where(dh => dh.UserId == userId && (dh.DownloadStatus == DownloadHistoryStatus.Completed || dh.DownloadStatus == DownloadHistoryStatus.Downloading))
+            .Where(dh => dh.UserId == userId && (dh.DownloadStatus == DownloadHistoryStatus.Completed || (dh.DownloadStatus == DownloadHistoryStatus.Downloading && dh.DownloadedAt >= activeDownloadCutoff)))
             .Select(dh => new { dh.GameId, dh.DownloadedAt })
             .ToListAsync(ct);
 
@@ -262,107 +281,129 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
         if (string.IsNullOrWhiteSpace(reason))
             throw new AppException("REASON_REQUIRED", "Vui lòng nhập lý do yêu cầu hoàn tiền.", 400);
 
-        var order = await db.Orders
-            .Include(o => o.Items).ThenInclude(i => i.Game)
-            .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == userId, ct)
-            ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
+        var bankName = string.IsNullOrWhiteSpace(request.BankName) ? null : request.BankName.Trim();
+        var bankAccountNumber = string.IsNullOrWhiteSpace(request.BankAccountNumber) ? null : request.BankAccountNumber.Trim();
+        var bankAccountHolder = string.IsNullOrWhiteSpace(request.BankAccountHolder) ? null : request.BankAccountHolder.Trim();
 
-        if (order.TotalAmount <= 0)
-            throw new AppException("FREE_ORDER_NOT_REFUNDABLE", "Đơn hàng miễn phí 0đ không hỗ trợ yêu cầu hoàn tiền.", 400);
-
-        if (order.Status == OrderStatus.CancellationPending)
-            throw new AppException("CANCELLATION_ALREADY_PENDING", "Đơn hàng đang có yêu cầu hoàn tiền chờ xử lý.", 400);
-
-        if (order.Status is OrderStatus.CancellationApproved or OrderStatus.Refunded)
-            throw new AppException("ORDER_ALREADY_APPROVED_FOR_REFUND", "Đơn hàng này đã được duyệt hoặc hoàn tiền trước đó.", 400);
-
-        if (order.Status == OrderStatus.Pending)
-            throw new AppException("ORDER_USE_DIRECT_CANCEL", "Đơn hàng chưa thanh toán, vui lòng hủy đơn trực tiếp.", 400);
-
-        if (order.Status != OrderStatus.Paid)
-            throw new AppException("ORDER_NOT_REFUNDABLE", "Trạng thái đơn hàng hiện tại không thể gửi yêu cầu hoàn tiền.", 400);
-
-        var existingAttempts = await db.OrderCancellationRequests.CountAsync(r => r.OrderId == orderId, ct);
-        if (existingAttempts >= maxAttempts)
-            throw new AppException("CANCELLATION_LIMIT_EXCEEDED", $"Đơn hàng này đã đạt giới hạn tối đa {maxAttempts} lần gửi yêu cầu hoàn tiền.", 400);
-
-        var paidBaseline = order.CompletedAt ?? order.CreatedAt;
-        if ((DateTime.UtcNow - paidBaseline).TotalDays > 14)
+        var orderLock = OrderLockRegistry.GetLock(orderId);
+        await orderLock.WaitAsync(ct);
+        try
         {
-            throw new AppException("REFUND_TIME_EXCEEDED", "Yêu cầu hoàn tiền thất bại vì đã quá thời hạn 14 ngày kể từ khi thanh toán.", 400);
-        }
+            var order = await db.Orders
+                .Include(o => o.Items).ThenInclude(i => i.Game)
+                .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == userId, ct)
+                ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
 
-        var itemGameIds = order.Items.Select(oi => oi.GameId).ToList();
-        var hasUsedViaOwnership = await db.UserGames.AnyAsync(ug =>
-            ug.UserId == userId &&
-            itemGameIds.Contains(ug.GameId) &&
-            ug.OrderId == orderId &&
-            (ug.LastDownloadAt != null || ug.LastPlayedAt != null || ug.PlayTimeMinutes > 0),
-            ct);
+            if (order.TotalAmount <= 0)
+                throw new AppException("FREE_ORDER_NOT_REFUNDABLE", "Đơn hàng miễn phí 0đ không hỗ trợ yêu cầu hoàn tiền.", 400);
 
-        var hasCompletedDownloadViaHistory = await db.DownloadHistories.AnyAsync(dh =>
-            dh.UserId == userId &&
-            itemGameIds.Contains(dh.GameId) &&
-            dh.DownloadedAt >= paidBaseline &&
-            (dh.DownloadStatus == DownloadHistoryStatus.Completed || dh.DownloadStatus == DownloadHistoryStatus.Downloading),
-            ct);
+            if (order.Status == OrderStatus.CancellationPending)
+                throw new AppException("CANCELLATION_ALREADY_PENDING", "Đơn hàng đang có yêu cầu hoàn tiền chờ xử lý.", 400);
 
-        if (hasUsedViaOwnership || hasCompletedDownloadViaHistory)
-        {
-            throw new AppException("REFUND_GAME_DOWNLOADED", "Yêu cầu hoàn tiền thất bại vì bạn đã tải xuống hoặc khởi chạy trò chơi trong đơn hàng này.", 400);
-        }
+            if (order.Status is OrderStatus.CancellationApproved or OrderStatus.Refunded)
+                throw new AppException("ORDER_ALREADY_APPROVED_FOR_REFUND", "Đơn hàng này đã được duyệt hoặc hoàn tiền trước đó.", 400);
 
-        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct)
-            ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
+            if (order.Status == OrderStatus.Pending)
+                throw new AppException("ORDER_USE_DIRECT_CANCEL", "Đơn hàng chưa thanh toán, vui lòng hủy đơn trực tiếp.", 400);
 
-        db.OrderCancellationRequests.Add(new OrderCancellationRequest
-        {
-            OrderId = order.Id,
-            UserId = userId,
-            Reason = reason,
-            Status = CancellationRequestStatus.Pending,
-            CreatedAt = DateTime.UtcNow
-        });
+            if (order.Status != OrderStatus.Paid)
+                throw new AppException("ORDER_NOT_REFUNDABLE", "Trạng thái đơn hàng hiện tại không thể gửi yêu cầu hoàn tiền.", 400);
 
-        order.Status = OrderStatus.CancellationPending;
-        order.CancelReason = reason;
-        order.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+            var existingAttempts = await db.OrderCancellationRequests.CountAsync(r => r.OrderId == orderId, ct);
+            if (existingAttempts >= maxAttempts)
+                throw new AppException("CANCELLATION_LIMIT_EXCEEDED", $"Đơn hàng này đã đạt giới hạn tối đa {maxAttempts} lần gửi yêu cầu hoàn tiền.", 400);
 
-        var gameList = string.Join(", ", order.Items.Select(i => i.Game?.Title ?? "Game"));
-        var adminUserIds = await db.Users
-            .Where(u => u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
-            .Select(u => u.Id)
-            .ToListAsync(ct);
+            var paidBaseline = order.CompletedAt ?? order.CreatedAt;
+            if ((DateTime.UtcNow - paidBaseline).TotalDays > 14)
+            {
+                throw new AppException("REFUND_TIME_EXCEEDED", "Yêu cầu hoàn tiền thất bại vì đã quá thời hạn 14 ngày kể từ khi thanh toán.", 400);
+            }
 
-        var adminTitle = $"Yêu cầu hoàn tiền #{order.OrderCode} (Lần {existingAttempts + 1}/{maxAttempts})";
-        var adminMessage = $"Khách hàng {user.FullName} ({user.Email}) yêu cầu hoàn tiền đơn hàng #{order.OrderCode}.\n" +
-                           $"Tổng tiền: {order.TotalAmount:N0} {order.Currency}\n" +
-                           $"Game: {gameList}\n" +
-                           $"Lý do: {reason}";
+            var itemGameIds = order.Items.Select(oi => oi.GameId).ToList();
+            var hasUsedViaOwnership = await db.UserGames.AnyAsync(ug =>
+                ug.UserId == userId &&
+                itemGameIds.Contains(ug.GameId) &&
+                ug.OrderId == orderId &&
+                (ug.LastDownloadAt != null || ug.LastPlayedAt != null || ug.PlayTimeMinutes > 0),
+                ct);
 
-        foreach (var adminId in adminUserIds)
-        {
+            var activeDownloadCutoff = DateTime.UtcNow.AddMinutes(-30);
+            var hasCompletedDownloadViaHistory = await db.DownloadHistories.AnyAsync(dh =>
+                dh.UserId == userId &&
+                itemGameIds.Contains(dh.GameId) &&
+                dh.DownloadedAt >= paidBaseline &&
+                (dh.DownloadStatus == DownloadHistoryStatus.Completed ||
+                 (dh.DownloadStatus == DownloadHistoryStatus.Downloading && dh.DownloadedAt >= activeDownloadCutoff)),
+                ct);
+
+            if (hasUsedViaOwnership || hasCompletedDownloadViaHistory)
+            {
+                throw new AppException("REFUND_GAME_DOWNLOADED", "Yêu cầu hoàn tiền thất bại vì bạn đã tải xuống hoặc khởi chạy trò chơi trong đơn hàng này.", 400);
+            }
+
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct)
+                ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
+
+            db.OrderCancellationRequests.Add(new OrderCancellationRequest
+            {
+                OrderId = order.Id,
+                UserId = userId,
+                Reason = reason,
+                RefundBankName = bankName,
+                RefundAccountNumber = bankAccountNumber,
+                RefundAccountHolder = bankAccountHolder,
+                Status = CancellationRequestStatus.Pending,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            order.Status = OrderStatus.CancellationPending;
+            order.CancelReason = reason;
+            order.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            var gameList = string.Join(", ", order.Items.Select(i => i.Game?.Title ?? "Game"));
+            var adminUserIds = await db.Users
+                .Where(u => u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+                .Select(u => u.Id)
+                .ToListAsync(ct);
+
+            var bankSummary = !string.IsNullOrWhiteSpace(bankAccountNumber)
+                ? $"\nTài khoản nhận hoàn: {bankName ?? "Ngân hàng"} - {bankAccountNumber} ({bankAccountHolder ?? user.FullName})"
+                : string.Empty;
+
+            var adminTitle = $"Yêu cầu hoàn tiền #{order.OrderCode} (Lần {existingAttempts + 1}/{maxAttempts})";
+            var adminMessage = $"Khách hàng {user.FullName} ({user.Email}) yêu cầu hoàn tiền đơn hàng #{order.OrderCode}.\n" +
+                               $"Tổng tiền: {order.TotalAmount:N0} {order.Currency}\n" +
+                               $"Game: {gameList}\n" +
+                               $"Lý do: {reason}{bankSummary}";
+
+            foreach (var adminId in adminUserIds)
+            {
+                await notificationService.CreateAsync(
+                    adminId,
+                    NotificationType.CancellationRequest,
+                    adminTitle,
+                    adminMessage,
+                    order.Id,
+                    "Order",
+                    null,
+                    ct);
+            }
+
             await notificationService.CreateAsync(
-                adminId,
-                NotificationType.CancellationRequest,
-                adminTitle,
-                adminMessage,
+                userId,
+                NotificationType.System,
+                $"Đã gửi yêu cầu hoàn tiền #{order.OrderCode}",
+                $"Yêu cầu hoàn tiền đơn hàng #{order.OrderCode} của bạn (lần {existingAttempts + 1}/{maxAttempts}) đang được Admin xem xét.",
                 order.Id,
                 "Order",
                 null,
                 ct);
         }
-
-        await notificationService.CreateAsync(
-            userId,
-            NotificationType.System,
-            $"Đã gửi yêu cầu hoàn tiền #{order.OrderCode}",
-            $"Yêu cầu hoàn tiền đơn hàng #{order.OrderCode} của bạn (lần {existingAttempts + 1}/{maxAttempts}) đang được Admin xem xét.",
-            order.Id,
-            "Order",
-            null,
-            ct);
+        finally
+        {
+            orderLock.Release();
+        }
     }
 
     public async Task CancelPendingOrderAsync(Guid userId, Guid orderId, CancellationToken ct = default)
@@ -435,7 +476,8 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => new OrderCancellationRequestDto(
                 r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
-                r.CreatedAt, r.ReviewedAt, r.RefundedAt))
+                r.CreatedAt, r.ReviewedAt, r.RefundedAt,
+                r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder))
             .ToList(),
         3,
         isRefundEligible,
@@ -641,7 +683,16 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
                 return MapPayment(existingPayment, order.OrderCode);
             }
 
-            var expiryMin = int.Parse(config["SePay:PaymentExpiryMinutes"] ?? "15");
+            var expiryMin = int.TryParse(config["SePay:PaymentExpiryMinutes"], out var parsedPayExp) && parsedPayExp > 0 ? parsedPayExp : 15;
+            var orderDeadline = order.CreatedAt.AddMinutes(expiryMin);
+            if (DateTime.UtcNow > orderDeadline)
+            {
+                order.Status = OrderStatus.Expired;
+                order.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+                throw new AppException("ORDER_EXPIRED", $"Đơn hàng đã quá thời hạn thanh toán ({expiryMin} phút). Vui lòng tạo đơn hàng mới.", 400);
+            }
+
             var qrContent = sepay.BuildQrContent(order.OrderCode, order.TotalAmount);
             var qrImageUrl = sepay.BuildQrImageUrl(order.OrderCode, order.TotalAmount);
 
@@ -652,7 +703,7 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
                 Amount = order.TotalAmount,
                 QrContent = qrContent,
                 QrImageUrl = qrImageUrl,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(expiryMin),
+                ExpiresAt = orderDeadline,
                 Status = PaymentStatus.Pending
             };
             db.Payments.Add(payment);
@@ -1073,6 +1124,18 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
         if (owned == null && !isAdmin)
             throw new AppException("NOT_OWNED", "Bạn không sở hữu trò chơi này trong thư viện.", 403);
 
+        if (!isAdmin && owned?.OrderId is Guid owningOrderId)
+        {
+            var owningOrderStatus = await db.Orders.AsNoTracking()
+                .Where(o => o.Id == owningOrderId)
+                .Select(o => o.Status)
+                .FirstOrDefaultAsync(ct);
+            if (owningOrderStatus == OrderStatus.CancellationPending)
+            {
+                throw new AppException("ORDER_CANCELLATION_PENDING", "Đơn hàng của trò chơi này đang chờ duyệt hoàn tiền nên tạm thời không thể tải xuống.", 403);
+            }
+        }
+
         var game = await db.Games.FirstOrDefaultAsync(g => g.Id == gameId, ct)
             ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
         if (game.Status == GameStatus.Draft && !isAdmin)
@@ -1115,6 +1178,18 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
         if (owned == null && !isAdmin)
             throw new AppException("NOT_OWNED", "Game not in library", 403);
 
+        if (!isAdmin && owned?.OrderId is Guid owningOrderId)
+        {
+            var owningOrderStatus = await db.Orders.AsNoTracking()
+                .Where(o => o.Id == owningOrderId)
+                .Select(o => o.Status)
+                .FirstOrDefaultAsync(ct);
+            if (owningOrderStatus == OrderStatus.CancellationPending)
+            {
+                throw new AppException("ORDER_CANCELLATION_PENDING", "Đơn hàng của trò chơi này đang chờ duyệt hoàn tiền nên tạm thời không thể tải xuống.", 403);
+            }
+        }
+
         var game = await db.Games.AsNoTracking().FirstOrDefaultAsync(g => g.Id == gameId, ct)
             ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
         if (game.Status == GameStatus.Draft && !isAdmin)
@@ -1129,19 +1204,9 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
 
         if (!isAdmin)
         {
-            bool changed = false;
             if (history.DownloadStatus == DownloadHistoryStatus.Initiated)
             {
                 history.DownloadStatus = DownloadHistoryStatus.Downloading;
-                changed = true;
-            }
-            if (owned != null && owned.LastDownloadAt is null)
-            {
-                owned.LastDownloadAt = DateTime.UtcNow;
-                changed = true;
-            }
-            if (changed)
-            {
                 await db.SaveChangesAsync(ct);
             }
         }
@@ -1214,6 +1279,18 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
         var isAdmin = await db.UserRoles.AnyAsync(ur => ur.UserId == userId && ur.Role.Name == RoleNames.Admin, ct);
         if (owned == null && !isAdmin)
             throw new AppException("NOT_OWNED", "Bạn không sở hữu trò chơi này để khởi chạy.", 403);
+
+        if (!isAdmin && owned?.OrderId is Guid owningOrderId)
+        {
+            var owningOrderStatus = await db.Orders.AsNoTracking()
+                .Where(o => o.Id == owningOrderId)
+                .Select(o => o.Status)
+                .FirstOrDefaultAsync(ct);
+            if (owningOrderStatus == OrderStatus.CancellationPending)
+            {
+                throw new AppException("ORDER_CANCELLATION_PENDING", "Đơn hàng của trò chơi này đang chờ duyệt hoàn tiền nên tạm thời không thể khởi chạy.", 403);
+            }
+        }
 
         var game = await db.Games.AsNoTracking().FirstOrDefaultAsync(g => g.Id == gameId, ct)
             ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);

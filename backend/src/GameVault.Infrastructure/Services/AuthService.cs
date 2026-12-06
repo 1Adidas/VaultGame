@@ -17,6 +17,10 @@ namespace GameVault.Infrastructure.Services;
 public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailService email, IConfiguration config, ICacheService cache, ICurrentUserContext? currentUser = null) : IAuthService
 {
     private const int MaxVerificationAttempts = 5;
+    private const int MaxLoginFailedAttempts = 5;
+    private static readonly TimeSpan LoginLockoutDuration = TimeSpan.FromMinutes(15);
+
+    private sealed record LoginLockoutState(int Attempts, DateTime? LockedUntilUtc);
 
     [GeneratedRegex(@"^[^\s@]+@(gamevault\.com|[^\s@]+\.[^\s@]{2,})$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex EmailFormatRegex();
@@ -214,12 +218,22 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
     public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken ct = default)
     {
         var normalizedEmail = NormalizeEmail(request.Email);
+        var lockKey = $"auth:login-fail:{normalizedEmail}";
+        var lockState = cache.Get<LoginLockoutState>(lockKey);
+        if (lockState?.LockedUntilUtc is DateTime lockedUntil && lockedUntil > DateTime.UtcNow)
+        {
+            var waitMinutes = Math.Max(1, (int)Math.Ceiling((lockedUntil - DateTime.UtcNow).TotalMinutes));
+            throw new AppException(
+                "AUTH_LOGIN_LOCKED",
+                $"Bạn đã nhập sai mật khẩu quá {MaxLoginFailedAttempts} lần. Vui lòng thử lại sau {waitMinutes} phút hoặc dùng chức năng Quên mật khẩu.",
+                429);
+        }
+
         var user = await db.Users.Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
-            .FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct)
-            ?? throw new AppException("AUTH_INVALID", "Invalid email or password", 401);
+            .FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct);
 
         bool passwordValid = false;
-        if (!string.IsNullOrWhiteSpace(user.PasswordHash))
+        if (user is not null && !string.IsNullOrWhiteSpace(user.PasswordHash))
         {
             try
             {
@@ -231,8 +245,23 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
             }
         }
 
-        if (!passwordValid)
+        if (user is null || !passwordValid)
+        {
+            var nextAttempts = (lockState?.Attempts ?? 0) + 1;
+            if (nextAttempts >= MaxLoginFailedAttempts)
+            {
+                cache.Set(lockKey, new LoginLockoutState(nextAttempts, DateTime.UtcNow.Add(LoginLockoutDuration)), LoginLockoutDuration);
+                throw new AppException(
+                    "AUTH_LOGIN_LOCKED",
+                    $"Bạn đã nhập sai mật khẩu quá {MaxLoginFailedAttempts} lần. Tài khoản tạm khóa đăng nhập trong {(int)LoginLockoutDuration.TotalMinutes} phút.",
+                    429);
+            }
+
+            cache.Set(lockKey, new LoginLockoutState(nextAttempts, null), LoginLockoutDuration);
             throw new AppException("AUTH_INVALID", "Invalid email or password", 401);
+        }
+
+        cache.Remove(lockKey);
 
         if (!user.IsActive)
             throw new AppException("AUTH_INACTIVE", "Tài khoản của bạn đã bị khóa", 403);
@@ -440,6 +469,7 @@ public partial class AuthService(AppDbContext db, IJwtTokenService jwt, IEmailSe
         }
         await db.SaveChangesAsync(ct);
         cache.Remove($"auth:user:{user.Id}");
+        cache.Remove($"auth:login-fail:{normalizedEmail}");
     }
 
     public async Task<bool> VerifyResetCodeAsync(string emailAddress, string code, CancellationToken ct = default)

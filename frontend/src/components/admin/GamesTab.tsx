@@ -2063,7 +2063,9 @@ export default function GamesTab() {
                             : "bg-white/[0.04] text-zinc-400 border-white/[0.08] hover:border-white/20"
                         }`}
                       >
-                        <option value="Draft" className="bg-[#18181b] text-amber-300">Bản nháp</option>
+                        <option value="Draft" disabled={g.hasOrders} className="bg-[#18181b] text-amber-300 disabled:text-zinc-600">
+                          {g.hasOrders ? "Bản nháp (đã bán)" : "Bản nháp"}
+                        </option>
                         <option value="Published" className="bg-[#18181b] text-emerald-300">Đã phát hành</option>
                         <option value="Archived" className="bg-[#18181b] text-zinc-400">Lưu trữ</option>
                       </select>

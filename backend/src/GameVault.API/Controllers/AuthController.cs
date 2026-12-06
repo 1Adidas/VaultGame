@@ -22,6 +22,7 @@ namespace GameVault.API.Controllers;
 public class AuthController(IAuthService auth) : ControllerBase
 {
     [HttpPost("send-register-otp")]
+    [EnableRateLimiting("email-otp")]
     public async Task<ActionResult<ApiResponse<object>>> SendRegisterOtp(SendRegisterOtpRequest request, CancellationToken ct)
     {
         await auth.SendRegisterOtpAsync(request, ct);
@@ -33,6 +34,7 @@ public class AuthController(IAuthService auth) : ControllerBase
         => Ok(ApiResponse<AuthResponse>.Ok(await auth.RegisterAsync(request, ct)));
 
     [HttpPost("login")]
+    [EnableRateLimiting("auth-login")]
     public async Task<ActionResult<ApiResponse<AuthResponse>>> Login(LoginRequest request, CancellationToken ct)
         => Ok(ApiResponse<AuthResponse>.Ok(await auth.LoginAsync(request, ct)));
 
@@ -45,6 +47,7 @@ public class AuthController(IAuthService auth) : ControllerBase
         => Ok(ApiResponse<AuthResponse>.Ok(await auth.RefreshAsync(request, ct)));
 
     [HttpPost("resend-verification")]
+    [EnableRateLimiting("email-otp")]
     public async Task<ActionResult<ApiResponse<object>>> ResendVerification(ResendVerificationRequest request, CancellationToken ct)
     {
         await auth.ResendVerificationEmailAsync(request, ct);
@@ -56,6 +59,7 @@ public class AuthController(IAuthService auth) : ControllerBase
         => Ok(ApiResponse<AuthResponse>.Ok(await auth.VerifyEmailAsync(request, ct)));
 
     [HttpPost("forgot-password")]
+    [EnableRateLimiting("email-otp")]
     public async Task<ActionResult<ApiResponse<object>>> ForgotPassword(ForgotPasswordRequest request, CancellationToken ct)
     {
         await auth.ForgotPasswordAsync(request, ct);

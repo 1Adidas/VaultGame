@@ -7,6 +7,7 @@ using GameVault.Application.Interfaces;
 using GameVault.Infrastructure;
 using GameVault.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -161,25 +162,59 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     }
 }));
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.OnRejected = async (context, token) =>
+    {
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            ApiResponse<object>.Fail("RATE_LIMIT_EXCEEDED", "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút."),
+            cancellationToken: token);
+    };
+
+    static string GetClientOrUserPartition(HttpContext http)
+        => http.User.Identity?.IsAuthenticated == true
+            ? $"u:{http.User.FindFirstValue(ClaimTypes.NameIdentifier)}"
+            : $"ip:{http.Connection.RemoteIpAddress?.ToString() ?? "anon"}";
+
+    static string GetIpPartition(HttpContext http)
+        => http.Connection.RemoteIpAddress?.ToString() ?? "anon";
 
     o.AddPolicy("ai", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.User.Identity?.IsAuthenticated == true ? http.User.FindFirstValue(ClaimTypes.NameIdentifier)! : http.Connection.RemoteIpAddress?.ToString() ?? "anon",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+        GetClientOrUserPartition(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 
     o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.Connection.RemoteIpAddress?.ToString() ?? "anon",
-        _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = 30,
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0
-        }));
+        GetIpPartition(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+
+    o.AddPolicy("auth-login", http => RateLimitPartition.GetFixedWindowLimiter(
+        GetIpPartition(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+
+    o.AddPolicy("email-otp", http => RateLimitPartition.GetFixedWindowLimiter(
+        GetClientOrUserPartition(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 4, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+
+    o.AddPolicy("orders-create", http => RateLimitPartition.GetFixedWindowLimiter(
+        GetClientOrUserPartition(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+
+    o.AddPolicy("installer-download", http => RateLimitPartition.GetFixedWindowLimiter(
+        GetClientOrUserPartition(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 var app = builder.Build();
+app.UseForwardedHeaders();
 
 app.Use(async (context, next) =>
 {
