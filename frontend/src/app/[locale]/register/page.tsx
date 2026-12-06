@@ -8,7 +8,10 @@ import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
 import { api } from "@/lib/api/client";
-import { Gamepad2, ArrowRight, ShieldCheck, Mail, Lock, User, Eye, EyeOff, KeyRound } from "lucide-react";
+import { Gamepad2, ArrowRight, ShieldCheck, Mail, Lock, User, Eye, EyeOff, Clock, RefreshCw } from "lucide-react";
+
+const OTP_TTL_SECONDS = 600;
+const RESEND_COOLDOWN_SECONDS = 60;
 
 export default function RegisterPage() {
   const t = useTranslations("auth");
@@ -24,8 +27,87 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [step, setStep] = useState<"form" | "otp">("form");
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState(OTP_TTL_SECONDS);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (step !== "otp") return;
+    const timer = window.setInterval(() => {
+      setOtpSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [step]);
+
+  useEffect(() => {
+    if (step === "otp") {
+      const id = window.setTimeout(() => otpInputRefs.current[0]?.focus(), 50);
+      return () => window.clearTimeout(id);
+    }
+  }, [step]);
+
+  const formatMmSs = (totalSeconds: number) => {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  };
+
+  const updateOtpDigit = (index: number, raw: string) => {
+    const digits = raw.replace(/\D/g, "");
+    setOtpError(null);
+    if (!digits) {
+      const arr = Array.from({ length: 6 }, (_, i) => otpCode[i] || "");
+      arr[index] = "";
+      setOtpCode(arr.join("").trimEnd());
+      return;
+    }
+    if (digits.length > 1) {
+      const next = digits.slice(0, 6);
+      setOtpCode(next);
+      const focusIdx = Math.min(next.length, 5);
+      otpInputRefs.current[focusIdx]?.focus();
+      return;
+    }
+    const arr = Array.from({ length: 6 }, (_, i) => otpCode[i] || "");
+    arr[index] = digits;
+    setOtpCode(arr.join(""));
+    if (index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Backspace") {
+      setOtpError(null);
+      const arr = Array.from({ length: 6 }, (_, i) => otpCode[i] || "");
+      if (arr[index]) {
+        arr[index] = "";
+        setOtpCode(arr.join(""));
+      } else if (index > 0) {
+        arr[index - 1] = "";
+        setOtpCode(arr.join(""));
+        otpInputRefs.current[index - 1]?.focus();
+      }
+      e.preventDefault();
+    } else if (e.key === "ArrowLeft" && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === "ArrowRight" && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    setOtpError(null);
+    setOtpCode(pasted);
+    otpInputRefs.current[Math.min(pasted.length, 5)]?.focus();
+  };
 
   const { success: toastSuccess, error: toastError } = useToastStore();
 
@@ -115,6 +197,10 @@ export default function RegisterPage() {
     try {
       if (step === "form") {
         await api.post("/auth/send-register-otp", { email: email.trim() });
+        setOtpCode("");
+        setOtpError(null);
+        setOtpSecondsLeft(OTP_TTL_SECONDS);
+        setResendCooldown(RESEND_COOLDOWN_SECONDS);
         setStep("otp");
         toastSuccess(
           isVi
@@ -126,14 +212,25 @@ export default function RegisterPage() {
         return;
       }
 
+      if (otpSecondsLeft <= 0) {
+        const expiredMsg = isVi
+          ? "Mã xác thực đã hết hạn. Vui lòng bấm gửi lại mã mới."
+          : isZh
+            ? "验证码已过期，请重新发送。"
+            : "Verification code expired. Please resend a new code.";
+        setOtpError(expiredMsg);
+        toastError(expiredMsg);
+        return;
+      }
+
       if (otpCode.trim().length < 6) {
-        toastError(
-          isVi
-            ? "Vui lòng nhập đủ 6 chữ số mã xác thực OTP."
-            : isZh
-              ? "请输入完整的 6 位 OTP 验证码。"
-              : "Please enter the full 6-digit OTP code."
-        );
+        const shortMsg = isVi
+          ? "Vui lòng nhập đủ 6 chữ số mã xác thực OTP."
+          : isZh
+            ? "请输入完整的 6 位 OTP 验证码。"
+            : "Please enter the full 6-digit OTP code.";
+        setOtpError(shortMsg);
+        toastError(shortMsg);
         return;
       }
 
@@ -148,14 +245,17 @@ export default function RegisterPage() {
       window.location.assign(`/${locale}`);
     } catch (err: any) {
       console.error(err);
-      toastError(
+      const errMsg =
         err.response?.data?.error?.message ||
         (isVi
           ? "Đăng ký thất bại! Vui lòng kiểm tra lại thông tin."
           : isZh
             ? "注册失败！请检查输入的信息。"
-            : "Registration failed! Please verify your information.")
-      );
+            : "Registration failed! Please verify your information.");
+      if (step === "otp") {
+        setOtpError(errMsg);
+      }
+      toastError(errMsg);
     } finally {
       setLoading(false);
     }
@@ -195,7 +295,7 @@ export default function RegisterPage() {
                 <input
                   type="text"
                   required
-                  placeholder={isVi ? "Ví dụ: Nguyễn Văn A" : isZh ? "例如：张三" : "e.g. John Doe"}
+                  placeholder={isVi ? "Nguyễn Văn A" : isZh ? "例如：张三" : "John Doe"}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
@@ -213,7 +313,7 @@ export default function RegisterPage() {
                 <input
                   type="email"
                   required
-                  placeholder="name@gmail.com"
+                  placeholder="nguyenvana@gmail.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:border-white/30"
@@ -253,55 +353,125 @@ export default function RegisterPage() {
 
             {/* OTP Verification Step */}
             {step === "otp" && (
-              <div className="space-y-3 rounded-2xl border border-violet-500/30 bg-violet-500/10 p-4">
-                <p className="text-xs text-violet-200 leading-relaxed">
-                  {isVi
-                    ? `Nhập mã OTP 6 chữ số đã gửi đến ${email}:`
-                    : isZh
-                      ? `请输入发送至 ${email} 的 6 位验证码：`
-                      : `Enter the 6-digit OTP sent to ${email}:`}
-                </p>
-                <div className="relative">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    required
-                    placeholder="123456"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
-                    className="w-full rounded-xl border border-white/15 bg-[#080B11] px-4 py-2.5 pl-10 text-sm font-mono tracking-[0.35em] text-white placeholder:text-zinc-600 outline-none focus:border-violet-400"
-                  />
-                  <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-violet-400" />
-                </div>
-                <div className="flex items-center justify-between text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStep("form");
-                      setOtpCode("");
-                    }}
-                    className="text-zinc-400 hover:text-white underline cursor-pointer"
+              <div className="rounded-2xl border border-white/[0.12] bg-[#0B101A] p-4 sm:p-5 space-y-4 shadow-inner">
+                {/* Header + Expiration Countdown */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                      <ShieldCheck className="size-3.5 text-violet-400 shrink-0" />
+                      <span>
+                        {isVi ? "Xác thực Email" : isZh ? "验证邮箱" : "Email Verification"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed truncate" title={email}>
+                      {isVi
+                        ? `Mã 6 số đã gửi tới ${email}`
+                        : isZh
+                          ? `6 位验证码已发送至 ${email}`
+                          : `6-digit code sent to ${email}`}
+                    </p>
+                  </div>
+
+                  <div
+                    className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono font-semibold tabular-nums transition-colors ${
+                      otpSecondsLeft === 0
+                        ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                        : otpSecondsLeft <= 120
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                          : "border-violet-500/35 bg-violet-500/10 text-violet-200"
+                    }`}
+                    aria-live="polite"
                   >
-                    {isVi ? "← Sửa lại Email" : isZh ? "← 修改邮箱" : "← Change Email"}
-                  </button>
+                    <Clock className="size-3.5" />
+                    <span>{otpSecondsLeft > 0 ? formatMmSs(otpSecondsLeft) : (isVi ? "Hết hạn" : "Expired")}</span>
+                  </div>
+                </div>
+
+                {/* Progress Bar */}
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    className={`h-full transition-all duration-1000 ease-linear ${
+                      otpSecondsLeft === 0
+                        ? "bg-rose-500"
+                        : otpSecondsLeft <= 120
+                          ? "bg-amber-400"
+                          : "bg-gradient-to-r from-violet-500 to-cyan-400"
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, (otpSecondsLeft / OTP_TTL_SECONDS) * 100))}%` }}
+                  />
+                </div>
+
+                {/* 6 Segmented OTP Cells */}
+                <div className="grid grid-cols-6 gap-2">
+                  {Array.from({ length: 6 }, (_, idx) => {
+                    const char = otpCode[idx] || "";
+                    return (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete={idx === 0 ? "one-time-code" : "off"}
+                        maxLength={6}
+                        aria-label={`OTP digit ${idx + 1}`}
+                        disabled={otpSecondsLeft === 0 || loading}
+                        value={char}
+                        onChange={(e) => updateOtpDigit(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        onPaste={handleOtpPaste}
+                        className={`h-12 w-full rounded-xl border text-center text-lg font-mono font-bold tabular-nums text-white outline-none transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                          otpError
+                            ? "border-rose-500/70 bg-rose-950/20 focus:border-rose-400 focus:ring-2 focus:ring-rose-500/25"
+                            : char
+                              ? "border-violet-500/60 bg-[#131B2E] focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30"
+                              : "border-white/15 bg-[#111827] hover:border-white/25 focus:border-violet-400 focus:ring-2 focus:ring-violet-500/30"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Fixed-height Helper / Error + Resend Row (prevents layout shift) */}
+                <div className="flex items-center justify-between gap-2 min-h-[20px] text-[11px]">
+                  <span className={otpError || otpSecondsLeft === 0 ? "text-rose-400 font-medium" : "text-zinc-400"}>
+                    {otpError
+                      ? otpError
+                      : otpSecondsLeft === 0
+                        ? (isVi ? "Mã đã hết hạn, vui lòng gửi lại." : "Code expired, please resend.")
+                        : (isVi ? "Hiệu lực 10 phút · Tối đa 5 lần sai" : "Valid 10 min · Max 5 attempts")}
+                  </span>
+
                   <button
                     type="button"
-                    disabled={loading}
+                    disabled={loading || resendCooldown > 0}
                     onClick={async () => {
                       setLoading(true);
+                      setOtpError(null);
                       try {
                         await api.post("/auth/send-register-otp", { email: email.trim() });
-                        toastSuccess(isVi ? "Đã gửi lại mã OTP!" : "OTP resent!");
+                        setOtpCode("");
+                        setOtpSecondsLeft(OTP_TTL_SECONDS);
+                        setResendCooldown(RESEND_COOLDOWN_SECONDS);
+                        toastSuccess(isVi ? "Đã gửi lại mã OTP mới!" : "New OTP sent!");
+                        window.setTimeout(() => otpInputRefs.current[0]?.focus(), 50);
                       } catch (err: any) {
-                        toastError(err.response?.data?.error?.message || "Failed to resend OTP");
+                        const msg = err.response?.data?.error?.message || "Failed to resend OTP";
+                        setOtpError(msg);
+                        toastError(msg);
                       } finally {
                         setLoading(false);
                       }
                     }}
-                    className="text-violet-300 hover:text-violet-200 font-medium cursor-pointer"
+                    className="shrink-0 inline-flex items-center gap-1 font-semibold text-violet-300 hover:text-violet-200 disabled:text-zinc-500 disabled:cursor-not-allowed cursor-pointer transition-colors"
                   >
-                    {isVi ? "Gửi lại mã" : isZh ? "重新发送" : "Resend code"}
+                    <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} />
+                    <span>
+                      {resendCooldown > 0
+                        ? (isVi ? `Gửi lại (${resendCooldown}s)` : isZh ? `重发 (${resendCooldown}s)` : `Resend (${resendCooldown}s)`)
+                        : (isVi ? "Gửi lại mã" : isZh ? "重新发送" : "Resend code")}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -311,8 +481,8 @@ export default function RegisterPage() {
             <div className="pt-2">
               <button
                 type="submit"
-                disabled={loading}
-                className="btn-primary w-full flex items-center justify-center gap-2 py-2.5 text-sm cursor-pointer"
+                disabled={loading || (step === "otp" && (otpSecondsLeft === 0 || otpCode.length < 6))}
+                className="btn-primary w-full flex items-center justify-center gap-2 py-2.5 text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span>
                   {loading

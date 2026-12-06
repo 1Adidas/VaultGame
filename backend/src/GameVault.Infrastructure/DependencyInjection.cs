@@ -419,6 +419,9 @@ public static class DependencyInjection
             await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundBankName", "VARCHAR(120) NULL");
             await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundAccountNumber", "VARCHAR(60) NULL");
             await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundAccountHolder", "VARCHAR(150) NULL");
+            await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "EvidenceImageUrl", "VARCHAR(500) NULL");
+            await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundReceiptImageUrl", "VARCHAR(500) NULL");
+            await AddColumnIfNotExistsAsync(conn, "Orders", "RefundReceiptImageUrl", "VARCHAR(500) NULL");
 
             // 14. Create DownloadHistories table
             using (var cmd = conn.CreateCommand())

@@ -13,8 +13,34 @@ import {
   CheckCircle2,
   ArrowRight,
   ShieldCheck,
-  Zap
+  Zap,
+  ChevronDown,
+  ImagePlus,
+  X
 } from "lucide-react";
+
+const POPULAR_VN_BANKS = [
+  { code: "VCB", name: "Vietcombank" },
+  { code: "MB", name: "MB Bank" },
+  { code: "VPB", name: "VPBank" },
+  { code: "TCB", name: "Techcombank" },
+  { code: "BIDV", name: "BIDV" },
+  { code: "CTG", name: "VietinBank" },
+  { code: "ACB", name: "ACB" },
+  { code: "TPB", name: "TPBank" },
+  { code: "STB", name: "Sacombank" },
+  { code: "VIB", name: "VIB" },
+  { code: "HDB", name: "HDBank" },
+  { code: "OCB", name: "OCB" },
+  { code: "MSB", name: "MSB" },
+  { code: "SHB", name: "SHB" },
+  { code: "VBA", name: "Agribank" },
+  { code: "EIB", name: "Eximbank" },
+  { code: "LPB", name: "LPBank" },
+  { code: "SSB", name: "SeABank" },
+  { code: "CAKE", name: "Cake by VPBank" },
+  { code: "TIMO", name: "Timo" },
+];
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 import { useRouter } from "next/navigation";
@@ -36,12 +62,36 @@ export default function OrdersPage() {
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [refundBankName, setRefundBankName] = useState("");
+  const [bankDropdownOpen, setBankDropdownOpen] = useState(false);
   const [refundAccountNumber, setRefundAccountNumber] = useState("");
   const [refundAccountHolder, setRefundAccountHolder] = useState("");
+  const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
+  const [evidencePreview, setEvidencePreview] = useState<string | null>(null);
   const [resendingEmailId, setResendingEmailId] = useState<string | null>(null);
   const [submittingCancel, setSubmittingCancel] = useState(false);
   const [activePayOrderId, setActivePayOrderId] = useState<string | null>(null);
+  const [expandedRefunds, setExpandedRefunds] = useState<Record<string, boolean>>({});
   const { success: toastSuccess, error: toastError } = useToastStore();
+
+  const formatRefundMethodLabel = (method?: string | null) => {
+    if (!method) return isVi ? "Chuyển khoản ngân hàng" : isZh ? "银行转账" : "Bank Transfer";
+    const m = method.trim().toLowerCase();
+    if (m === "banktransfer" || m === "bank_transfer") {
+      return isVi ? "Chuyển khoản ngân hàng" : isZh ? "银行转账" : "Bank Transfer";
+    }
+    if (m === "manual") return isVi ? "Thủ công" : isZh ? "手动退款" : "Manual";
+    if (m === "sepay") return "SePay";
+    return method;
+  };
+
+  const formatRequestStatusLabel = (status?: string | null) => {
+    const s = (status || "").trim();
+    if (s === "Pending") return isVi ? "Chờ duyệt" : isZh ? "待审核" : "Pending";
+    if (s === "Approved") return isVi ? "Đã duyệt" : isZh ? "已批准" : "Approved";
+    if (s === "Rejected") return isVi ? "Từ chối" : isZh ? "已拒绝" : "Rejected";
+    if (s === "Refunded") return isVi ? "Đã hoàn tiền" : isZh ? "已退款" : "Refunded";
+    return s;
+  };
 
   const handleCancelPending = async (orderId: string) => {
     const ok = await confirmAction({
@@ -80,25 +130,68 @@ export default function OrdersPage() {
   };
 
   const handleCancelRequest = async (orderId: string) => {
-    if (!cancelReason.trim()) {
-      toastError(isVi ? "Vui lòng nhập lý do hủy đơn!" : isZh ? "请输入取消/退款理由！" : "Please provide a reason for cancellation!");
-      return;
-    }
-    if (!refundBankName.trim() || !refundAccountNumber.trim() || !refundAccountHolder.trim()) {
+    const trimmedReason = cancelReason.trim();
+    if (trimmedReason.length < 10) {
       toastError(
         isVi
-          ? "Vui lòng nhập đầy đủ thông tin tài khoản ngân hàng nhận tiền hoàn (Tên ngân hàng, Số tài khoản, Chủ tài khoản)!"
-          : "Please enter full bank details for the refund (Bank name, Account number, Account holder)!"
+          ? "Vui lòng nhập lý do hoàn tiền rõ ràng (tối thiểu 10 ký tự)."
+          : isZh
+            ? "请详细说明退款原因（至少 10 个字符）。"
+            : "Please provide a clear refund reason (at least 10 characters)."
+      );
+      return;
+    }
+    const matchedBank = POPULAR_VN_BANKS.find(
+      (b) =>
+        b.name.toLowerCase() === refundBankName.trim().toLowerCase() ||
+        b.code.toLowerCase() === refundBankName.trim().toLowerCase()
+    );
+    if (!matchedBank) {
+      toastError(
+        isVi
+          ? "Vui lòng chọn ngân hàng hợp lệ từ danh sách gợi ý."
+          : "Please select a valid bank from the list."
+      );
+      return;
+    }
+    const cleanAccNum = refundAccountNumber.trim();
+    if (!/^\d{6,20}$/.test(cleanAccNum)) {
+      toastError(
+        isVi
+          ? "Số tài khoản ngân hàng phải gồm 6–20 chữ số."
+          : "Bank account number must be 6–20 digits."
+      );
+      return;
+    }
+    const cleanHolder = refundAccountHolder.trim();
+    if (cleanHolder.length < 4 || /\d/.test(cleanHolder)) {
+      toastError(
+        isVi
+          ? "Tên chủ tài khoản không hợp lệ (tối thiểu 4 ký tự, không chứa số)."
+          : "Invalid account holder name (min 4 characters, no digits)."
       );
       return;
     }
     setSubmittingCancel(true);
     try {
+      let evidenceImageUrl: string | undefined;
+      if (evidenceFile) {
+        const fd = new FormData();
+        fd.append("file", evidenceFile);
+        const uploadRes = await api.post<{ data?: { url?: string } }>(
+          `/orders/${orderId}/cancel-evidence`,
+          fd,
+          { headers: { "Content-Type": "multipart/form-data" } }
+        );
+        evidenceImageUrl = uploadRes?.data?.data?.url;
+      }
+
       await api.post(`/orders/${orderId}/cancel-request`, {
-        reason: cancelReason,
-        bankName: refundBankName.trim(),
-        bankAccountNumber: refundAccountNumber.trim(),
-        bankAccountHolder: refundAccountHolder.trim(),
+        reason: trimmedReason,
+        bankName: matchedBank.name,
+        bankAccountNumber: cleanAccNum,
+        bankAccountHolder: cleanHolder.toUpperCase(),
+        evidenceImageUrl,
       });
       await refetch();
       if (typeof window !== "undefined") {
@@ -116,6 +209,9 @@ export default function OrdersPage() {
       setRefundBankName("");
       setRefundAccountNumber("");
       setRefundAccountHolder("");
+      if (evidencePreview) URL.revokeObjectURL(evidencePreview);
+      setEvidenceFile(null);
+      setEvidencePreview(null);
     } catch (e: any) {
       console.error(e);
       const errMsg = e?.response?.data?.error?.message || (isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : isZh ? "提交请求失败，请稍后重试！" : "Failed to submit request. Please try again!");
@@ -152,8 +248,8 @@ export default function OrdersPage() {
 
       {/* ─── Header ─── */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/[0.08] pb-6">
-        <div className="space-y-1">
-          <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-normal">
             {isVi ? "Lịch Sử Đơn Hàng" : isZh ? "订单记录" : "Order History"}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400">
@@ -257,41 +353,41 @@ export default function OrdersPage() {
             const isEligibleForRefund = typeof o.isRefundEligible === "boolean"
               ? o.isRefundEligible
               : (() => {
-                  if (o.status === "Pending") return true;
-                  if (o.status !== "Paid") return false;
-                  if ((o.totalAmount ?? 0) <= 0) return false;
-                  if (cancelRequests.length >= maxAttempts) return false;
+                if (o.status === "Pending") return true;
+                if (o.status !== "Paid") return false;
+                if ((o.totalAmount ?? 0) <= 0) return false;
+                if (cancelRequests.length >= maxAttempts) return false;
 
-                  const paidAt = o.completedAt || o.createdAt;
-                  const diffTime = Date.now() - new Date(paidAt).getTime();
-                  const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
-                  if (!isUnder14Days) return false;
+                const paidAt = o.completedAt || o.createdAt;
+                const diffTime = Date.now() - new Date(paidAt).getTime();
+                const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
+                if (!isUnder14Days) return false;
 
-                  const hasDownloaded = o.items?.some((it: any) => {
-                    const libGame = libraryData?.find((lg: any) => lg.gameId === it.gameId);
-                    return libGame && (libGame.lastDownloadAt !== null || Number(libGame.playTimeMinutes ?? 0) > 0);
-                  });
-                  if (hasDownloaded) return false;
+                const hasDownloaded = o.items?.some((it: any) => {
+                  const libGame = libraryData?.find((lg: any) => lg.gameId === it.gameId);
+                  return libGame && (libGame.lastDownloadAt !== null || Number(libGame.playTimeMinutes ?? 0) > 0);
+                });
+                if (hasDownloaded) return false;
 
-                  return true;
-                })();
+                return true;
+              })();
 
             return (
               <div
                 key={o.id}
-                className="rounded-2xl border border-white/[0.08] bg-[#0E131E] overflow-hidden shadow-xl"
+                className="rounded-2xl border border-white/[0.07] bg-[#0E131E] shadow-xl"
               >
                 {/* Order Top Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] bg-[#080B11] px-6 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-t-2xl bg-[#0A0E17] px-6 py-4">
                   <div className="flex items-center gap-3">
-                    <div className="flex size-9 items-center justify-center rounded-xl bg-white/5 border border-white/10 text-zinc-300">
+                    <div className="flex size-9 items-center justify-center rounded-xl bg-white/[0.04] text-zinc-300">
                       <ShoppingBag className="size-4" />
                     </div>
                     <div>
-                      <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                      <p className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">
                         {isVi ? "MÃ ĐƠN HÀNG" : isZh ? "订单编号" : "ORDER CODE"}
                       </p>
-                      <span className="font-mono text-xs sm:text-sm font-bold text-white select-all">
+                      <span className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-white select-all">
                         {o.orderCode}
                       </span>
                     </div>
@@ -299,12 +395,12 @@ export default function OrdersPage() {
 
                   <div className="flex items-center gap-4 sm:gap-6">
                     <div className="hidden sm:block text-right">
-                      <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                      <p className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">
                         {isVi ? "THỜI GIAN" : isZh ? "交易时间" : "DATE"}
                       </p>
-                      <span className="text-xs text-zinc-400 font-medium">{dateStr}</span>
+                      <span className="font-mono tabular-nums text-xs text-zinc-400">{dateStr}</span>
                     </div>
-                    <span className={`rounded-full border px-3 py-1 text-xs font-bold ${statusConfig.badge}`}>
+                    <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${statusConfig.badge}`}>
                       {statusConfig.label}
                     </span>
                   </div>
@@ -347,18 +443,18 @@ export default function OrdersPage() {
                         </div>
 
                         {/* Price */}
-                        <div className="text-right">
+                        <div className="text-right font-mono tabular-nums">
                           {isDiscounted ? (
                             <div className="flex flex-col items-end">
                               <span className="text-[11px] text-zinc-500 line-through">
                                 {formatPrice(g.unitPrice, o.currency)}
                               </span>
-                              <span className="font-bold text-emerald-400 text-sm">
+                              <span className="font-semibold text-emerald-400 text-sm">
                                 {formatPrice(g.lineTotal, o.currency)}
                               </span>
                             </div>
                           ) : (
-                            <span className="font-bold text-white text-sm">
+                            <span className="font-semibold text-zinc-100 text-sm">
                               {formatPrice(g.unitPrice, o.currency)}
                             </span>
                           )}
@@ -369,19 +465,13 @@ export default function OrdersPage() {
                 </div>
 
                 {/* Bottom Total & Actions */}
-                <div className="flex flex-wrap justify-between items-center gap-4 border-t border-white/[0.06] bg-[#080B11]/50 px-6 py-4">
+                <div className="flex flex-wrap justify-between items-center gap-4 bg-[#0A0E17]/75 px-6 py-4">
                   <div className="flex flex-wrap gap-2 items-center">
-                    {savings > 0 && (
-                      <span className="rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 text-xs font-bold text-emerald-400 mr-2">
-                        {isVi ? `Tiết kiệm ${formatPrice(savings, o.currency)}` : isZh ? `节省 ${formatPrice(savings, o.currency)}` : `Saved ${formatPrice(savings, o.currency)}`}
-                      </span>
-                    )}
-
                     {o.status === "Paid" && (
                       <button
                         onClick={() => handleResendReceipt(o.id)}
                         disabled={resendingEmailId === o.id}
-                        className="btn-secondary text-xs flex items-center gap-1.5 py-1 px-3"
+                        className="btn-secondary text-xs flex items-center gap-1.5 py-1.5 px-3"
                       >
                         <Mail className="size-3.5" />
                         <span>
@@ -395,16 +485,24 @@ export default function OrdersPage() {
                     {o.status === "Paid" && isEligibleForRefund && (
                       <button
                         onClick={() => {
-                          setCancellingOrderId(cancellingOrderId === o.id ? null : o.id);
+                          const isClosing = cancellingOrderId === o.id;
+                          setCancellingOrderId(isClosing ? null : o.id);
                           setCancelReason("");
+                          setBankDropdownOpen(false);
                         }}
-                        className="btn-secondary text-xs flex items-center gap-1.5 py-1 px-3 text-rose-400 border-rose-500/20 hover:bg-rose-500/10"
+                        className={`text-xs flex items-center gap-1.5 py-1.5 px-3 rounded-lg border font-medium transition cursor-pointer ${
+                          cancellingOrderId === o.id
+                            ? "bg-rose-500/20 border-rose-500/45 text-rose-200"
+                            : "bg-white/[0.04] border-rose-500/25 text-rose-300 hover:bg-rose-500/10 hover:border-rose-500/40"
+                        }`}
                       >
                         <AlertOctagon className="size-3.5" />
                         <span>
-                          {cancelRequests.length > 0
-                            ? (isVi ? `Gửi Lại Yêu Cầu Hoàn Tiền (còn ${remainingAttempts})` : `Resubmit Refund (${remainingAttempts} left)`)
-                            : (isVi ? "Yêu Cầu Hoàn Tiền" : isZh ? "申请退款" : "Request Refund")}
+                          {cancellingOrderId === o.id
+                            ? (isVi ? "Đóng yêu cầu" : isZh ? "收起申请" : "Close request")
+                            : cancelRequests.length > 0
+                              ? (isVi ? `Gửi Lại Yêu Cầu Hoàn Tiền (còn ${remainingAttempts})` : `Resubmit Refund (${remainingAttempts} left)`)
+                              : (isVi ? "Yêu Cầu Hoàn Tiền" : isZh ? "申请退款" : "Request Refund")}
                         </span>
                       </button>
                     )}
@@ -451,13 +549,20 @@ export default function OrdersPage() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-zinc-400 text-xs font-bold uppercase tracking-wider">
-                      {isVi ? "Tổng tiền:" : isZh ? "总金额:" : "Total:"}
-                    </span>
-                    <span className="text-xl font-black text-white">
-                      {formatPrice(o.totalAmount, o.currency)}
-                    </span>
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="flex items-center gap-3">
+                      <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider">
+                        {isVi ? "Tổng tiền:" : isZh ? "总金额:" : "Total:"}
+                      </span>
+                      <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-white">
+                        {formatPrice(o.totalAmount, o.currency)}
+                      </span>
+                    </div>
+                    {savings > 0 && (
+                      <span className="text-[11px] font-medium font-mono tabular-nums text-emerald-400">
+                        {isVi ? `Tiết kiệm ${formatPrice(savings, o.currency)}` : isZh ? `节省 ${formatPrice(savings, o.currency)}` : `Saved ${formatPrice(savings, o.currency)}`}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -465,72 +570,174 @@ export default function OrdersPage() {
                 {cancellingOrderId === o.id && (
                   <div className="border-t border-white/[0.08] bg-[#080B11] p-6 space-y-4">
                     <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-white">
-                        {isVi ? "Lý do gửi yêu cầu hủy đơn & hoàn tiền:" : isZh ? "申请退款及取消订单理由:" : "Reason for refund request:"}
+                      <label className="text-xs font-semibold text-zinc-200 block">
+                        {isVi ? "Lý do gửi yêu cầu hủy đơn & hoàn tiền" : isZh ? "申请退款及取消订单理由" : "Reason for refund request"}
                       </label>
                       <textarea
                         value={cancelReason}
                         onChange={(e) => setCancelReason(e.target.value)}
-                        placeholder={isVi ? "Vui lòng nêu rõ lý do..." : isZh ? "请详细说明退款原因..." : "Please specify why..."}
+                        placeholder={isVi ? "Ví dụ: Game không khởi chạy được, mua nhầm phiên bản..." : isZh ? "请详细说明退款原因..." : "Please specify why..."}
                         rows={3}
-                        className="w-full rounded-xl border border-white/10 bg-[#0E131E] p-3 text-xs sm:text-sm text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                        className="w-full rounded-lg border border-white/10 bg-[#0E131E] p-3 text-xs sm:text-sm text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
                       />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-semibold text-zinc-300">
+                      <div className="space-y-1 relative">
+                        <label className="text-[11px] font-semibold text-zinc-300 block">
                           {isVi ? "Ngân hàng nhận tiền hoàn *" : "Refund Bank *"}
                         </label>
-                        <input
-                          type="text"
-                          value={refundBankName}
-                          onChange={(e) => setRefundBankName(e.target.value)}
-                          placeholder="VD: Vietcombank, VPBank, MB..."
-                          className="w-full rounded-xl border border-white/10 bg-[#0E131E] px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
-                        />
+                        <div className="relative">
+                          <input
+                            type="text"
+                            value={refundBankName}
+                            onFocus={() => setBankDropdownOpen(true)}
+                            onBlur={() => window.setTimeout(() => setBankDropdownOpen(false), 150)}
+                            onChange={(e) => {
+                              setRefundBankName(e.target.value);
+                              setBankDropdownOpen(true);
+                            }}
+                            placeholder="Chọn hoặc gõ tên NH (MB, VCB...)"
+                            className="w-full rounded-lg border border-white/10 bg-[#0E131E] pl-3 pr-8 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                          />
+                          <ChevronDown className="size-3.5 text-zinc-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+                        {bankDropdownOpen && (() => {
+                          const q = refundBankName.trim().toLowerCase();
+                          const matched = POPULAR_VN_BANKS.filter(
+                            (b) =>
+                              !q ||
+                              b.name.toLowerCase().includes(q) ||
+                              b.code.toLowerCase().includes(q)
+                          );
+                          if (matched.length === 0) return null;
+                          return (
+                            <div className="absolute z-30 mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-white/10 bg-[#121826] py-1 shadow-xl">
+                              {matched.map((b) => (
+                                <button
+                                  key={b.code}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setRefundBankName(b.name);
+                                    setBankDropdownOpen(false);
+                                  }}
+                                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] cursor-pointer"
+                                >
+                                  <span>{b.name}</span>
+                                  <span className="font-mono text-[10px] text-zinc-500">{b.code}</span>
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[11px] font-semibold text-zinc-300">
+                        <label className="text-[11px] font-semibold text-zinc-300 block">
                           {isVi ? "Số tài khoản *" : "Account Number *"}
                         </label>
                         <input
                           type="text"
+                          inputMode="numeric"
+                          maxLength={20}
                           value={refundAccountNumber}
-                          onChange={(e) => setRefundAccountNumber(e.target.value)}
+                          onChange={(e) => setRefundAccountNumber(e.target.value.replace(/\D/g, ""))}
                           placeholder="VD: 0123456789"
-                          className="w-full rounded-xl border border-white/10 bg-[#0E131E] px-3 py-2 text-xs font-mono text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                          className="w-full rounded-lg border border-white/10 bg-[#0E131E] px-3 py-2 text-xs font-mono tabular-nums text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[11px] font-semibold text-zinc-300">
+                        <label className="text-[11px] font-semibold text-zinc-300 block">
                           {isVi ? "Tên chủ tài khoản *" : "Account Holder *"}
                         </label>
                         <input
                           type="text"
+                          maxLength={80}
                           value={refundAccountHolder}
-                          onChange={(e) => setRefundAccountHolder(e.target.value)}
+                          onChange={(e) => setRefundAccountHolder(e.target.value.replace(/[0-9]/g, ""))}
                           placeholder="VD: NGUYEN VAN A"
-                          className="w-full rounded-xl border border-white/10 bg-[#0E131E] px-3 py-2 text-xs uppercase text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
+                          className="w-full rounded-lg border border-white/10 bg-[#0E131E] px-3 py-2 text-xs uppercase text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-white/30"
                         />
                       </div>
                     </div>
-                    <div className="flex justify-end gap-2">
+
+                    {/* Optional Bug Screenshot Upload */}
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-semibold text-zinc-300 block">
+                        {isVi ? "Ảnh chụp lỗi game (tùy chọn, tối đa 5MB)" : "Game bug screenshot (optional, max 5MB)"}
+                      </label>
+                      {evidencePreview ? (
+                        <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-[#0E131E] p-2.5">
+                          <img
+                            src={evidencePreview}
+                            alt="Ảnh lỗi đính kèm"
+                            className="h-14 w-20 rounded object-cover border border-white/10 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1 text-[11px]">
+                            <p className="text-zinc-200 font-medium truncate">{evidenceFile?.name}</p>
+                            <p className="text-zinc-500 font-mono tabular-nums">
+                              {evidenceFile ? `${(evidenceFile.size / 1024).toFixed(1)} KB` : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (evidencePreview) URL.revokeObjectURL(evidencePreview);
+                              setEvidenceFile(null);
+                              setEvidencePreview(null);
+                            }}
+                            className="size-7 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                            title="Gỡ ảnh"
+                          >
+                            <X className="size-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex items-center gap-2.5 rounded-lg border border-dashed border-white/15 bg-[#0E131E] px-3.5 py-2.5 text-xs text-zinc-400 hover:text-zinc-200 hover:border-white/30 transition cursor-pointer">
+                          <ImagePlus className="size-4 shrink-0 text-zinc-400" />
+                          <span>{isVi ? "Chọn ảnh minh họa lỗi (PNG, JPG, WEBP)..." : "Choose bug screenshot (PNG, JPG, WEBP)..."}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              if (f.size > 5 * 1024 * 1024) {
+                                toastError(isVi ? "Ảnh vượt quá giới hạn 5MB." : "Image exceeds 5MB limit.");
+                                return;
+                              }
+                              if (evidencePreview) URL.revokeObjectURL(evidencePreview);
+                              setEvidenceFile(f);
+                              setEvidencePreview(URL.createObjectURL(f));
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end gap-2.5 pt-1">
                       <button
+                        type="button"
                         onClick={() => {
                           setCancellingOrderId(null);
                           setCancelReason("");
                           setRefundBankName("");
                           setRefundAccountNumber("");
                           setRefundAccountHolder("");
+                          setBankDropdownOpen(false);
+                          if (evidencePreview) URL.revokeObjectURL(evidencePreview);
+                          setEvidenceFile(null);
+                          setEvidencePreview(null);
                         }}
-                        className="btn-secondary text-xs py-1.5 px-3"
+                        className="h-9 px-4 rounded-lg border border-white/10 bg-transparent text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.05] transition cursor-pointer"
                       >
                         {isVi ? "Hủy Bỏ" : isZh ? "取消" : "Cancel"}
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleCancelRequest(o.id)}
                         disabled={submittingCancel}
-                        className="btn-primary text-xs py-1.5 px-3 bg-rose-600 hover:bg-rose-500 text-white"
+                        className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold !shadow-none transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {submittingCancel
                           ? (isVi ? "Đang gửi..." : isZh ? "正在发送..." : "Submitting...")
@@ -541,41 +748,126 @@ export default function OrdersPage() {
                 )}
 
                 {(cancelRequests.length > 0 || o.status === "Refunded" || o.status === "CancellationApproved") && (
-                  <div className="border-t border-white/[0.06] bg-[#080B11]/60 px-6 py-3.5 space-y-2 text-xs">
+                  <div className="bg-[#090D16] px-6 py-3.5 space-y-2.5 text-xs">
                     {o.status === "Refunded" && (o.refundMethod || o.refundReference) && (
-                      <div className="text-cyan-300">
-                        {isVi ? "Thông tin hoàn tiền:" : "Refund details:"}{" "}
-                        <strong>{o.refundMethod || "Chuyển khoản"}</strong>
-                        {o.refundReference ? ` · Ref: ${o.refundReference}` : ""}
-                        {o.refundedAt ? ` · ${formatDateTimeShort(o.refundedAt)}` : ""}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-zinc-300">
+                        <span className="text-zinc-400">
+                          {isVi ? "Thông tin hoàn tiền:" : isZh ? "退款详情:" : "Refund details:"}
+                        </span>
+                        <span className="font-semibold text-zinc-100">
+                          {formatRefundMethodLabel(o.refundMethod)}
+                        </span>
+                        {o.refundReference && (
+                          <span className="font-mono tabular-nums text-zinc-300">
+                            · {isVi ? "Mã GD:" : "Ref:"} {o.refundReference}
+                          </span>
+                        )}
+                        {o.refundedAt && (
+                          <span className="font-mono tabular-nums text-zinc-400">
+                            · {formatDateTimeShort(o.refundedAt)}
+                          </span>
+                        )}
+                        {o.refundReceiptImageUrl && (
+                          <a
+                            href={resolveImageUrl(o.refundReceiptImageUrl)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition ml-1"
+                          >
+                            {isVi ? "Xem ảnh biên lai CK" : "View receipt"}
+                          </a>
+                        )}
                       </div>
                     )}
                     {o.status === "CancellationApproved" && (
-                      <div className="text-sky-300">
+                      <div className="text-zinc-300">
                         {isVi ? "Yêu cầu đã được duyệt, tiền hoàn đang chờ bộ phận tài chính chuyển khoản xác nhận." : "Refund approved and awaiting transfer confirmation."}
                       </div>
                     )}
                     {cancelRequests.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                          {isVi ? `Lịch sử yêu cầu hoàn tiền (${cancelRequests.length}/${maxAttempts})` : `Refund history (${cancelRequests.length}/${maxAttempts})`}
-                        </div>
-                        {cancelRequests.map((req: any) => (
-                          <div key={req.id} className="rounded-lg border border-white/[0.06] bg-[#0E131E] px-3 py-2 text-[11px] text-zinc-300 space-y-0.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-white">{req.status}</span>
-                              <span className="text-zinc-500">{formatDateTimeShort(req.createdAt)}</span>
-                            </div>
-                            <p className="text-zinc-400">{isVi ? "Lý do:" : "Reason:"} {req.reason}</p>
-                            {(req.refundBankName || req.refundAccountNumber || req.refundAccountHolder) && (
-                              <p className="text-sky-300">
-                                {isVi ? "TK nhận hoàn:" : "Refund account:"}{" "}
-                                {[req.refundBankName, req.refundAccountNumber, req.refundAccountHolder].filter(Boolean).join(" · ")}
-                              </p>
-                            )}
-                            {req.adminNote && <p className="text-zinc-200">{isVi ? "Phản hồi Admin:" : "Admin note:"} {req.adminNote}</p>}
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRefunds((prev) => ({
+                              ...prev,
+                              [o.id]: !prev[o.id],
+                            }))
+                          }
+                          className="w-full flex items-center justify-between gap-2 py-1 text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                        >
+                          <span>
+                            {isVi
+                              ? `Lịch sử yêu cầu hoàn tiền (${cancelRequests.length}/${maxAttempts})`
+                              : isZh
+                                ? `退款申请记录 (${cancelRequests.length}/${maxAttempts})`
+                                : `Refund history (${cancelRequests.length}/${maxAttempts})`}
+                          </span>
+                          <ChevronDown
+                            className={`size-4 transition-transform duration-200 ${expandedRefunds[o.id] ? "rotate-180 text-zinc-200" : "text-zinc-500"
+                              }`}
+                          />
+                        </button>
+
+                        {expandedRefunds[o.id] && (
+                          <div className="space-y-2 pt-0.5">
+                            {cancelRequests.map((req: any) => (
+                              <div
+                                key={req.id}
+                                className="rounded-xl bg-[#121826] px-3.5 py-2.5 text-[11px] text-zinc-300 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-zinc-100">
+                                    {formatRequestStatusLabel(req.status)}
+                                  </span>
+                                  <span className="font-mono tabular-nums text-zinc-400">
+                                    {formatDateTimeShort(req.createdAt)}
+                                  </span>
+                                </div>
+                                <p className="text-zinc-400">
+                                  {isVi ? "Lý do từ bạn:" : "Reason from you:"} <span className="text-zinc-200">{req.reason}</span>
+                                </p>
+                                {(req.refundBankName || req.refundAccountNumber || req.refundAccountHolder) && (
+                                  <p className="text-zinc-400">
+                                    {isVi ? "TK nhận hoàn tiền:" : "Refund account:"}{" "}
+                                    <span className="font-mono tabular-nums text-zinc-200">
+                                      {[req.refundBankName, req.refundAccountNumber, req.refundAccountHolder].filter(Boolean).join(" · ")}
+                                    </span>
+                                  </p>
+                                )}
+                                {req.adminNote && (
+                                  <p className="text-zinc-400">
+                                    {isVi ? "Phản hồi Admin:" : "Admin note:"} <span className="text-zinc-200">{req.adminNote}</span>
+                                  </p>
+                                )}
+                                {(req.evidenceImageUrl || req.refundReceiptImageUrl) && (
+                                  <div className="flex flex-wrap gap-2 pt-1">
+                                    {req.evidenceImageUrl && (
+                                      <a
+                                        href={resolveImageUrl(req.evidenceImageUrl)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] px-2.5 py-1 text-[11px] text-zinc-200 transition"
+                                      >
+                                        <span>{isVi ? "Ảnh lỗi đã gửi" : "Bug screenshot"}</span>
+                                      </a>
+                                    )}
+                                    {req.refundReceiptImageUrl && (
+                                      <a
+                                        href={resolveImageUrl(req.refundReceiptImageUrl)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] px-2.5 py-1 text-[11px] text-zinc-200 transition"
+                                      >
+                                        <span>{isVi ? "Ảnh biên lai hoàn tiền" : "Refund receipt"}</span>
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                           </div>
-                        ))}
+                        )}
                       </div>
                     )}
                   </div>

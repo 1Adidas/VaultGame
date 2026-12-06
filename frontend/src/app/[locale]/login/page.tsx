@@ -383,9 +383,9 @@ function LoginContent() {
         setNeedsVerification(true);
         setError(
           errMsg ||
-            (isVi
-              ? "Tài khoản chưa xác thực email. Vui lòng gửi mã OTP và xác thực trước khi đăng nhập."
-              : "Email not verified. Please verify your email before logging in.")
+          (isVi
+            ? "Tài khoản chưa xác thực email. Vui lòng gửi mã OTP và xác thực trước khi đăng nhập."
+            : "Email not verified. Please verify your email before logging in.")
         );
       } else if (errCode === "AUTH_INACTIVE") {
         setNeedsVerification(false);
@@ -572,9 +572,9 @@ function LoginContent() {
         setNeedsVerification(true);
         setError(
           errMsg ||
-            (isVi
-              ? "Tài khoản chưa xác thực email. Vui lòng xác thực email trước khi đăng nhập."
-              : "Email not verified. Please verify your email first.")
+          (isVi
+            ? "Tài khoản chưa xác thực email. Vui lòng xác thực email trước khi đăng nhập."
+            : "Email not verified. Please verify your email first.")
         );
       } else if (errCode === "AUTH_INACTIVE") {
         setNeedsVerification(false);
@@ -778,7 +778,7 @@ function LoginContent() {
                         <input
                           type="email"
                           required
-                          placeholder="name@gmail.com"
+                          placeholder="nguyenvana@gmail.com"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           className="w-full rounded-xl border border-white/10 bg-[#080B11] px-4 py-2.5 pl-10 text-xs text-white placeholder:text-zinc-600 outline-none focus:border-cyan-500/50"
@@ -1016,7 +1016,7 @@ function LoginContent() {
                   required
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
-                  placeholder="name@gmail.com"
+                  placeholder="nguyenvana@gmail.com"
                   className="w-full rounded-xl border border-white/10 bg-[#080B11] p-3 text-xs sm:text-sm text-white outline-none focus:border-white/30"
                 />
 

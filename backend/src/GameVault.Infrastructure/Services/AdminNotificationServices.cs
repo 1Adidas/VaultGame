@@ -638,11 +638,13 @@ public class AdminService(
                     .Select(r => new OrderCancellationRequestDto(
                         r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
                         r.CreatedAt, r.ReviewedAt, r.RefundedAt,
-                        r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder))
+                        r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder,
+                        r.EvidenceImageUrl, r.RefundReceiptImageUrl))
                     .ToList(),
                 downloadUsageSummary,
                 playMinutes,
-                isOverdueRefund);
+                isOverdueRefund,
+                o.RefundReceiptImageUrl);
         }).ToList();
 
         return (mapped, total);
@@ -936,28 +938,6 @@ public class AdminService(
         await db.SaveChangesAsync(ct);
         await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.Cancel", "Order", orderId.ToString(),
             $"Cancelled order {order.OrderCode}. Reason: {reason ?? "-"}", ct: ct);
-
-        try
-        {
-            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.UserId, ct);
-            if (user != null)
-            {
-                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
-                    categoryLabel: "TRẠNG THÁI ĐƠN HÀNG",
-                    fullName: user.FullName,
-                    introParagraph: $"Đơn hàng chưa thanh toán #{order.OrderCode} của bạn đã được quản trị viên hủy trên hệ thống.",
-                    details:
-                    [
-                        ("Mã đơn hàng", $"#{order.OrderCode}"),
-                        ("Trạng thái", "Đã hủy"),
-                        ("Lý do", string.IsNullOrWhiteSpace(reason) ? "Đơn quá hạn hoặc được hủy theo yêu cầu đối soát." : reason.Trim()),
-                    ],
-                    closingParagraph: "Nếu bạn vẫn có nhu cầu sở hữu trò chơi, vui lòng thực hiện đặt đơn mới trực tiếp trên cửa hàng GameVault.");
-
-                _ = email.TrySendAsync(user.Email, $"GameVault - Thông báo hủy đơn hàng #{order.OrderCode}", body, CancellationToken.None);
-            }
-        }
-        catch { }
         }
         finally
         {
@@ -1080,10 +1060,14 @@ public class AdminService(
                     ],
                     closingParagraph: "Bản quyền trò chơi trong đơn hàng đã được thu hồi. Chúng tôi sẽ gửi email xác nhận ngay khi giao dịch hoàn tiền hoàn tất.");
 
-                _ = email.TrySendAsync(user.Email, $"GameVault - Đã duyệt yêu cầu hoàn tiền đơn hàng #{order.OrderCode}", body, CancellationToken.None);
+                var (sent, sendErr) = await email.TrySendAsync(user.Email, $"GameVault - Đã duyệt yêu cầu hoàn tiền đơn hàng #{order.OrderCode}", body, ct);
+                if (!sent) Console.WriteLine($"[RefundEmail Warning] ApproveCancellation {order.OrderCode}: {sendErr}");
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[RefundEmail Error] ApproveCancellation {order.OrderCode}: {ex.Message}");
+        }
         }
         finally
         {
@@ -1203,10 +1187,14 @@ public class AdminService(
                     ],
                     closingParagraph: "Nếu bạn có thông tin hoặc chứng từ bổ sung, bạn có thể gửi lại yêu cầu trong trang Lịch sử đơn hàng (tối đa 3 lần theo chính sách GameVault).");
 
-                _ = email.TrySendAsync(user.Email, $"GameVault - Kết quả xem xét hoàn tiền đơn hàng #{order.OrderCode}", body, CancellationToken.None);
+                var (sent, sendErr) = await email.TrySendAsync(user.Email, $"GameVault - Kết quả xem xét hoàn tiền đơn hàng #{order.OrderCode}", body, ct);
+                if (!sent) Console.WriteLine($"[RefundEmail Warning] RejectCancellation {order.OrderCode}: {sendErr}");
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[RefundEmail Error] RejectCancellation {order.OrderCode}: {ex.Message}");
+        }
         }
         finally
         {
@@ -1236,9 +1224,14 @@ public class AdminService(
         var reference = request.RefundReference.Trim();
         var method = string.IsNullOrWhiteSpace(request.RefundMethod) ? (order.RefundMethod ?? "Chuyển khoản thủ công") : request.RefundMethod.Trim();
 
+        var receiptUrl = string.IsNullOrWhiteSpace(request.RefundReceiptImageUrl) ? null : request.RefundReceiptImageUrl.Trim();
+        if (receiptUrl is not null && receiptUrl.Length > 500)
+            receiptUrl = receiptUrl[..500];
+
         order.Status = OrderStatus.Refunded;
         order.RefundReference = reference;
         order.RefundMethod = method;
+        order.RefundReceiptImageUrl = receiptUrl;
         order.RefundedAt = now;
         if (!string.IsNullOrWhiteSpace(request.AdminNote))
         {
@@ -1260,6 +1253,7 @@ public class AdminService(
             approvedReq.Status = CancellationRequestStatus.Refunded;
             approvedReq.RefundReference = reference;
             approvedReq.RefundMethod = method;
+            approvedReq.RefundReceiptImageUrl = receiptUrl;
             approvedReq.RefundedByAdminId = CurrentAdminId;
             approvedReq.RefundedAt = now;
         }
@@ -1297,10 +1291,14 @@ public class AdminService(
                     ],
                     closingParagraph: "Thời gian tiền hiển thị trong tài khoản phụ thuộc vào ngân hàng thụ hưởng. Vui lòng lưu lại mã tham chiếu để đối chiếu khi cần.");
 
-                _ = email.TrySendAsync(user.Email, $"GameVault - Xác nhận đã hoàn tiền đơn hàng #{order.OrderCode}", body, CancellationToken.None);
+                var (sent, sendErr) = await email.TrySendAsync(user.Email, $"GameVault - Xác nhận đã hoàn tiền đơn hàng #{order.OrderCode}", body, ct);
+                if (!sent) Console.WriteLine($"[RefundEmail Warning] CompleteRefund {order.OrderCode}: {sendErr}");
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[RefundEmail Error] CompleteRefund {order.OrderCode}: {ex.Message}");
+        }
         }
         finally
         {

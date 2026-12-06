@@ -2160,15 +2160,6 @@ export default function GamesTab() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => openUploadModal(g)}
-                          title="Tải lên tài nguyên (Ảnh bìa, Ảnh gameplay, Demo, Installer)"
-                          className="hover:bg-violet-500/10 hover:text-violet-400 p-2"
-                        >
-                          <Upload className="size-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
                           onClick={() => startEdit(g)}
                           title="Chỉnh sửa thông tin"
                           className="hover:bg-violet-500/10 hover:text-violet-400 p-2"

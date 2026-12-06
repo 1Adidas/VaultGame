@@ -38,7 +38,11 @@ export function computeQrCountdown(expiresAtIso: string | undefined, nowMs = Dat
   if (!expiresAtIso) {
     return { secondsLeft: 180, isExpired: false };
   }
-  const expiresMs = new Date(expiresAtIso).getTime();
+  const normalizedIso =
+    /^\d{4}-\d{2}-\d{2}T/.test(expiresAtIso) && !/(Z|[+-]\d{2}:\d{2})$/i.test(expiresAtIso)
+      ? `${expiresAtIso}Z`
+      : expiresAtIso;
+  const expiresMs = new Date(normalizedIso).getTime();
   if (Number.isNaN(expiresMs)) {
     return { secondsLeft: 0, isExpired: true };
   }

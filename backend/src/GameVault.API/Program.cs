@@ -35,6 +35,7 @@ builder.WebHost.ConfigureKestrel(options =>
 builder.Services.AddControllers().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
+    o.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
 });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c => c.SwaggerDoc("v1", new() { Title = "Game Vault API", Version = "v1" }));
@@ -340,4 +341,26 @@ public class HttpCurrentUserContext(IHttpContextAccessor accessor) : ICurrentUse
     public string ClientType => string.Equals(accessor.HttpContext?.Request.Headers["X-GameVault-Client"], "GameVault-Launcher", StringComparison.OrdinalIgnoreCase)
         ? "Launcher"
         : "Web";
+}
+
+/// <summary>
+/// Ensures MySQL DATETIME(6) values (read with DateTimeKind.Unspecified) serialize with a trailing 'Z' UTC marker.
+/// </summary>
+public sealed class UtcDateTimeJsonConverter : System.Text.Json.Serialization.JsonConverter<DateTime>
+{
+    public override DateTime Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        var dt = reader.GetDateTime();
+        return dt.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+            : dt.ToUniversalTime();
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, DateTime value, System.Text.Json.JsonSerializerOptions options)
+    {
+        var utc = value.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            : value.ToUniversalTime();
+        writer.WriteStringValue(utc.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ"));
+    }
 }

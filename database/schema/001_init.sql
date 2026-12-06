@@ -373,7 +373,7 @@ CREATE TABLE `Payments` (
   KEY `IX_Payments_Status_ExpiresAt` (`Status`,`ExpiresAt`),
   CONSTRAINT `FK_Payments_Orders_OrderId` FOREIGN KEY (`OrderId`) REFERENCES `Orders` (`Id`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `CHK_Payments_Amount` CHECK ((`Amount` >= 0)),
-  CONSTRAINT `CHK_Payments_Method` CHECK ((`Method` in (_utf8mb4'BankTransfer',_utf8mb4'SePay',_utf8mb4'Manual'))),
+  CONSTRAINT `CHK_Payments_Method` CHECK ((`Method` in (_utf8mb4'Chuyển Khoản',_utf8mb4'SePay',_utf8mb4'Manual'))),
   CONSTRAINT `CHK_Payments_Status` CHECK ((`Status` in (_utf8mb4'Pending',_utf8mb4'Success',_utf8mb4'Failed',_utf8mb4'Expired',_utf8mb4'Refunded')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

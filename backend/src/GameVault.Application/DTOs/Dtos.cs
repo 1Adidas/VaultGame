@@ -128,7 +128,8 @@ public record OrderCancellationRequestDto(
     Guid Id, string Status, string Reason, string? AdminNote,
     string? RefundMethod, string? RefundReference,
     DateTime CreatedAt, DateTime? ReviewedAt, DateTime? RefundedAt,
-    string? RefundBankName = null, string? RefundAccountNumber = null, string? RefundAccountHolder = null);
+    string? RefundBankName = null, string? RefundAccountNumber = null, string? RefundAccountHolder = null,
+    string? EvidenceImageUrl = null, string? RefundReceiptImageUrl = null);
 
 public record CreateOrderRequest(IReadOnlyList<Guid> GameIds);
 public record OrderDto(
@@ -136,7 +137,8 @@ public record OrderDto(
     IReadOnlyList<OrderItemDto> Items, string? CancelReason = null, string? AdminNote = null,
     DateTime? CompletedAt = null, string? RefundMethod = null, string? RefundReference = null,
     DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null,
-    int MaxCancellationAttempts = 3, bool IsRefundEligible = true, string? RefundIneligibleReason = null);
+    int MaxCancellationAttempts = 3, bool IsRefundEligible = true, string? RefundIneligibleReason = null,
+    string? RefundReceiptImageUrl = null);
 public record OrderItemDto(Guid GameId, string GameTitle, string GameSlug, string? GameCoverUrl, decimal UnitPrice, decimal LineTotal);
 
 public record PaymentDto(Guid Id, Guid OrderId, string Status, decimal Amount, string? QrImageUrl, string? QrContent, DateTime? ExpiresAt, string OrderCode);
@@ -193,7 +195,8 @@ public record AdminOrderDto(
     string? CancelReason = null, string? AdminNote = null,
     DateTime? CompletedAt = null, string? RefundMethod = null, string? RefundReference = null,
     DateTime? RefundedAt = null, IReadOnlyList<OrderCancellationRequestDto>? CancellationRequests = null,
-    string? DownloadUsageSummary = null, int PlayTimeMinutes = 0, bool IsOverdueRefund = false);
+    string? DownloadUsageSummary = null, int PlayTimeMinutes = 0, bool IsOverdueRefund = false,
+    string? RefundReceiptImageUrl = null);
 
 public record AdminOrderItemDto(string GameTitle, decimal UnitPrice, decimal LineTotal);
 
@@ -268,10 +271,10 @@ public record AdminAnalyticsDto(
 );
 
 public record ResendVerificationRequest(string Email);
-public record RequestCancellationRequest(string Reason, string? BankName = null, string? BankAccountNumber = null, string? BankAccountHolder = null);
+public record RequestCancellationRequest(string Reason, string? BankName = null, string? BankAccountNumber = null, string? BankAccountHolder = null, string? EvidenceImageUrl = null);
 public record ApproveCancellationRequest(string AdminNote, string? RefundMethod = null, string? RefundReference = null);
 public record RejectCancellationRequest(string AdminNote);
-public record CompleteRefundRequest(string RefundReference, string? RefundMethod = null, string? AdminNote = null);
+public record CompleteRefundRequest(string RefundReference, string? RefundMethod = null, string? AdminNote = null, string? RefundReceiptImageUrl = null);
 public record RevokeGameDistributionRequest(bool Revoke, string? Reason = null);
 
 public record LatePaymentDto(

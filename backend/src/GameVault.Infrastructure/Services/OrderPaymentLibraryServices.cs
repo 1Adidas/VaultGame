@@ -280,10 +280,19 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
         var reason = (request.Reason ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(reason))
             throw new AppException("REASON_REQUIRED", "Vui lòng nhập lý do yêu cầu hoàn tiền.", 400);
+        if (reason.Length < 10)
+            throw new AppException("REASON_TOO_SHORT", "Vui lòng nhập lý do hoàn tiền rõ ràng (tối thiểu 10 ký tự).", 400);
 
         var bankName = string.IsNullOrWhiteSpace(request.BankName) ? null : request.BankName.Trim();
         var bankAccountNumber = string.IsNullOrWhiteSpace(request.BankAccountNumber) ? null : request.BankAccountNumber.Trim();
         var bankAccountHolder = string.IsNullOrWhiteSpace(request.BankAccountHolder) ? null : request.BankAccountHolder.Trim();
+
+        if (bankName is not null && bankName.Length < 2)
+            throw new AppException("INVALID_BANK_NAME", "Tên ngân hàng nhận tiền hoàn không hợp lệ.", 400);
+        if (bankAccountNumber is not null && !System.Text.RegularExpressions.Regex.IsMatch(bankAccountNumber, @"^\d{6,20}$"))
+            throw new AppException("INVALID_BANK_ACCOUNT", "Số tài khoản ngân hàng phải gồm 6–20 chữ số.", 400);
+        if (bankAccountHolder is not null && (bankAccountHolder.Length < 4 || bankAccountHolder.Any(char.IsDigit)))
+            throw new AppException("INVALID_BANK_HOLDER", "Tên chủ tài khoản không hợp lệ (tối thiểu 4 ký tự, không chứa số).", 400);
 
         var orderLock = OrderLockRegistry.GetLock(orderId);
         await orderLock.WaitAsync(ct);
@@ -344,6 +353,10 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct)
                 ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
 
+            var evidenceUrl = string.IsNullOrWhiteSpace(request.EvidenceImageUrl) ? null : request.EvidenceImageUrl.Trim();
+            if (evidenceUrl is not null && evidenceUrl.Length > 500)
+                evidenceUrl = evidenceUrl[..500];
+
             db.OrderCancellationRequests.Add(new OrderCancellationRequest
             {
                 OrderId = order.Id,
@@ -352,6 +365,7 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
                 RefundBankName = bankName,
                 RefundAccountNumber = bankAccountNumber,
                 RefundAccountHolder = bankAccountHolder,
+                EvidenceImageUrl = evidenceUrl,
                 Status = CancellationRequestStatus.Pending,
                 CreatedAt = DateTime.UtcNow
             });
@@ -477,11 +491,13 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
             .Select(r => new OrderCancellationRequestDto(
                 r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
                 r.CreatedAt, r.ReviewedAt, r.RefundedAt,
-                r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder))
+                r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder,
+                r.EvidenceImageUrl, r.RefundReceiptImageUrl))
             .ToList(),
         3,
         isRefundEligible,
-        refundIneligibleReason);
+        refundIneligibleReason,
+        o.RefundReceiptImageUrl);
 
     internal static async Task CancelConflictingPendingOrdersAsync(
         AppDbContext db,

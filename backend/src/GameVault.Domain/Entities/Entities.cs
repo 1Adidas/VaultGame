@@ -240,6 +240,7 @@ public class Order
     public string? AdminNote { get; set; }
     public string? RefundMethod { get; set; }
     public string? RefundReference { get; set; }
+    public string? RefundReceiptImageUrl { get; set; }
     public DateTime? RefundedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -392,6 +393,8 @@ public class OrderCancellationRequest
     public string? RefundBankName { get; set; }
     public string? RefundAccountNumber { get; set; }
     public string? RefundAccountHolder { get; set; }
+    public string? EvidenceImageUrl { get; set; }
+    public string? RefundReceiptImageUrl { get; set; }
     public Guid? ReviewedByAdminId { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public Guid? RefundedByAdminId { get; set; }

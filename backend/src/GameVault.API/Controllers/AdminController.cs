@@ -999,6 +999,29 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
+    [HttpPost("orders/{id:guid}/refund-receipt")]
+    [RequestSizeLimit(5_242_880)]
+    public async Task<ActionResult<ApiResponse<object>>> UploadRefundReceipt(Guid id, IFormFile file, CancellationToken ct)
+    {
+        if (file == null || file.Length == 0)
+            return BadRequest(ApiResponse<object>.Fail("FILE_EMPTY", "Tệp ảnh biên lai không được để trống."));
+        if (file.Length > 5_242_880)
+            return BadRequest(ApiResponse<object>.Fail("FILE_TOO_LARGE", "Ảnh biên lai tối đa 5MB."));
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        string[] allowedExt = [".png", ".jpg", ".jpeg", ".webp"];
+        if (!allowedExt.Contains(ext) || !(file.ContentType ?? "").StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(ApiResponse<object>.Fail("INVALID_IMAGE_FORMAT", "Chỉ hỗ trợ định dạng ảnh PNG, JPG, JPEG hoặc WEBP."));
+
+        var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == id, ct);
+        if (order is null)
+            return NotFound(ApiResponse<object>.Fail("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+
+        await using var stream = file.OpenReadStream();
+        var (fileId, url) = await drive.UploadAsync(stream, $"receipt_{Guid.NewGuid():N}{ext}", file.ContentType!, $"orders/{order.OrderCode}/refund-receipt", ct, makePublic: true);
+        return Ok(ApiResponse<object>.Ok(new { fileId, url }));
+    }
+
     [HttpGet("late-payments")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<LatePaymentDto>>>> GetLatePayments(CancellationToken ct)
         => Ok(ApiResponse<IReadOnlyList<LatePaymentDto>>.Ok(await admin.GetLatePaymentsAsync(ct)));
