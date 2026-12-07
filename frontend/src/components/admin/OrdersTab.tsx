@@ -3,166 +3,22 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, type ApiResponse, getApiErrorMessage } from "@/lib/api/client";
 import { formatPrice, formatDateTime, resolveImageUrl } from "@/lib/utils";
 import { Button, Card } from "@/components/ui/button";
 import { useToastStore } from "@/lib/toast/store";
 import { useAdminStats } from "@/hooks/useGames";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, XCircle, AlertTriangle, CreditCard, Search, X, Eye, Loader2, Copy, Check, ImagePlus, ChevronDown } from "lucide-react";
-
-const REFUND_METHOD_OPTIONS = [
-  { value: "Chuyển Khoản", label: "Chuyển khoản ngân hàng" },
-  { value: "Manual", label: "Thủ công" },
-];
-
-type RefundModalOrder = {
-  id: string;
-  code: string;
-  buyerFullName: string;
-  buyerEmail: string;
-  totalAmount: number;
-  refundAmount?: number;
-  source?: string;
-  latestReqStatus?: string;
-  createdAt: string;
-  items: { gameTitle: string; lineTotal?: number }[];
-  refundMethod?: string;
-  bankName?: string;
-  bankAccountNumber?: string;
-  bankAccountHolder?: string;
-};
-
-function OrderSummaryBlock({ order }: { order: RefundModalOrder }) {
-  return (
-    <div className="rounded-xl bg-[#0A0D14] px-3.5 py-3 space-y-1.5 text-xs">
-      <div className="flex items-start justify-between gap-3">
-        <span className="text-zinc-400 shrink-0">Khách hàng</span>
-        <span className="text-zinc-100 text-right truncate">
-          {order.buyerFullName} <span className="text-zinc-400">({order.buyerEmail})</span>
-        </span>
-      </div>
-      <div className="flex items-start justify-between gap-3">
-        <span className="text-zinc-400 shrink-0">Trò chơi</span>
-        <span className="text-zinc-100 text-right truncate">
-          {order.items.map((i) => i.gameTitle).join(", ") || "—"}
-        </span>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-zinc-400 shrink-0">Ngày mua</span>
-        <span className="font-mono tabular-nums text-zinc-200">{formatDateTime(order.createdAt)}</span>
-      </div>
-      <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-white/[0.06]">
-        <span className="text-zinc-300 font-medium">Số tiền hoàn</span>
-        <span className="font-mono tabular-nums text-sm font-bold text-white">
-          {formatPrice(order.refundAmount ?? order.totalAmount)}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function RefundBankCard({
-  bankName,
-  accountNumber,
-  accountHolder,
-}: {
-  bankName?: string;
-  accountNumber?: string;
-  accountHolder?: string;
-}) {
-  const [copied, setCopied] = useState(false);
-  if (!bankName && !accountNumber && !accountHolder) return null;
-
-  return (
-    <div className="rounded-xl bg-[#0A0D14] px-3.5 py-3 space-y-1.5 text-xs">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-zinc-400 shrink-0">Ngân hàng</span>
-        <span className="text-zinc-100 font-medium text-right">{bankName || "—"}</span>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-zinc-400 shrink-0">Số tài khoản</span>
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-mono tabular-nums text-white font-semibold truncate">
-            {accountNumber || "—"}
-          </span>
-          {accountNumber && (
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(accountNumber);
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1800);
-              }}
-              title="Sao chép số tài khoản"
-              aria-label="Sao chép số tài khoản"
-              className="size-6 inline-flex items-center justify-center rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 transition cursor-pointer shrink-0"
-            >
-              {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-zinc-400 shrink-0">Chủ tài khoản</span>
-        <span className="text-zinc-100 font-medium text-right whitespace-nowrap truncate">
-          {accountHolder || "—"}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function DarkSelect({
-  value,
-  onChange,
-  options,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  options: { value: string; label: string }[];
-}) {
-  const [open, setOpen] = useState(false);
-  const current = options.find((o) => o.value === value) ?? options[0];
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        className="w-full h-9 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0A0D14] px-3 text-xs text-white hover:border-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 transition cursor-pointer"
-      >
-        <span className="truncate">{current?.label}</span>
-        <ChevronDown className={`size-3.5 text-zinc-400 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open && (
-        <div className="absolute z-50 mt-1 w-full rounded-lg border border-white/10 bg-[#121826] py-1 shadow-2xl">
-          {options.map((opt) => {
-            const active = opt.value === value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition cursor-pointer ${
-                  active ? "bg-white/[0.08] text-white font-medium" : "text-zinc-300 hover:bg-white/[0.06] hover:text-white"
-                }`}
-              >
-                <span>{opt.label}</span>
-                {active && <Check className="size-3.5 text-emerald-400 shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
+import { AlertTriangle, CreditCard, Search, X, Eye, Loader2, ImagePlus } from "lucide-react";
+import {
+  REFUND_METHOD_OPTIONS,
+  type AdminOrder,
+  type LatePaymentItem,
+  type RefundModalOrder,
+  OrderSummaryBlock,
+  RefundBankCard,
+  DarkSelect,
+} from "./OrdersShared";
 import { matchesOrderTab, type OrderFilterTab } from "@/lib/storeRules";
 
 type OrderFilter = OrderFilterTab;
@@ -214,7 +70,7 @@ export default function OrdersTab() {
   const { data: ordersResponse, isLoading, refetch: refetchOrders } = useQuery({
     queryKey: ["admin-orders-list", page, searchQuery, statusFilter, sourceFilter],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/orders", {
+      const { data } = await api.get<ApiResponse<AdminOrder[]>>("/admin/orders", {
         params: {
           page,
           pageSize,
@@ -230,7 +86,7 @@ export default function OrdersTab() {
   const { data: latePaymentsList, isLoading: loadingLate, refetch: refetchLatePayments } = useQuery({
     queryKey: ["admin-late-payments"],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/late-payments");
+      const { data } = await api.get<ApiResponse<LatePaymentItem[]>>("/admin/late-payments");
       return data.data;
     }
   });
@@ -254,10 +110,10 @@ export default function OrdersTab() {
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
 
-  const buildRefundModalOrder = (o: any): RefundModalOrder => {
+  const buildRefundModalOrder = (o: AdminOrder): RefundModalOrder => {
     const latestReq = (o.cancellationRequests ?? [])[0];
     const bankReq = (o.cancellationRequests ?? []).find(
-      (r: any) => r.refundAccountNumber || r.refundBankName || r.refundAccountHolder
+      (r) => r.refundAccountNumber || r.refundBankName || r.refundAccountHolder
     );
     return {
       id: o.id,
@@ -270,10 +126,10 @@ export default function OrdersTab() {
       latestReqStatus: latestReq?.status,
       createdAt: o.createdAt,
       items: Array.isArray(o.items) ? o.items : [],
-      refundMethod: o.refundMethod,
-      bankName: bankReq?.refundBankName,
-      bankAccountNumber: bankReq?.refundAccountNumber,
-      bankAccountHolder: bankReq?.refundAccountHolder,
+      refundMethod: o.refundMethod ?? undefined,
+      bankName: bankReq?.refundBankName ?? undefined,
+      bankAccountNumber: bankReq?.refundAccountNumber ?? undefined,
+      bankAccountHolder: bankReq?.refundAccountHolder ?? undefined,
     };
   };
   const [completeRefundRef, setCompleteRefundRef] = useState("");
@@ -282,13 +138,13 @@ export default function OrdersTab() {
   const [submittingCompleteRefund, setSubmittingCompleteRefund] = useState(false);
 
   // Late Payment Reconciliation
-  const [reconcilingLate, setReconcilingLate] = useState<any | null>(null);
+  const [reconcilingLate, setReconcilingLate] = useState<LatePaymentItem | null>(null);
   const [reconcileAction, setReconcileAction] = useState<"ApprovedToPaid" | "MarkedForRefund" | "Ignored">("ApprovedToPaid");
   const [reconcileNote, setReconcileNote] = useState("");
   const [reconcileRef, setReconcileRef] = useState("");
   const [submittingReconcile, setSubmittingReconcile] = useState(false);
 
-  const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -329,8 +185,8 @@ export default function OrdersTab() {
     return s;
   };
 
-  const extractErr = (err: any, fallback: string) =>
-    err?.response?.data?.error?.message || err?.response?.data?.message || fallback;
+  const extractErr = (err: unknown, fallback: string) =>
+    getApiErrorMessage(err, fallback);
 
   const { success: toastSuccess, error: toastError } = useToastStore();
 
@@ -346,7 +202,7 @@ export default function OrdersTab() {
       setCancelReason("");
       refetchOrders();
       refetchAdminStats();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toastError(extractErr(err, isVi ? "Hủy đơn hàng thất bại." : "Failed to cancel order."));
     } finally {
       setSubmittingCancel(false);
@@ -369,7 +225,7 @@ export default function OrdersTab() {
       setAdminNote("");
       refetchOrders();
       refetchAdminStats();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toastError(extractErr(err, isVi ? "Duyệt yêu cầu hủy thất bại." : "Failed to approve cancellation."));
     } finally {
       setSubmittingApprove(false);
@@ -392,7 +248,7 @@ export default function OrdersTab() {
       setAdminNote("");
       refetchOrders();
       refetchAdminStats();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toastError(extractErr(err, isVi ? "Từ chối yêu cầu hủy thất bại." : "Failed to reject request."));
     } finally {
       setSubmittingReject(false);
@@ -434,7 +290,7 @@ export default function OrdersTab() {
       setReceiptPreview(null);
       refetchOrders();
       refetchAdminStats();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toastError(extractErr(err, isVi ? "Không thể hoàn tất hoàn tiền." : "Failed to complete refund."));
     } finally {
       setSubmittingCompleteRefund(false);
@@ -461,7 +317,7 @@ export default function OrdersTab() {
       refetchLatePayments();
       refetchOrders();
       refetchAdminStats();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toastError(extractErr(err, isVi ? "Đối soát thất bại." : "Reconciliation failed."));
     } finally {
       setSubmittingReconcile(false);
@@ -476,12 +332,12 @@ export default function OrdersTab() {
   const latePayments = latePaymentsList ?? [];
   const pendingLateCount = typeof adminStats?.pendingLatePayments === "number"
     ? adminStats.pendingLatePayments
-    : latePayments.filter((lp: any) => lp.status === "PendingReview").length;
+    : latePayments.filter((lp) => lp.status === "PendingReview").length;
   const globalPendingRefunds = typeof adminStats?.pendingRefunds === "number"
     ? adminStats.pendingRefunds
-    : orders.filter((o: any) => o.status === "CancellationPending" || o.status === "CancellationApproved").length;
+    : orders.filter((o) => o.status === "CancellationPending" || o.status === "CancellationApproved").length;
 
-  const filteredOrders = orders.filter((o: any) => matchesOrderTab(o.status, statusFilter));
+  const filteredOrders = orders.filter((o) => matchesOrderTab(o.status, statusFilter));
 
   const getStatusStyle = (status: string) => {
     switch (status) {
@@ -699,7 +555,7 @@ export default function OrdersTab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {latePayments.map((lp: any) => (
+                  {latePayments.map((lp) => (
                     <tr key={lp.id} className="hover:text-white transition">
                       <td className="py-4 px-2 font-mono font-semibold text-zinc-200">{lp.orderCode}</td>
                       <td className="py-4 px-2">
@@ -774,7 +630,7 @@ export default function OrdersTab() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
-                {filteredOrders.map((o: any) => {
+                {filteredOrders.map((o) => {
                   const historyCount = o.cancellationRequests?.length ?? 0;
                   return (
                     <tr
@@ -793,7 +649,7 @@ export default function OrdersTab() {
                       </td>
                       <td className="py-3.5 px-3 max-w-[220px]">
                         <div className="flex flex-col gap-0.5">
-                          {o.items?.slice(0, 2).map((item: any, i: number) => (
+                          {o.items?.slice(0, 2).map((item, i) => (
                             <span key={i} className="text-xs text-zinc-300 truncate" title={item.gameTitle}>
                               {item.gameTitle}
                             </span>
@@ -808,26 +664,21 @@ export default function OrdersTab() {
                       </td>
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusStyle(o.status)}`}>
+                          <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getStatusStyle(o.status)}`}>
                             {getStatusLabel(o.status)}
                           </span>
                           {o.cancellationRequests?.[0]?.source === "GameRevoked" && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-rose-500/15 text-rose-300 border-rose-500/30">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold border bg-rose-500/15 text-rose-300 border-rose-500/30">
                               Thu hồi game
                             </span>
                           )}
-                          {o.cancellationRequests?.[0]?.source === "Customer" && (o.status === "CancellationPending" || o.status === "CancellationApproved" || o.status === "Refunded") && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium border bg-white/[0.05] text-zinc-300 border-white/[0.1]">
-                              Khách yêu cầu
-                            </span>
-                          )}
                           {o.cancellationRequests?.[0]?.status === "AwaitingBankInfo" && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30">
                               Chờ thông tin TK
                             </span>
                           )}
                           {o.isOverdueRefund && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-rose-500/15 text-rose-400 border-rose-500/30">
+                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold border bg-rose-500/15 text-rose-400 border-rose-500/30">
                               Quá hạn &gt;24h
                             </span>
                           )}
@@ -980,7 +831,7 @@ export default function OrdersTab() {
                   Sản phẩm trong đơn ({selectedOrder.items?.length ?? 0})
                 </h4>
                 <div className="rounded-xl bg-[#111723] divide-y divide-white/[0.04]">
-                  {selectedOrder.items?.map((it: any, idx: number) => (
+                  {selectedOrder.items?.map((it, idx) => (
                     <div key={idx} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <span className="text-zinc-200 font-medium truncate">{it.gameTitle}</span>
                       <span className="font-mono tabular-nums text-zinc-200 shrink-0">
@@ -1083,11 +934,11 @@ export default function OrdersTab() {
               {(selectedOrder.cancellationRequests?.length ?? 0) > 0 && (
                 <div className="space-y-2">
                   <h4 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    Lịch sử yêu cầu hoàn tiền ({selectedOrder.cancellationRequests.length})
+                    Lịch sử yêu cầu hoàn tiền ({selectedOrder.cancellationRequests?.length ?? 0})
                   </h4>
                   <div className="space-y-2">
-                    {selectedOrder.cancellationRequests.map((req: any, idx: number) => {
-                      const attemptNum = selectedOrder.cancellationRequests.length - idx;
+                    {(selectedOrder.cancellationRequests ?? []).map((req, idx) => {
+                      const attemptNum = (selectedOrder.cancellationRequests?.length ?? 0) - idx;
                       return (
                         <div key={req.id || idx} className="rounded-xl bg-[#111723] px-3.5 py-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
@@ -1660,7 +1511,7 @@ export default function OrdersTab() {
                 <label className="text-xs font-bold text-zinc-400 uppercase block mb-1">Phương án xử lý</label>
                 <select
                   value={reconcileAction}
-                  onChange={(e) => setReconcileAction(e.target.value as any)}
+                  onChange={(e) => setReconcileAction(e.target.value as "ApprovedToPaid" | "MarkedForRefund" | "Ignored")}
                   className="w-full rounded-lg border border-white/10 bg-zinc-950 px-3 py-2 text-xs text-white outline-none"
                 >
                   <option value="ApprovedToPaid">Kích hoạt đơn sang Paid & cấp quyền game</option>

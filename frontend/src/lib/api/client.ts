@@ -174,3 +174,11 @@ export interface ApiResponse<T> {
   meta?: { page: number; pageSize: number; total: number };
   error?: { code: string; message: string };
 }
+
+export function getApiErrorMessage(err: unknown, fallback = ""): string {
+  if (typeof err === "object" && err !== null) {
+    const e = err as { response?: { data?: { error?: { message?: string }; message?: string } }; message?: string };
+    return e.response?.data?.error?.message || e.response?.data?.message || e.message || fallback;
+  }
+  return fallback;
+}

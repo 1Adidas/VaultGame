@@ -7,9 +7,27 @@ import Script from "next/script";
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
-import { api, getStoredTokens } from "@/lib/api/client";
+import { api, getStoredTokens, getApiErrorMessage } from "@/lib/api/client";
 import { resolveImageUrl } from "@/lib/utils";
 import { Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck, Gamepad2, X } from "lucide-react";
+
+type GoogleWindow = Window & {
+  google?: {
+    accounts: {
+      id: {
+        initialize: (cfg: Record<string, unknown>) => void;
+        renderButton: (el: HTMLElement | null, opts: Record<string, unknown>) => void;
+      };
+    };
+  };
+};
+
+function getApiErrorCode(err: unknown): string | undefined {
+  if (typeof err === "object" && err !== null) {
+    return (err as { response?: { data?: { error?: { code?: string } } } }).response?.data?.error?.code;
+  }
+  return undefined;
+}
 
 export default function LoginPage() {
   return (
@@ -208,10 +226,10 @@ function LoginContent() {
             : "A reset code has been sent to your email!"
       );
       setForgotStep(2);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
       setForgotError(
-        err.response?.data?.error?.message ||
+        getApiErrorMessage(err) ||
         (isVi
           ? "Có lỗi xảy ra, vui lòng kiểm tra email!"
           : isZh
@@ -249,10 +267,10 @@ function LoginContent() {
             : "Verification code is valid!"
       );
       setForgotStep(3);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
       setForgotError(
-        err.response?.data?.error?.message ||
+        getApiErrorMessage(err) ||
         (isVi
           ? "Mã xác nhận không hợp lệ hoặc đã hết hạn!"
           : isZh
@@ -299,10 +317,10 @@ function LoginContent() {
       setCodeDigits(Array(8).fill(""));
       setNewPassword("");
       setForgotStep(1);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
       setForgotError(
-        err.response?.data?.error?.message ||
+        getApiErrorMessage(err) ||
         (isVi
           ? "Có lỗi xảy ra khi đặt lại mật khẩu!"
           : isZh
@@ -314,7 +332,7 @@ function LoginContent() {
     }
   };
 
-  const handleGoogleResponse = useCallback(async (response: any) => {
+  const handleGoogleResponse = useCallback(async (response: { credential?: string }) => {
     setError("");
     try {
       // Strictly isolated Google login for GameVault Launcher:
@@ -355,6 +373,7 @@ function LoginContent() {
         return;
       }
 
+      if (!response.credential) return;
       await loginWithGoogle(response.credential, rememberMeRef.current);
       const loggedInUser = useAuthStore.getState().user;
 
@@ -376,9 +395,9 @@ function LoginContent() {
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
       window.location.assign(safeDestination);
-    } catch (err: any) {
-      const errCode = err?.response?.data?.error?.code;
-      const errMsg = err?.response?.data?.error?.message;
+    } catch (err: unknown) {
+      const errCode = getApiErrorCode(err);
+      const errMsg = getApiErrorMessage(err);
       if (errCode === "AUTH_EMAIL_NOT_VERIFIED") {
         setNeedsVerification(true);
         setError(
@@ -411,7 +430,7 @@ function LoginContent() {
 
   const initGoogle = useCallback(() => {
     if (!isGoogleAuthConfigured) return;
-    const google = (window as any).google;
+    const google = (window as GoogleWindow).google;
     if (google && !isGoogleInitialized.current) {
       const buttonWidth = typeof window !== "undefined" ? Math.min(360, window.innerWidth - 64).toString() : "360";
       google.accounts.id.initialize({
@@ -431,7 +450,7 @@ function LoginContent() {
   }, [envGoogleClientId, isGoogleAuthConfigured, handleGoogleResponse]);
 
   useEffect(() => {
-    if (isGoogleAuthConfigured && (window as any).google) {
+    if (isGoogleAuthConfigured && (window as GoogleWindow).google) {
       initGoogle();
     }
   }, [isGoogleAuthConfigured, initGoogle]);
@@ -450,8 +469,8 @@ function LoginContent() {
             ? `Đã gửi mã xác thực 6 số tới ${email.trim()}.`
             : `Sent a 6-digit verification code to ${email.trim()}.`
         );
-      } catch (e: any) {
-        setVerifyError(e?.response?.data?.error?.message || "Không thể gửi mã xác thực.");
+      } catch (e: unknown) {
+        setVerifyError(getApiErrorMessage(e, "Không thể gửi mã xác thực."));
       } finally {
         setVerifyLoading(false);
       }
@@ -501,8 +520,8 @@ function LoginContent() {
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
       window.location.assign(safeDestination);
-    } catch (err: any) {
-      setVerifyError(err?.response?.data?.error?.message || "Mã xác thực không hợp lệ hoặc đã hết hạn.");
+    } catch (err: unknown) {
+      setVerifyError(getApiErrorMessage(err, "Mã xác thực không hợp lệ hoặc đã hết hạn."));
     } finally {
       setVerifyLoading(false);
     }
@@ -565,9 +584,9 @@ function LoginContent() {
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
       window.location.assign(safeDestination);
-    } catch (err: any) {
-      const errCode = err?.response?.data?.error?.code;
-      const errMsg = err?.response?.data?.error?.message;
+    } catch (err: unknown) {
+      const errCode = getApiErrorCode(err);
+      const errMsg = getApiErrorMessage(err);
       if (errCode === "AUTH_EMAIL_NOT_VERIFIED") {
         setNeedsVerification(true);
         setError(
@@ -587,7 +606,7 @@ function LoginContent() {
         );
       } else {
         setNeedsVerification(false);
-        const status = err?.response?.status;
+        const status = (err as { response?: { status?: number } })?.response?.status;
         if (status === 429) {
           setError(
             isVi

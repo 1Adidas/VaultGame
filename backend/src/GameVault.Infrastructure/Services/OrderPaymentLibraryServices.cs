@@ -9,6 +9,7 @@ using GameVault.Domain.Enums;
 using GameVault.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using QRCoder;
 
 namespace GameVault.Infrastructure.Services;
@@ -19,7 +20,7 @@ internal static class OrderLockRegistry
     public static SemaphoreSlim GetLock(Guid orderId) => Locks.GetOrAdd(orderId, _ => new SemaphoreSlim(1, 1));
 }
 
-public class OrderService(AppDbContext db, IEmailService email, INotificationService notificationService, IConfiguration? config = null) : IOrderService
+public class OrderService(AppDbContext db, IEmailService email, INotificationService notificationService, IConfiguration? config = null, ILogger<OrderService>? logger = null) : IOrderService
 {
     public async Task<OrderDto> CreateAsync(Guid userId, CreateOrderRequest request, CancellationToken ct = default)
     {
@@ -189,7 +190,10 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
 
                 _ = email.TrySendAsync(user.Email, $"GameVault - Xác nhận nhận trò chơi miễn phí #{order.OrderCode}", receiptBody, CancellationToken.None);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                logger?.LogWarning(ex, "Failed to send free-game receipt email for order {OrderCode}", order.OrderCode);
+            }
         }
 
         var (eligible, reason) = EvaluateRefundEligibility(order, [], []);
@@ -712,7 +716,7 @@ public class SePaySimulatorService(IConfiguration config)
     }
 }
 
-public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotificationService notifications, IEmailService email, IConfiguration config) : IPaymentService
+public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotificationService notifications, IEmailService email, IConfiguration config, ILogger<PaymentService>? logger = null) : IPaymentService
 {
     public async Task<PaymentDto> InitiatePaymentAsync(Guid userId, Guid orderId, CancellationToken ct = default)
     {
@@ -964,7 +968,10 @@ public class PaymentService(AppDbContext db, SePaySimulatorService sepay, INotif
         {
             await notifications.CreateAsync(userId, type, title, message, relatedId, "Order", null, ct);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Failed to create notification for user {UserId} on order {RelatedId}", userId, relatedId);
+        }
     }
 
     public async Task SimulatePaymentAsync(Guid paymentId, Guid? userId = null, bool isAdmin = false, CancellationToken ct = default)

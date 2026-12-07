@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useTranslations, useLocale } from "next-intl";
 import { useAdminStats, useCategories } from "@/hooks/useGames";
 import { useAuthStore } from "@/lib/auth/store";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { useToastStore } from "@/lib/toast/store";
 import { confirmAction } from "@/lib/confirm/store";
 import { formatPrice, formatDate, formatDateTime, resolveImageUrl } from "@/lib/utils";
@@ -22,6 +22,135 @@ import {
 } from "lucide-react";
 import { DropzoneFileInput } from "./DropzoneFileInput";
 import { generateSlug } from "./adminUtils";
+
+interface AdminGameImage {
+  id: string;
+  url: string;
+  caption?: string | null;
+  isPrimary: boolean;
+}
+
+interface AdminGameVideo {
+  id: string;
+  url: string;
+  title?: string | null;
+  thumbnailUrl?: string | null;
+}
+
+interface AdminUnityDemo {
+  id: string;
+  buildUrl: string;
+  buildPath?: string | null;
+}
+
+interface AdminGameListItem {
+  id: string;
+  title: string;
+  slug: string;
+  price: number;
+  currency?: string;
+  status: string;
+  hasFile: boolean;
+  downloadCount: number;
+  wishlistCount: number;
+  avgRating: number;
+  reviewCount: number;
+  categoryName?: string | null;
+  coverUrl?: string | null;
+  demoPlayCount: number;
+  hasCover: boolean;
+  hasTrailer: boolean;
+  hasDemo: boolean;
+  purchaseCount: number;
+  freeClaimCount: number;
+  hasOrders: boolean;
+  isDistributionRevoked: boolean;
+}
+
+interface AdminGameDetail {
+  id: string;
+  title: string;
+  slug: string;
+  description: string;
+  shortDescription: string;
+  developer: string;
+  publisher?: string | null;
+  releaseDate?: string | null;
+  price: number;
+  discountPrice?: number | null;
+  currency?: string;
+  minAge: number;
+  avgRating: number;
+  reviewCount: number;
+  demoPlayCount: number;
+  downloadCount: number;
+  systemRequirements?: string | null;
+  categoryName?: string | null;
+  tags: string[];
+  images: AdminGameImage[];
+  videos: AdminGameVideo[];
+  demo?: AdminUnityDemo | null;
+  titleEn?: string | null;
+  descriptionEn?: string | null;
+  shortDescriptionEn?: string | null;
+  titleZh?: string | null;
+  descriptionZh?: string | null;
+  shortDescriptionZh?: string | null;
+  status: string;
+  isFeatured: boolean;
+  hasFile: boolean;
+  purchaseCount: number;
+  freeClaimCount: number;
+  isDistributionRevoked: boolean;
+  revokeReason?: string | null;
+}
+
+interface AdminGameModalState extends AdminGameDetail {
+  hasCover: boolean;
+  hasTrailer: boolean;
+  hasDemo: boolean;
+  coverUrl?: string | null;
+  screenshots: AdminGameImage[];
+  trailerUrl?: string | null;
+  demoUrl?: string | null;
+}
+
+interface AdminUploadModalState {
+  id: string;
+  title: string;
+  hasCover: boolean;
+  hasTrailer: boolean;
+  hasDemo: boolean;
+  hasFile: boolean;
+  coverUrl?: string | null;
+  screenshots?: AdminGameImage[];
+  trailerUrl?: string | null;
+  demoUrl?: string | null;
+}
+
+interface TagItem {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+interface RevokeImpactPreview {
+  ownerCount: number;
+  paidOrderCount: number;
+  totalRefundAmount: number;
+  freeOrGiftCount: number;
+  pendingOrderCount: number;
+}
+
+interface RevokeGameResult {
+  success: boolean;
+  revokedOwnersCount: number;
+  refundsCreatedCount: number;
+  refundsUpdatedCount: number;
+  pendingOrdersCancelledCount: number;
+  totalRefundAmount: number;
+  failedOrderCodes: string[];
+}
 
 export default function GamesTab() {
   const locale = useLocale();
@@ -57,7 +186,7 @@ export default function GamesTab() {
   const { data: gamesResponse, refetch: refetchGames } = useQuery({
     queryKey: ["admin-games-list", page, searchQuery],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/games", {
+      const { data } = await api.get<ApiResponse<AdminGameListItem[]>>("/admin/games", {
         params: { page, pageSize, q: searchQuery || undefined },
       });
       return { items: data.data ?? [], meta: data.meta };
@@ -67,28 +196,22 @@ export default function GamesTab() {
   const { data: tagsList } = useQuery({
     queryKey: ["admin-tags-list"],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/games/tags");
+      const { data } = await api.get<ApiResponse<TagItem[]>>("/games/tags");
       return data.data;
     }
   });
 
   // Editor states
-  const [editingGame, setEditingGame] = useState<any | null>(null);
+  const [editingGame, setEditingGame] = useState<AdminGameModalState | null>(null);
   const [isCreating, setIsCreating] = useState(false);
-  const [selectedGameForUpload, setSelectedGameForUpload] = useState<any | null>(null);
+  const [selectedGameForUpload, setSelectedGameForUpload] = useState<AdminUploadModalState | null>(null);
   const [revokingGame, setRevokingGame] = useState<{
     id: string;
     title: string;
     isRevoked: boolean;
     ownerCount: number;
   } | null>(null);
-  const [revokePreview, setRevokePreview] = useState<{
-    ownerCount: number;
-    paidOrderCount: number;
-    totalRefundAmount: number;
-    freeOrGiftCount: number;
-    pendingOrderCount: number;
-  } | null>(null);
+  const [revokePreview, setRevokePreview] = useState<RevokeImpactPreview | null>(null);
   const [loadingRevokePreview, setLoadingRevokePreview] = useState(false);
   const [lastRevokeRefundCount, setLastRevokeRefundCount] = useState<number>(0);
   const [revokeCategory, setRevokeCategory] = useState<string>("");
@@ -106,7 +229,7 @@ export default function GamesTab() {
     if (!revokingGame.isRevoked) {
       setLoadingRevokePreview(true);
       api
-        .get<ApiResponse<any>>(`/admin/games/${revokingGame.id}/revoke-preview`)
+        .get<ApiResponse<RevokeImpactPreview>>(`/admin/games/${revokingGame.id}/revoke-preview`)
         .then((res) => setRevokePreview(res.data?.data ?? null))
         .catch(() => setRevokePreview(null))
         .finally(() => setLoadingRevokePreview(false));
@@ -182,14 +305,14 @@ export default function GamesTab() {
     installer: File | null;
   }>({ cover: null, screenshots: [], trailer: null, demo: null, installer: null });
 
-  const openUploadModal = (g: any) => {
+  const openUploadModal = (g: AdminGameListItem) => {
     setSelectedGameForUpload(g);
     setAssetFiles({ image: null, screenshots: [], trailer: null, demo: null, installer: null });
-    api.get(`/admin/games/${g.id}`).then((res) => {
+    api.get<ApiResponse<AdminGameDetail>>(`/admin/games/${g.id}`).then((res) => {
       const fullGame = res.data.data;
-      const primaryImage = fullGame.images?.find((i: any) => i.isPrimary) || fullGame.images?.[0];
-      const screenshots = fullGame.images?.filter((i: any) => !i.isPrimary && i.id !== primaryImage?.id) || [];
-      setSelectedGameForUpload((prev: any) => {
+      const primaryImage = fullGame.images?.find((i) => i.isPrimary) || fullGame.images?.[0];
+      const screenshots = fullGame.images?.filter((i) => !i.isPrimary && i.id !== primaryImage?.id) || [];
+      setSelectedGameForUpload((prev) => {
         if (!prev || prev.id !== g.id) return prev;
         return {
           ...prev,
@@ -205,12 +328,12 @@ export default function GamesTab() {
     }).catch((err) => console.error("Failed to load game assets for modal:", err));
   };
 
-  const startEdit = (g: any) => {
+  const startEdit = (g: AdminGameListItem) => {
     // Load full details via admin endpoint (works for any status)
-    api.get(`/admin/games/${g.id}`).then((res) => {
+    api.get<ApiResponse<AdminGameDetail>>(`/admin/games/${g.id}`).then((res) => {
       const fullGame = res.data.data;
-      const primaryImage = fullGame.images?.find((i: any) => i.isPrimary) || fullGame.images?.[0];
-      const screenshots = fullGame.images?.filter((i: any) => !i.isPrimary && i.id !== primaryImage?.id) || [];
+      const primaryImage = fullGame.images?.find((i) => i.isPrimary) || fullGame.images?.[0];
+      const screenshots = fullGame.images?.filter((i) => !i.isPrimary && i.id !== primaryImage?.id) || [];
       setEditingGame({
         ...fullGame,
         hasCover: !!primaryImage?.url,
@@ -241,8 +364,8 @@ export default function GamesTab() {
         ? fullGame.categoryName.split(",").map((name: string) => name.trim())
         : [];
       const currentCategoryIds = (categories ?? [])
-        .filter((c: any) => categoryNames.includes(c.name))
-        .map((c: any) => c.id);
+        .filter((c) => categoryNames.includes(c.name))
+        .map((c) => c.id);
       setSelectedCategoryIds(currentCategoryIds);
 
       setDeveloper(fullGame.developer || "");
@@ -268,8 +391,8 @@ export default function GamesTab() {
 
       // Map tags
       const currentTagIds = (tagsList ?? [])
-        .filter((t: any) => fullGame.tags?.includes(t.name))
-        .map((t: any) => t.id);
+        .filter((t) => fullGame.tags?.includes(t.name))
+        .map((t) => t.id);
       setSelectedTagIds(currentTagIds);
     }).catch(() => {
       useToastStore.getState().error("Failed to load game details. Try again.");
@@ -366,9 +489,9 @@ export default function GamesTab() {
     try {
       let savedGameId: string | null = null;
       if (isCreating) {
-        const res = await api.post<ApiResponse<any>>("/admin/games", payload);
-        savedGameId = res?.data?.data?.id;
-      } else {
+        const res = await api.post<ApiResponse<AdminGameDetail>>("/admin/games", payload);
+        savedGameId = res?.data?.data?.id ?? null;
+      } else if (editingGame) {
         await api.put(`/admin/games/${editingGame.id}`, payload);
         savedGameId = editingGame.id;
       }
@@ -419,9 +542,9 @@ export default function GamesTab() {
       setEditingGame(null);
       setNewGameAssets({ cover: null, screenshots: [], trailer: null, demo: null, installer: null });
       refetchGames();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Lỗi khi lưu trò chơi. Vui lòng đảm bảo Game Slug là duy nhất.";
+      const msg = getApiErrorMessage(error, "Lỗi khi lưu trò chơi. Vui lòng đảm bảo Game Slug là duy nhất.");
       useToastStore.getState().error(`Lỗi: ${msg}`);
     } finally {
       setIsSubmittingGame(false);
@@ -499,10 +622,10 @@ export default function GamesTab() {
           useToastStore.getState().success("Đã dịch tự động mô tả game thành công sang các ngôn ngữ còn lại!");
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Auto-translate error:", err);
       if (!silent) {
-        useToastStore.getState().error(`Lỗi dịch tự động: ${err?.response?.data?.error?.message || err?.response?.data?.message || err?.message || "Không thể kết nối dịch vụ AI"}`);
+        useToastStore.getState().error(`Lỗi dịch tự động: ${getApiErrorMessage(err, "Không thể kết nối dịch vụ AI")}`);
       }
     } finally {
       setIsTranslating(false);
@@ -533,9 +656,9 @@ export default function GamesTab() {
             ? "游戏删除成功！"
             : "Game deleted successfully."
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Delete game error:", error);
-      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Unknown error";
+      const errMsg = getApiErrorMessage(error, "Unknown error");
       useToastStore.getState().error(
         locale === "vi"
           ? `Lỗi khi xóa trò chơi: ${errMsg}`
@@ -570,7 +693,7 @@ export default function GamesTab() {
 
     setSubmittingRevoke(true);
     try {
-      const res = await api.post<ApiResponse<any>>(`/admin/games/${revokingGame.id}/revoke`, {
+      const res = await api.post<ApiResponse<RevokeGameResult>>(`/admin/games/${revokingGame.id}/revoke`, {
         revoke: nextRevoke,
         reason: payloadReason,
       });
@@ -582,7 +705,7 @@ export default function GamesTab() {
         setLastRevokeRefundCount(0);
       }
       refetchGames();
-      setEditingGame((prev: any) =>
+      setEditingGame((prev) =>
         prev && prev.id === revokingGame.id
           ? { ...prev, isDistributionRevoked: nextRevoke, status: nextRevoke && prev.status === "Published" ? "Archived" : prev.status }
           : prev
@@ -601,9 +724,9 @@ export default function GamesTab() {
             : "Đã thu hồi quyền phân phối trò chơi."
           : "Đã khôi phục quyền phân phối trò chơi."
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Toggle revoke error:", error);
-      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Unknown error";
+      const errMsg = getApiErrorMessage(error, "Unknown error");
       useToastStore.getState().error(errMsg);
     } finally {
       setSubmittingRevoke(false);
@@ -631,14 +754,14 @@ export default function GamesTab() {
     form.append("type", type);
 
     try {
-      const res = await api.post(`/admin/games/${selectedGameForUpload.id}/upload`, form);
+      const res = await api.post<ApiResponse<{ fileId: string; url: string }>>(`/admin/games/${selectedGameForUpload.id}/upload`, form);
       useToastStore.getState().success(locale === "vi" ? "Tải lên tài nguyên thành công!" : "Asset uploaded successfully!");
 
       // Clear file for this type
       setAssetFiles(prev => ({ ...prev, [type]: null }));
 
       // Sync local drawer state immediately
-      setSelectedGameForUpload((prev: any) => {
+      setSelectedGameForUpload((prev) => {
         if (!prev) return prev;
         const updated = { ...prev };
         if (type === "image") {
@@ -655,9 +778,9 @@ export default function GamesTab() {
       });
 
       refetchGames();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Upload asset error:", error);
-      const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Lỗi tải tệp lên";
+      const msg = getApiErrorMessage(error, "Lỗi tải tệp lên");
       useToastStore.getState().error(locale === "vi" ? `Lỗi tải lên tài nguyên: ${msg}` : `Error uploading asset: ${msg}`);
     } finally {
       setUploadingType(null);
@@ -683,11 +806,11 @@ export default function GamesTab() {
       setAssetFiles(prev => ({ ...prev, screenshots: [] }));
 
       // Reload screenshots list for modal
-      const res = await api.get(`/admin/games/${selectedGameForUpload.id}`);
+      const res = await api.get<ApiResponse<AdminGameDetail>>(`/admin/games/${selectedGameForUpload.id}`);
       const fullGame = res.data.data;
-      const primaryImage = fullGame.images?.find((i: any) => i.isPrimary) || fullGame.images?.[0];
-      const screenshots = fullGame.images?.filter((i: any) => !i.isPrimary && i.id !== primaryImage?.id) || [];
-      setSelectedGameForUpload((prev: any) => {
+      const primaryImage = fullGame.images?.find((i) => i.isPrimary) || fullGame.images?.[0];
+      const screenshots = fullGame.images?.filter((i) => !i.isPrimary && i.id !== primaryImage?.id) || [];
+      setSelectedGameForUpload((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
@@ -695,9 +818,9 @@ export default function GamesTab() {
         };
       });
       refetchGames();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Upload screenshots error:", error);
-      const msg = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message || "Lỗi tải ảnh";
+      const msg = getApiErrorMessage(error, "Lỗi tải ảnh");
       useToastStore.getState().error(locale === "vi" ? `Lỗi tải lên ảnh gameplay: ${msg}` : `Error uploading screenshots: ${msg}`);
     } finally {
       setUploadingType(null);
@@ -733,14 +856,14 @@ export default function GamesTab() {
       useToastStore.getState().success(locale === "vi" ? "Gỡ bỏ thành công khỏi máy và Google Drive!" : "Asset removed successfully from server & Drive!");
 
       // Update editingGame if open
-      setEditingGame((prev: any) => {
+      setEditingGame((prev) => {
         if (!prev || prev.id !== gameId) return prev;
         const updated = { ...prev };
         if (assetType === "cover") {
           updated.hasCover = false;
           updated.coverUrl = null;
         } else if (assetType === "screenshot" && extraId) {
-          updated.screenshots = (updated.screenshots || []).filter((s: any) => s.id !== extraId);
+          updated.screenshots = (updated.screenshots || []).filter((s) => s.id !== extraId);
         } else if (assetType === "trailer") {
           updated.hasTrailer = false;
           updated.trailerUrl = null;
@@ -754,7 +877,7 @@ export default function GamesTab() {
       });
 
       // Update local drawer state so checklist and actions sync immediately
-      setSelectedGameForUpload((prev: any) => {
+      setSelectedGameForUpload((prev) => {
         if (!prev || prev.id !== gameId) return prev;
         const updated = { ...prev };
         if (assetType === "cover") {
@@ -796,20 +919,20 @@ export default function GamesTab() {
   const filteredAndSortedGames = useMemo(() => {
     let list = [...games];
     if (statusFilter !== "all") {
-      list = list.filter((g: any) => (g.status || "Draft") === statusFilter);
+      list = list.filter((g) => (g.status || "Draft") === statusFilter);
     }
     if (categoryFilter !== "all") {
-      list = list.filter((g: any) =>
+      list = list.filter((g) =>
         (g.categoryName || "").toLowerCase().includes(categoryFilter.toLowerCase())
       );
     }
     if (missingInfoOnly) {
       list = list.filter(
-        (g: any) => !g.categoryName || !g.hasCover || !g.hasFile
+        (g) => !g.categoryName || !g.hasCover || !g.hasFile
       );
     }
     if (sortBy) {
-      list.sort((a: any, b: any) => {
+      list.sort((a, b) => {
         let va: number | string = 0;
         let vb: number | string = 0;
         if (sortBy === "title") {
@@ -837,7 +960,7 @@ export default function GamesTab() {
     }
   };
 
-  const handleStatusChange = async (g: any, newStatus: string) => {
+  const handleStatusChange = async (g: AdminGameListItem, newStatus: string) => {
     setOpenStatusMenuId(null);
     if ((g.status || "Draft") === newStatus) return;
     if (newStatus === "Draft" && g.hasOrders) return;
@@ -853,8 +976,8 @@ export default function GamesTab() {
     try {
       await api.patch(`/admin/games/${g.id}/status`, { status: newStatus });
       refetchGames();
-    } catch (err: any) {
-      useToastStore.getState().error("Lỗi khi cập nhật trạng thái: " + (err?.response?.data?.error?.message || err?.response?.data?.message || err?.message));
+    } catch (err: unknown) {
+      useToastStore.getState().error("Lỗi khi cập nhật trạng thái: " + getApiErrorMessage(err));
     }
   };
 
@@ -877,7 +1000,7 @@ export default function GamesTab() {
       {(isCreating || editingGame) && (
         <Card className="p-6 bg-zinc-900/40 border-violet-500/10 backdrop-blur">
           <h2 className="text-xl font-bold text-white mb-6">
-            {isCreating ? "Thêm Trò Chơi Mới" : `Chỉnh sửa trò chơi: ${editingGame.title}`}
+            {isCreating ? "Thêm Trò Chơi Mới" : `Chỉnh sửa trò chơi: ${editingGame?.title ?? ""}`}
           </h2>
           <form onSubmit={handleSaveGame} className="space-y-6">
 
@@ -1345,7 +1468,7 @@ export default function GamesTab() {
             <div className="space-y-2">
               <label className="text-sm text-zinc-300 font-semibold">Chọn thể loại trò chơi</label>
               <div className="flex flex-wrap gap-2">
-                {(categories ?? []).map((cat: any) => {
+                {(categories ?? []).map((cat) => {
                   const selected = selectedCategoryIds.includes(cat.id);
                   return (
                     <button
@@ -1503,7 +1626,7 @@ export default function GamesTab() {
             <div className="space-y-2">
               <label className="text-sm text-zinc-300 font-semibold">Chọn nhãn đính kèm (Tags)</label>
               <div className="flex flex-wrap gap-2">
-                {(tagsList ?? []).map((tag: any) => {
+                {(tagsList ?? []).map((tag) => {
                   const selected = selectedTagIds.includes(tag.id);
                   return (
                     <button
@@ -1738,7 +1861,7 @@ export default function GamesTab() {
                 {/* Existing Screenshots Grid */}
                 {editingGame?.screenshots && editingGame.screenshots.length > 0 && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5 pt-1">
-                    {editingGame.screenshots.map((s: any, idx: number) => (
+                    {editingGame.screenshots.map((s, idx: number) => (
                       <div
                         key={s.id || idx}
                         className="group relative aspect-video rounded-lg overflow-hidden border border-white/[0.08] bg-[#0E131E]"
@@ -2108,7 +2231,7 @@ export default function GamesTab() {
                 {/* Existing Screenshots Grid */}
                 {selectedGameForUpload.screenshots && selectedGameForUpload.screenshots.length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5 pb-2">
-                    {selectedGameForUpload.screenshots.map((s: any, idx: number) => (
+                    {selectedGameForUpload.screenshots.map((s, idx: number) => (
                       <div
                         key={s.id || idx}
                         className="group relative aspect-video rounded-lg overflow-hidden border border-white/[0.08] bg-[#0E131E]"
@@ -2217,7 +2340,7 @@ export default function GamesTab() {
                 className="h-9 rounded-lg border border-white/[0.12] bg-zinc-950 px-3 text-xs text-zinc-200 outline-none focus:border-emerald-500 cursor-pointer"
               >
                 <option value="all" className="bg-[#121622]">Tất cả thể loại</option>
-                {(categories ?? []).map((cat: any) => (
+                {(categories ?? []).map((cat) => (
                   <option key={cat.id} value={cat.name} className="bg-[#121622]">
                     {cat.name}
                   </option>
@@ -2297,7 +2420,7 @@ export default function GamesTab() {
                     </td>
                   </tr>
                 ) : (
-                  filteredAndSortedGames.map((g: any) => {
+                  filteredAndSortedGames.map((g) => {
                     const currentStatus = g.status || "Draft";
                     const isStatusMenuOpen = openStatusMenuId === g.id;
                     const statusLabel =

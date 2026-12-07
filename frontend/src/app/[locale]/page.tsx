@@ -267,17 +267,14 @@ export default function HomePage() {
                 className="lg:col-span-8 p-6 sm:p-10 md:p-12 flex flex-col justify-end space-y-4 relative z-10"
               >
 
-                {/* Two concise pill badges */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-md bg-white/[0.1] border border-white/[0.14] px-2.5 py-1 text-xs font-medium text-zinc-100">
-                    {currentHero.categoryName?.split(",")[0]?.trim() || (isVi ? "Đề cử" : "Featured")}
-                  </span>
-                  {currentHero.hasDemo && (
-                    <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300">
-                      {isVi ? "Chơi thử WebGL" : isZh ? "WebGL 试玩" : "WebGL demo"}
+                {/* Genre pill (only when real category exists; omit redundant WebGL/Featured pills) */}
+                {currentHero.categoryName?.split(",")[0]?.trim() && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-white/[0.1] border border-white/[0.14] px-2.5 py-1 text-xs font-medium text-zinc-100">
+                      {currentHero.categoryName.split(",")[0].trim()}
                     </span>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 {/* Title */}
                 <h1 className="text-4xl sm:text-5xl lg:text-6xl font-normal text-white uppercase tracking-wider leading-[1.05] drop-shadow-[0_12px_28px_rgba(0,0,0,0.9)] font-gaming">

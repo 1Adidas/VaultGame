@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { useLocale } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { useToastStore } from "@/lib/toast/store";
@@ -22,8 +21,88 @@ import {
 type AnalyticsSubTab = "business" | "games" | "users";
 type GameSortKey = "title" | "price" | "netPurchases" | "downloads" | "demoPlays" | "wishlistCount" | "totalRevenue";
 
+interface AnalyticsTimeSummary {
+  revenue: number;
+  orders: number;
+  downloads: number;
+  registrations: number;
+  demoPlays: number;
+  grossPurchases: number;
+  netPurchases: number;
+  freeClaims: number;
+}
+
+interface AnalyticsTrendPoint {
+  time: string;
+  revenue: number;
+  amount?: number;
+  downloads: number;
+  registrations: number;
+  demoPlays: number;
+  purchases: number;
+}
+
+interface GameDownloadStat {
+  gameId: string;
+  title: string;
+  downloadCount: number;
+}
+
+interface GameDemoStat {
+  gameId: string;
+  title: string;
+  demoPlayCount: number;
+  averagePlayTimeSeconds: number;
+}
+
+interface GameConversionStat {
+  gameId: string;
+  title: string;
+  playToPurchaseRate: number;
+  wishlistToPurchaseRate: number;
+}
+
+interface DetailedUserStat {
+  id: string;
+  email: string;
+  fullName: string;
+  createdAt: string;
+  gamesPurchased: number;
+  totalSpent: number;
+  demoPlays: number;
+  customerSegment: string;
+}
+
+interface DetailedGameStat {
+  id: string;
+  title: string;
+  price: number;
+  status: string;
+  downloads: number;
+  demoPlays: number;
+  wishlistCount: number;
+  totalRevenue: number;
+  demoToPurchaseRate: number;
+  grossPurchases: number;
+  netPurchases: number;
+  freeClaims: number;
+  ownershipCount: number;
+}
+
+interface AdminAnalyticsData {
+  selectedPeriod: AnalyticsTimeSummary;
+  previousPeriod: AnalyticsTimeSummary;
+  dailyTrend: AnalyticsTrendPoint[];
+  weeklyTrend: AnalyticsTrendPoint[];
+  monthlyTrend: AnalyticsTrendPoint[];
+  topDownloadedGames: GameDownloadStat[];
+  topDemoPlayedGames: GameDemoStat[];
+  gameConversions: GameConversionStat[];
+  userStats: DetailedUserStat[];
+  gameStats: DetailedGameStat[];
+}
+
 export default function AnalyticsTab() {
-  const locale = useLocale();
   const [subTab, setSubTab] = useState<AnalyticsSubTab>("business");
 
   // Single unified date filter for the entire page
@@ -38,7 +117,7 @@ export default function AnalyticsTab() {
   const [gameSortKey, setGameSortKey] = useState<GameSortKey>("totalRevenue");
   const [gameSortDir, setGameSortDir] = useState<"asc" | "desc">("desc");
 
-  const { data: analytics, isLoading } = useQuery({
+  const { data: analytics, isLoading, isError, refetch } = useQuery({
     queryKey: ["admin-analytics-details", range, filterDates],
     queryFn: async () => {
       const params: Record<string, string> = { range };
@@ -46,7 +125,7 @@ export default function AnalyticsTab() {
         params.startDate = new Date(filterDates.startDate).toISOString();
         params.endDate = new Date(filterDates.endDate).toISOString();
       }
-      const { data } = await api.get<ApiResponse<any>>("/admin/analytics", { params });
+      const { data } = await api.get<ApiResponse<AdminAnalyticsData>>("/admin/analytics", { params });
       return data.data;
     },
   });
@@ -96,7 +175,7 @@ export default function AnalyticsTab() {
 
   // Match chart resolution automatically to unified page filter
   const trendData = range === "year" ? a.monthlyTrend : a.dailyTrend;
-  const maxRevenue = Math.max(...trendData.map((d: any) => Number(d.amount || d.revenue || 0)), 1);
+  const maxRevenue = Math.max(...trendData.map((d) => Number(d.amount || d.revenue || 0)), 1);
 
   const calcGrowth = (current: number, previous: number) => {
     if (previous === 0) {
@@ -117,11 +196,11 @@ export default function AnalyticsTab() {
       : "bg-rose-500/10 text-rose-400";
   };
 
-  const filteredDownloads = (a.topDownloadedGames ?? []).filter((g: any) => (g.downloadCount ?? 0) > 0);
-  const filteredDemos = (a.topDemoPlayedGames ?? []).filter((g: any) => (g.demoPlayCount ?? 0) > 0);
+  const filteredDownloads = (a.topDownloadedGames ?? []).filter((g) => (g.downloadCount ?? 0) > 0);
+  const filteredDemos = (a.topDemoPlayedGames ?? []).filter((g) => (g.demoPlayCount ?? 0) > 0);
 
   const gameStatsMap = useMemo(() => {
-    const map = new Map<string, any>();
+    const map = new Map<string, DetailedGameStat>();
     for (const g of a.gameStats ?? []) {
       map.set(g.id || g.title, g);
     }
@@ -132,7 +211,7 @@ export default function AnalyticsTab() {
     let list = [...(a.gameStats ?? [])];
     if (hideZeroGames) {
       list = list.filter(
-        (g: any) =>
+        (g) =>
           (g.grossPurchases ?? 0) > 0 ||
           (g.netPurchases ?? 0) > 0 ||
           (g.freeClaims ?? 0) > 0 ||
@@ -142,7 +221,7 @@ export default function AnalyticsTab() {
           (g.totalRevenue ?? 0) > 0
       );
     }
-    list.sort((x: any, y: any) => {
+    list.sort((x, y) => {
       if (gameSortKey === "title") {
         return gameSortDir === "asc"
           ? (x.title || "").localeCompare(y.title || "")
@@ -169,6 +248,29 @@ export default function AnalyticsTab() {
       <div className="flex h-[50vh] items-center justify-center">
         <div className="size-8 animate-spin rounded-full border-4 border-[#6D4AE0] border-t-transparent" />
       </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <Card
+        role="alert"
+        className="p-8 bg-zinc-900/40 border-rose-500/20 flex flex-wrap items-center justify-between gap-4"
+      >
+        <div>
+          <p className="text-sm font-semibold text-rose-300">Không thể tải thống kê chi tiết</p>
+          <p className="text-[13px] text-zinc-400 mt-0.5">
+            Đã xảy ra lỗi khi lấy dữ liệu phân tích từ máy chủ.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className="px-3.5 py-1.5 rounded-xl bg-zinc-900/60 border border-white/10 hover:border-white/25 text-xs font-medium text-white transition cursor-pointer"
+        >
+          Thử lại
+        </button>
+      </Card>
     );
   }
 
@@ -399,7 +501,7 @@ export default function AnalyticsTab() {
             ) : (
               <div className="space-y-2">
                 <div className="flex items-end gap-2 h-44 pt-6 pb-2 px-2 rounded-xl bg-zinc-950/60 border border-white/[0.06] overflow-x-auto">
-                  {trendData.slice(0, 16).map((pt: any, i: number) => {
+                  {trendData.slice(0, 16).map((pt, i) => {
                     const rev = Number(pt.amount || pt.revenue || 0);
                     const pct = Math.max(rev > 0 ? Math.round((rev / maxRevenue) * 100) : 0, rev > 0 ? 6 : 2);
                     const label = formatAnalyticsTime(pt.time);
@@ -444,7 +546,7 @@ export default function AnalyticsTab() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
-                    {trendData.slice(0, 15).map((pt: any, i: number) => {
+                    {trendData.slice(0, 15).map((pt, i) => {
                       const rev = Number(pt.amount || pt.revenue || 0);
                       return (
                         <tr key={i} className="hover:bg-white/[0.02] transition">
@@ -490,7 +592,7 @@ export default function AnalyticsTab() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
-                    {filteredDownloads.slice(0, 6).map((g: any, index: number) => (
+                    {filteredDownloads.slice(0, 6).map((g, index) => (
                       <tr key={g.gameId || index}>
                         <td className="py-2.5 font-medium text-zinc-100">
                           <span className="inline-block w-5 text-zinc-400 font-mono">{index + 1}.</span>
@@ -525,7 +627,7 @@ export default function AnalyticsTab() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
-                    {filteredDemos.slice(0, 6).map((g: any, index: number) => {
+                    {filteredDemos.slice(0, 6).map((g, index) => {
                       const mins = Math.floor(g.averagePlayTimeSeconds / 60);
                       const secs = g.averagePlayTimeSeconds % 60;
                       const timeStr = mins > 0 ? `${mins} phút ${secs} giây` : `${secs} giây`;
@@ -573,7 +675,7 @@ export default function AnalyticsTab() {
                       </td>
                     </tr>
                   ) : (
-                    (a.gameConversions ?? []).slice(0, 10).map((g: any, index: number) => {
+                    (a.gameConversions ?? []).slice(0, 10).map((g, index) => {
                       const stat = gameStatsMap.get(g.gameId) || gameStatsMap.get(g.title);
                       const demoDenom = stat?.demoPlays ?? 0;
                       const wishDenom = stat?.wishlistCount ?? 0;
@@ -697,7 +799,7 @@ export default function AnalyticsTab() {
                       </td>
                     </tr>
                   ) : (
-                    sortedGameStats.map((g: any, index: number) => {
+                    sortedGameStats.map((g, index) => {
                       const statusLabel =
                         g.status === "Published"
                           ? "Đã phát hành"
@@ -801,7 +903,7 @@ export default function AnalyticsTab() {
                     </td>
                   </tr>
                 ) : (
-                  a.userStats.map((u: any, index: number) => {
+                  a.userStats.map((u, index) => {
                     const isVip = u.customerSegment === "VIP";
                     const isBuyer = u.customerSegment.includes("Active") || u.customerSegment.includes("Mua Hàng") || u.customerSegment.includes("Đang mua");
                     const isTrial = u.customerSegment.includes("Trial") || u.customerSegment.includes("Chơi Thử") || u.customerSegment.includes("Chơi thử");

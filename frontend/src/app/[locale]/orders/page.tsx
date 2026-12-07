@@ -1,7 +1,63 @@
 "use client";
 
 import { useOrders, useLibrary } from "@/hooks/useGames";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { formatPrice, formatDateTimeShort, resolveImageUrl } from "@/lib/utils";
+
+interface OrderItemView {
+  id?: string;
+  gameId: string;
+  gameTitle: string;
+  gameSlug: string;
+  gameCoverUrl?: string | null;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+interface CancelRequestView {
+  id: string;
+  source?: string;
+  status: string;
+  reason: string;
+  adminNote?: string | null;
+  refundAmount?: number | null;
+  refundMethod?: string | null;
+  refundBankName?: string | null;
+  refundAccountNumber?: string | null;
+  refundAccountHolder?: string | null;
+  refundReceiptImageUrl?: string | null;
+  evidenceImageUrl?: string | null;
+  createdAt: string;
+}
+
+interface OrderView {
+  id: string;
+  orderCode: string;
+  status: string;
+  totalAmount: number;
+  currency?: string;
+  createdAt: string;
+  completedAt?: string | null;
+  cancelReason?: string | null;
+  adminNote?: string | null;
+  canRequestCancel?: boolean;
+  cancelIneligibleReason?: string | null;
+  maxCancellationAttempts?: number;
+  isRefundEligible?: boolean;
+  refundIneligibleReason?: string | null;
+  refundMethod?: string | null;
+  refundReference?: string | null;
+  refundedAt?: string | null;
+  refundReceiptImageUrl?: string | null;
+  items?: OrderItemView[];
+  cancellationRequests?: CancelRequestView[];
+}
+
+interface LibraryItemView {
+  gameId: string;
+  lastDownloadAt?: string | null;
+  playTimeMinutes?: number;
+}
 import { useLocale } from "next-intl";
 import {
   Gamepad2,
@@ -131,8 +187,8 @@ export default function OrdersPage() {
       setRefundAccountNumber("");
       setRefundAccountHolder("");
       toastSuccess(isVi ? "Đã gửi thông tin tài khoản nhận hoàn tiền!" : "Refund bank details submitted!");
-    } catch (err: any) {
-      toastError(err?.response?.data?.error?.message || "Không thể lưu thông tin tài khoản.");
+    } catch (err: unknown) {
+      toastError(getApiErrorMessage(err, "Không thể lưu thông tin tài khoản."));
     } finally {
       setSubmittingBankInfo(false);
     }
@@ -165,9 +221,9 @@ export default function OrdersPage() {
     try {
       await api.post(`/orders/${orderId}/resend`);
       toastSuccess(isVi ? "Đã gửi lại email hóa đơn thành công!" : isZh ? "收据邮件已成功重新发送！" : "Receipt email resent successfully!");
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
-      const errMsg = e?.response?.data?.error?.message || e?.response?.data?.message;
+      const errMsg = getApiErrorMessage(e);
       toastError(errMsg || (isVi ? "Gửi lại hóa đơn thất bại. Vui lòng thử lại!" : isZh ? "重新发送收据失败，请稍后重试！" : "Failed to resend receipt. Please try again!"));
     } finally {
       setResendingEmailId(null);
@@ -257,9 +313,9 @@ export default function OrdersPage() {
       if (evidencePreview) URL.revokeObjectURL(evidencePreview);
       setEvidenceFile(null);
       setEvidencePreview(null);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
-      const errMsg = e?.response?.data?.error?.message || (isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : isZh ? "提交请求失败，请稍后重试！" : "Failed to submit request. Please try again!");
+      const errMsg = getApiErrorMessage(e, isVi ? "Gửi yêu cầu thất bại. Vui lòng thử lại!" : isZh ? "提交请求失败，请稍后重试！" : "Failed to submit request. Please try again!");
       toastError(errMsg);
     } finally {
       setSubmittingCancel(false);
@@ -335,7 +391,7 @@ export default function OrdersPage() {
       ) : (
         <div className="space-y-6">
           {orders.map((item) => {
-            const o = item as Record<string, any>;
+            const o = item as unknown as OrderView;
             const dateStr = formatDateTimeShort(o.createdAt);
 
             const statusConfig = (() => {
@@ -387,7 +443,7 @@ export default function OrdersPage() {
               };
             })();
 
-            const totalOriginal = o.items?.reduce((acc: number, g: any) => acc + (g.unitPrice ?? 0), 0) ?? 0;
+            const totalOriginal = o.items?.reduce((acc: number, g: OrderItemView) => acc + (g.unitPrice ?? 0), 0) ?? 0;
             const totalPaid = o.totalAmount ?? 0;
             const savings = totalOriginal - totalPaid;
 
@@ -409,8 +465,8 @@ export default function OrdersPage() {
                 const isUnder14Days = diffTime <= 14 * 24 * 60 * 60 * 1000;
                 if (!isUnder14Days) return false;
 
-                const hasDownloaded = o.items?.some((it: any) => {
-                  const libGame = libraryData?.find((lg: any) => lg.gameId === it.gameId);
+                const hasDownloaded = o.items?.some((it: OrderItemView) => {
+                  const libGame = (libraryData as LibraryItemView[] | undefined)?.find((lg) => lg.gameId === it.gameId);
                   return libGame && (libGame.lastDownloadAt !== null || Number(libGame.playTimeMinutes ?? 0) > 0);
                 });
                 if (hasDownloaded) return false;
@@ -454,7 +510,7 @@ export default function OrdersPage() {
 
                 {/* Items in this order */}
                 <div className="divide-y divide-white/[0.04] px-6">
-                  {o.items?.map((g: any, index: number) => {
+                  {o.items?.map((g: OrderItemView, index: number) => {
                     const coverUrl = resolveImageUrl(g.gameCoverUrl);
                     const isDiscounted = g.lineTotal < g.unitPrice;
 
@@ -970,7 +1026,7 @@ export default function OrdersPage() {
 
                         {expandedRefunds[o.id] && (
                           <div className="space-y-2 pt-0.5">
-                            {cancelRequests.map((req: any) => (
+                            {cancelRequests.map((req: CancelRequestView) => (
                               <div
                                 key={req.id}
                                 className="rounded-xl bg-[#121826] px-3.5 py-2.5 text-[11px] text-zinc-300 space-y-1"

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations, useLocale } from "next-intl";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { useToastStore } from "@/lib/toast/store";
 import { confirmAction } from "@/lib/confirm/store";
 import { computeQrCountdown } from "@/lib/storeRules";
@@ -170,15 +170,19 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
             if (isMountedRef.current && runIdRef.current === currentRunId) {
               await handlePaymentConfirmed();
             }
-          } catch (simErr) {
+          } catch (simErr: unknown) {
             console.error("Auto simulate payment failed:", simErr);
+            if (isMountedRef.current && runIdRef.current === currentRunId) {
+              const msg = getApiErrorMessage(simErr);
+              setErrorMsg(msg || (isVi ? "Mô phỏng thanh toán tự động thất bại." : "Auto payment simulation failed."));
+            }
           }
         }, 8000);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (isMountedRef.current && runIdRef.current === currentRunId) {
         console.error("Payment initiation failed:", error);
-        const apiError = error?.response?.data?.error?.message || error?.response?.data?.message || error?.message;
+        const apiError = getApiErrorMessage(error);
         setErrorMsg(apiError || null);
       }
     } finally {
@@ -426,9 +430,14 @@ export function QRPaymentModal({ orderId, onSuccess, onClose }: Props) {
                   await queryClient.invalidateQueries({ queryKey: ["orders"], refetchType: "all" });
                   toastSuccess(isVi ? "Đã hủy đơn hàng." : isZh ? "订单已取消。" : "Order cancelled.");
                   onClose();
-                } catch (e: any) {
+                } catch (e: unknown) {
                   console.error(e);
-                  toastError(e?.response?.data?.error?.message || (isVi ? "Không thể hủy đơn hàng lúc này." : isZh ? "暂时无法取消订单。" : "Unable to cancel order right now."));
+                  toastError(
+                    getApiErrorMessage(
+                      e,
+                      isVi ? "Không thể hủy đơn hàng lúc này." : isZh ? "暂时无法取消订单。" : "Unable to cancel order right now."
+                    )
+                  );
                 }
               }
             }}

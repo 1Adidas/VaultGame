@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useMemo, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
-import { api, setTokens } from "@/lib/api/client";
+import { api, getApiErrorMessage, setTokens } from "@/lib/api/client";
 import { useToastStore } from "@/lib/toast/store";
 import { useLocale } from "next-intl";
 import { formatDate, resolveImageUrl } from "@/lib/utils";
@@ -261,9 +261,13 @@ function ProfileContent() {
             setGames([]);
           }
         }
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error("Failed to fetch profile", error);
-        if (error?.response?.status === 401 && isOwnProfile) {
+        const status =
+          typeof error === "object" && error !== null
+            ? (error as { response?: { status?: number } }).response?.status
+            : undefined;
+        if (status === 401 && isOwnProfile) {
           router.push(`/${locale}/login`);
         }
       } finally {
@@ -305,9 +309,14 @@ function ProfileContent() {
       setSaveSuccess(true);
       toastSuccess(isVi ? "Đã lưu thay đổi thành công." : isZh ? "资料更新成功。" : "Profile updated successfully.");
       setTimeout(() => setSaveSuccess(false), 2500);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to update profile", error);
-      toastError(error?.response?.data?.error?.message || (isVi ? "Lưu thông tin thất bại. Vui lòng thử lại." : isZh ? "保存失败，请重试。" : "Failed to save profile."));
+      toastError(
+        getApiErrorMessage(
+          error,
+          isVi ? "Lưu thông tin thất bại. Vui lòng thử lại." : isZh ? "保存失败，请重试。" : "Failed to save profile."
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -349,10 +358,12 @@ function ProfileContent() {
             ? "密码修改成功！其他旧会话已自动失效。"
             : "Password updated! Other old sessions have been signed out."
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       toastError(
-        error?.response?.data?.error?.message ||
-          (isVi ? "Đổi mật khẩu thất bại." : isZh ? "修改密码失败。" : "Failed to update password.")
+        getApiErrorMessage(
+          error,
+          isVi ? "Đổi mật khẩu thất bại." : isZh ? "修改密码失败。" : "Failed to update password."
+        )
       );
     } finally {
       setChangingPassword(false);

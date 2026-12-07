@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
-import { ExternalLink } from "lucide-react";
 
 function normalizeDemoSrc(buildUrl: string): string {
   const localBackendMatch = buildUrl.match(/^https?:\/\/(?:localhost|127\.0\.0\.1):5000(\/uploads\/.*)$/i);
@@ -73,17 +72,6 @@ export function UnityWebGLPlayer({ buildUrl }: { buildUrl: string }) {
           </button>
         </div>
       )}
-      <div className="flex justify-end">
-        <a
-          href={src}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-white/[0.08] transition"
-        >
-          <ExternalLink className="size-3" />
-          <span>{isVi ? "Mở trong tab riêng" : isZh ? "在新标签页打开" : "Open in new tab"}</span>
-        </a>
-      </div>
       <div className="aspect-[16/10] overflow-hidden rounded-xl border border-zinc-700 bg-black w-full">
         <iframe
           src={src}

@@ -118,8 +118,9 @@ public class DrmShieldService
             var content = $"gameId={gameId}\ntitle={safeTitle}\n";
             File.WriteAllText(metaPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
-        catch
+        catch (Exception ex)
         {
+            App.Log($"WriteProtectedMetadata failed ({gameId}): {ex.Message}");
         }
     }
 
@@ -334,8 +335,9 @@ public class DrmShieldService
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            App.Log($"IsExecutableCurrentlyRunning check failed: {ex.Message}");
         }
         return false;
     }

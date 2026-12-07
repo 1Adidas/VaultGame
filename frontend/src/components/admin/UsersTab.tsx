@@ -5,11 +5,22 @@ import { useLocale } from "next-intl";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
 import { confirmAction } from "@/lib/confirm/store";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { formatDate } from "@/lib/utils";
 import { Button, Card, Input } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { Trash2, ToggleLeft, ToggleRight } from "lucide-react";
+
+interface AdminUserItem {
+  id: string;
+  email: string;
+  fullName: string;
+  dateOfBirth?: string | null;
+  createdAt: string;
+  isActive: boolean;
+  roles: string[];
+  canHardDelete?: boolean;
+}
 
 export default function UsersTab() {
   const locale = useLocale();
@@ -27,7 +38,7 @@ export default function UsersTab() {
   const { data: usersResponse, isLoading, refetch: refetchUsers } = useQuery({
     queryKey: ["admin-users-list", page, searchQuery],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/users", {
+      const { data } = await api.get<ApiResponse<AdminUserItem[]>>("/admin/users", {
         params: { page, pageSize, q: searchQuery || undefined },
       });
       return { items: data.data ?? [], meta: data.meta };
@@ -63,9 +74,12 @@ export default function UsersTab() {
       await api.post(`/admin/users/${userId}/toggle-active`, {});
       refetchUsers();
       toastSuccess(locale === "vi" ? "Đã mở khóa tài khoản thành công!" : "Account unlocked!");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Không thể thay đổi trạng thái tài khoản." : "Failed to toggle account status.");
+      const errMsg = getApiErrorMessage(
+        error,
+        locale === "vi" ? "Không thể thay đổi trạng thái tài khoản." : "Failed to toggle account status."
+      );
       toastError(errMsg);
     }
   };
@@ -83,9 +97,12 @@ export default function UsersTab() {
       setLockReason("");
       refetchUsers();
       toastSuccess(locale === "vi" ? "Đã khóa tài khoản và gửi thông báo cho người dùng!" : "Account locked!");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Không thể khóa tài khoản." : "Failed to lock account.");
+      const errMsg = getApiErrorMessage(
+        error,
+        locale === "vi" ? "Không thể khóa tài khoản." : "Failed to lock account."
+      );
       toastError(errMsg);
     } finally {
       setSubmittingLock(false);
@@ -115,9 +132,12 @@ export default function UsersTab() {
       await api.delete(`/admin/users/${userId}`);
       refetchUsers();
       toastSuccess(locale === "vi" ? "Xóa người dùng thành công!" : "User deleted successfully!");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      const errMsg = error?.response?.data?.error?.message || error?.response?.data?.message || (locale === "vi" ? "Xóa người dùng thất bại!" : "Failed to delete user!");
+      const errMsg = getApiErrorMessage(
+        error,
+        locale === "vi" ? "Xóa người dùng thất bại!" : "Failed to delete user!"
+      );
       toastError(errMsg);
     }
   };
@@ -179,7 +199,7 @@ export default function UsersTab() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {users.map((u: any) => {
+              {users.map((u) => {
                 const badgeColor = u.isActive
                   ? "bg-green-500/10 text-green-400 border-green-500/20"
                   : "bg-red-500/10 text-red-400 border-red-500/20";

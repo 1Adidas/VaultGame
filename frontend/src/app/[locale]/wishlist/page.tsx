@@ -18,9 +18,10 @@ import { useLocale } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/auth/store";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { useToastStore } from "@/lib/toast/store";
 import { QRPaymentModal } from "@/components/payment/QRPaymentModal";
+import type { GameListItem } from "@/components/game/GameCard";
 
 type SortMode = "recent" | "az" | "priceAsc" | "discount";
 type ViewMode = "grid" | "list";
@@ -86,7 +87,7 @@ export default function WishlistPage() {
     }
   };
 
-  const handleBuyNow = async (game: any) => {
+  const handleBuyNow = async (game: GameListItem) => {
     setOpenMenuId(null);
     if (!user) {
       router.push(`/${locale}/login`);
@@ -117,10 +118,11 @@ export default function WishlistPage() {
       } else {
         setPayOrderId(res.data.id);
       }
-    } catch (error: any) {
-      const errMsg =
-        error?.response?.data?.error?.message ||
-        (isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : "Could not create order. Please try again.");
+    } catch (error: unknown) {
+      const errMsg = getApiErrorMessage(
+        error,
+        isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : "Could not create order. Please try again."
+      );
       toastError(errMsg);
     } finally {
       setBuyingGameId(null);
@@ -130,12 +132,14 @@ export default function WishlistPage() {
   const items = data ?? [];
   const ownedGameIds = useMemo(() => {
     const list = Array.isArray(libraryData) ? libraryData : [];
-    return new Set(list.map((item: any) => item.gameId));
+    return new Set(
+      list.map((item) => String((item as { gameId?: string }).gameId ?? "")).filter(Boolean)
+    );
   }, [libraryData]);
 
   const sortedItems = useMemo(() => {
     const arr = [...items];
-    const activePrice = (g: any) =>
+    const activePrice = (g: GameListItem) =>
       typeof g.discountPrice === "number" && g.discountPrice < g.price ? g.discountPrice : g.price ?? 0;
 
     if (sortBy === "az") {
@@ -143,7 +147,7 @@ export default function WishlistPage() {
     } else if (sortBy === "priceAsc") {
       arr.sort((a, b) => activePrice(a) - activePrice(b));
     } else if (sortBy === "discount") {
-      const pct = (g: any) =>
+      const pct = (g: GameListItem) =>
         typeof g.discountPrice === "number" && g.discountPrice < g.price && g.price > 0
           ? 1 - g.discountPrice / g.price
           : 0;
@@ -284,16 +288,19 @@ export default function WishlistPage() {
       ) : viewMode === "grid" ? (
         /* Borderless Grid View (matches Library) */
         <section className="grid grid-cols-1 gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {sortedItems.map((game: any) => {
+          {sortedItems.map((game) => {
             const imageUrl = resolveImageUrl(game.primaryImageUrl);
             const isMenuOpen = openMenuId === game.id;
-            const hasDiscount =
-              typeof game.discountPrice === "number" && game.discountPrice < game.price;
+            const discountPrice =
+              typeof game.discountPrice === "number" && game.discountPrice < game.price
+                ? game.discountPrice
+                : null;
+            const hasDiscount = discountPrice !== null;
             const discountPct =
-              hasDiscount && game.price > 0
-                ? Math.round((1 - game.discountPrice / game.price) * 100)
+              discountPrice !== null && game.price > 0
+                ? Math.round((1 - discountPrice / game.price) * 100)
                 : 0;
-            const displayPrice = hasDiscount ? game.discountPrice : game.price;
+            const displayPrice = discountPrice ?? game.price;
             const isBuying = buyingGameId === game.id;
             const isOwned = ownedGameIds.has(game.id);
 
@@ -324,7 +331,7 @@ export default function WishlistPage() {
                   </Link>
 
                   {discountPct > 0 && (
-                    <span className="pointer-events-none absolute top-2.5 left-2.5 rounded px-1.5 py-0.5 text-[11px] font-bold font-mono tabular-nums bg-emerald-500 text-zinc-950 shadow">
+                    <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-md px-2 py-0.5 text-xs font-bold tabular-nums bg-rose-600 text-white shadow-sm">
                       -{discountPct}%
                     </span>
                   )}
@@ -358,21 +365,12 @@ export default function WishlistPage() {
                         </span>
                       ) : (
                         <>
-                          <span className="font-mono tabular-nums font-semibold text-zinc-100">
+                          <span className="tabular-nums font-semibold text-zinc-100">
                             {formatPrice(displayPrice, game.currency)}
                           </span>
-                          {hasDiscount ? (
-                            <>
-                              <span className="font-mono tabular-nums text-[11px] text-zinc-400 line-through">
-                                {formatPrice(game.price, game.currency)}
-                              </span>
-                              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold font-mono text-emerald-400">
-                                -{discountPct}%
-                              </span>
-                            </>
-                          ) : (
-                            <span className="text-[11px] text-zinc-400">
-                              {isVi ? "Chưa giảm" : isZh ? "原价" : "No discount"}
+                          {hasDiscount && (
+                            <span className="tabular-nums text-xs text-zinc-400 line-through">
+                              {formatPrice(game.price, game.currency)}
                             </span>
                           )}
                         </>
@@ -473,15 +471,18 @@ export default function WishlistPage() {
       ) : (
         /* Clean List View (matches Library) */
         <section className="divide-y divide-white/[0.07]">
-          {sortedItems.map((game: any) => {
+          {sortedItems.map((game) => {
             const imageUrl = resolveImageUrl(game.primaryImageUrl);
-            const hasDiscount =
-              typeof game.discountPrice === "number" && game.discountPrice < game.price;
+            const discountPrice =
+              typeof game.discountPrice === "number" && game.discountPrice < game.price
+                ? game.discountPrice
+                : null;
+            const hasDiscount = discountPrice !== null;
             const discountPct =
-              hasDiscount && game.price > 0
-                ? Math.round((1 - game.discountPrice / game.price) * 100)
+              discountPrice !== null && game.price > 0
+                ? Math.round((1 - discountPrice / game.price) * 100)
                 : 0;
-            const displayPrice = hasDiscount ? game.discountPrice : game.price;
+            const displayPrice = discountPrice ?? game.price;
             const isBuying = buyingGameId === game.id;
             const isOwned = ownedGameIds.has(game.id);
 

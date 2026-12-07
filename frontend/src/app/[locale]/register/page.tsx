@@ -7,8 +7,19 @@ import Script from "next/script";
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
-import { api } from "@/lib/api/client";
+import { api, getApiErrorMessage } from "@/lib/api/client";
 import { Gamepad2, ArrowRight, ShieldCheck, Mail, Lock, User, Eye, EyeOff, Clock, RefreshCw } from "lucide-react";
+
+type GoogleWindow = Window & {
+  google?: {
+    accounts: {
+      id: {
+        initialize: (cfg: Record<string, unknown>) => void;
+        renderButton: (el: HTMLElement | null, opts: Record<string, unknown>) => void;
+      };
+    };
+  };
+};
 
 const OTP_TTL_SECONDS = 600;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -111,7 +122,7 @@ export default function RegisterPage() {
 
   const { success: toastSuccess, error: toastError } = useToastStore();
 
-  const handleGoogleResponse = useCallback(async (response: any) => {
+  const handleGoogleResponse = useCallback(async (response: { credential: string }) => {
     try {
       await loginWithGoogle(response.credential, true);
       const user = useAuthStore.getState().user;
@@ -131,9 +142,9 @@ export default function RegisterPage() {
         toastSuccess(msg);
       }
       window.location.assign(`/${locale}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      toastError(err.response?.data?.error?.message || "Google registration failed");
+      toastError(getApiErrorMessage(err, "Google registration failed"));
     }
   }, [loginWithGoogle, locale, router, isVi, isZh, toastSuccess, toastError]);
 
@@ -145,7 +156,7 @@ export default function RegisterPage() {
 
   const initGoogle = useCallback(() => {
     if (!isGoogleAuthConfigured) return;
-    const google = (window as any).google;
+    const google = (window as GoogleWindow).google;
     if (google && !isGoogleInitialized.current) {
       const buttonWidth = typeof window !== "undefined" ? Math.min(360, window.innerWidth - 64).toString() : "360";
       google.accounts.id.initialize({
@@ -164,7 +175,7 @@ export default function RegisterPage() {
   }, [envGoogleClientId, isGoogleAuthConfigured, handleGoogleResponse]);
 
   useEffect(() => {
-    if (isGoogleAuthConfigured && (window as any).google) {
+    if (isGoogleAuthConfigured && (window as GoogleWindow).google) {
       initGoogle();
     }
   }, [isGoogleAuthConfigured, initGoogle]);
@@ -243,15 +254,16 @@ export default function RegisterPage() {
             : "Account registered successfully! Welcome to Game Vault! 🚀"
       );
       window.location.assign(`/${locale}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      const errMsg =
-        err.response?.data?.error?.message ||
-        (isVi
+      const errMsg = getApiErrorMessage(
+        err,
+        isVi
           ? "Đăng ký thất bại! Vui lòng kiểm tra lại thông tin."
           : isZh
             ? "注册失败！请检查输入的信息。"
-            : "Registration failed! Please verify your information.");
+            : "Registration failed! Please verify your information."
+      );
       if (step === "otp") {
         setOtpError(errMsg);
       }
@@ -456,8 +468,8 @@ export default function RegisterPage() {
                         setResendCooldown(RESEND_COOLDOWN_SECONDS);
                         toastSuccess(isVi ? "Đã gửi lại mã OTP mới!" : "New OTP sent!");
                         window.setTimeout(() => otpInputRefs.current[0]?.focus(), 50);
-                      } catch (err: any) {
-                        const msg = err.response?.data?.error?.message || "Failed to resend OTP";
+                      } catch (err: unknown) {
+                        const msg = getApiErrorMessage(err, "Failed to resend OTP");
                         setOtpError(msg);
                         toastError(msg);
                       } finally {

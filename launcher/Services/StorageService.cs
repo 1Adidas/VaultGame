@@ -53,7 +53,10 @@ public class StorageService
                 if (session != null) return session;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"LoadSession failed: {ex.Message}");
+        }
 
         return new AppSession();
     }
@@ -65,7 +68,10 @@ public class StorageService
             var json = JsonSerializer.Serialize(session, JsonOptions);
             File.WriteAllText(_sessionFilePath, json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"SaveSession failed: {ex.Message}");
+        }
     }
 
     public void ClearSession()
@@ -103,7 +109,10 @@ public class StorageService
                 return dict ?? new Dictionary<Guid, InstalledGameMetadata>();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"LoadInstalledGames failed ({userId}): {ex.Message}");
+        }
 
         return new Dictionary<Guid, InstalledGameMetadata>();
     }
@@ -119,7 +128,10 @@ public class StorageService
                 return dict ?? new Dictionary<Guid, InstalledGameMetadata>();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"LoadGlobalInstalledGames failed: {ex.Message}");
+        }
 
         return new Dictionary<Guid, InstalledGameMetadata>();
     }
@@ -198,7 +210,10 @@ public class StorageService
             var json = JsonSerializer.Serialize(installedGames, JsonOptions);
             File.WriteAllText(GetInstalledGamesFilePath(userId), json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"SaveInstalledGames failed ({userId}): {ex.Message}");
+        }
     }
 
     public void SetGameInstalled(InstalledGameMetadata metadata, Guid? userId = null)

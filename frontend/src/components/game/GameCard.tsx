@@ -83,7 +83,7 @@ export function GameCard({ game }: { game: GameListItem }) {
         <div className="mt-3 flex flex-col flex-1 justify-between pt-1">
           <div>
             {/* Category & Rating Row */}
-            {(game.categoryName || game.avgRating > 0) && (
+            {(game.categoryName || ((game.reviewCount ?? 0) >= 3 && game.avgRating > 0)) && (
               <div className="flex items-center justify-between text-[13px] text-[var(--gv-text-secondary)] mb-1.5">
                 {game.categoryName ? (
                   <span className="font-medium truncate max-w-[150px]">
@@ -91,7 +91,7 @@ export function GameCard({ game }: { game: GameListItem }) {
                   </span>
                 ) : <span />}
 
-                {game.avgRating > 0 && (
+                {(game.reviewCount ?? 0) >= 3 && game.avgRating > 0 && (
                   <div className="flex items-center gap-1 text-[13px] font-semibold text-zinc-200 tabular-nums">
                     <Star className="size-3.5 fill-amber-400 text-amber-400" />
                     <span>{game.avgRating.toFixed(1)}</span>

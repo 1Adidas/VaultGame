@@ -18,7 +18,7 @@ namespace GameVault.API.Controllers;
 
 [ApiController]
 [Route("api/v1/payments")]
-public class PaymentsController(IPaymentService payments, SePaySimulatorService sepay) : ControllerBase
+public class PaymentsController(IPaymentService payments, SePaySimulatorService sepay, ILogger<PaymentsController> logger) : ControllerBase
 {
     [Authorize]
     [HttpGet("{id:guid}/status")]
@@ -79,7 +79,10 @@ public class PaymentsController(IPaymentService payments, SePaySimulatorService 
         {
             sePayBody = JsonSerializer.Deserialize<SePayWebhookBody>(rawBody, options);
         }
-        catch { }
+        catch (JsonException ex)
+        {
+            logger.LogDebug(ex, "Webhook body did not match SePayWebhookBody format");
+        }
 
         if (sePayBody != null && (sePayBody.TransferAmount > 0 || !string.IsNullOrEmpty(sePayBody.Content) || !string.IsNullOrEmpty(sePayBody.Code)))
         {
@@ -131,7 +134,10 @@ public class PaymentsController(IPaymentService payments, SePaySimulatorService 
         {
             directPayload = JsonSerializer.Deserialize<SePayWebhookPayload>(rawBody, options);
         }
-        catch { }
+        catch (JsonException ex)
+        {
+            logger.LogDebug(ex, "Webhook body did not match SePayWebhookPayload format");
+        }
 
         if (directPayload == null || string.IsNullOrWhiteSpace(directPayload.OrderCode))
         {

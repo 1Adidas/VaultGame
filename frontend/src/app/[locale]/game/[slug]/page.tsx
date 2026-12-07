@@ -1,14 +1,13 @@
 "use client";
 
 import { use, useState, useEffect, useRef } from "react";
-import { useTranslations, useLocale } from "next-intl";
+import { useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useGame, useCategories } from "@/hooks/useGames";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, type ApiResponse, getApiErrorMessage } from "@/lib/api/client";
 import { formatPrice, formatDate, formatDateTimeShort, resolveImageUrl as resolveUrl, resolveVideoUrl } from "@/lib/utils";
 import { computeDiscountPercent } from "@/lib/storeRules";
-import { Button } from "@/components/ui/button";
 import { UnityWebGLPlayer } from "@/components/demo/UnityWebGLPlayer";
 import { QRPaymentModal } from "@/components/payment/QRPaymentModal";
 import {
@@ -22,13 +21,80 @@ import { confirmAction } from "@/lib/confirm/store";
 import {
   Star,
   Trash2,
-  UserCircle,
   CheckCircle,
   Gamepad2,
   Heart,
   ChevronRight,
   Play
 } from "lucide-react";
+
+interface GameDetailImage {
+  id?: string;
+  url: string;
+  caption?: string | null;
+  isPrimary: boolean;
+}
+
+interface GameDetailVideo {
+  id?: string;
+  url: string;
+  title?: string | null;
+  thumbnailUrl?: string | null;
+}
+
+interface GameDetailData {
+  id: string;
+  title: string;
+  slug: string;
+  description?: string;
+  shortDescription?: string;
+  developer: string;
+  publisher?: string | null;
+  releaseDate?: string | null;
+  price: number;
+  discountPrice?: number | null;
+  currency: string;
+  minAge?: number;
+  avgRating?: number;
+  reviewCount?: number;
+  demoPlayCount?: number;
+  downloadCount?: number;
+  systemRequirements?: string | null;
+  categoryId?: string;
+  categoryName?: string;
+  tags?: string[];
+  images?: GameDetailImage[];
+  videos?: GameDetailVideo[];
+  demo?: { id?: string; buildUrl: string; buildPath?: string | null } | null;
+  isOwned?: boolean;
+  isWishlisted?: boolean;
+  titleEn?: string | null;
+  descriptionEn?: string | null;
+  shortDescriptionEn?: string | null;
+  titleZh?: string | null;
+  descriptionZh?: string | null;
+  shortDescriptionZh?: string | null;
+  status?: string;
+  purchaseCount?: number;
+  freeClaimCount?: number;
+  isDistributionRevoked?: boolean;
+  revokeReason?: string | null;
+}
+
+interface ReviewItem {
+  id: string;
+  gameId: string;
+  userId: string;
+  userName: string;
+  userAvatarUrl?: string | null;
+  rating?: number | null;
+  title?: string | null;
+  comment: string;
+  isVerifiedPurchase: boolean;
+  createdAt: string;
+  parentId?: string | null;
+  userRole?: string | null;
+}
 
 function CommentAvatar({
   url,
@@ -153,12 +219,12 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
 
   useEffect(() => {
     if (game) {
-      setIsWishlisted(!!(game as Record<string, any>).isWishlisted);
+      setIsWishlisted(Boolean((game as unknown as GameDetailData).isWishlisted));
     }
   }, [game]);
 
   // Steam-style keyboard arrow navigation for screenshots
-  const galleryImages = ((game as any)?.images as { url: string; isPrimary: boolean }[]) ?? [];
+  const galleryImages = ((game as unknown as GameDetailData | undefined)?.images) ?? [];
   useEffect(() => {
     if (!galleryImages || galleryImages.length <= 1) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -270,7 +336,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
   const autoPlayedRef = useRef(false);
   useEffect(() => {
     if (!game || autoPlayedRef.current) return;
-    const gObj = game as Record<string, any>;
+    const gObj = game as unknown as GameDetailData;
     if (!gObj?.demo?.buildUrl) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("autoplay") === "demo") {
@@ -284,10 +350,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
     }
   }, [game]);
 
-  const renderCommentText = (text: string, review: any, repliesList: any[]) => {
+  const renderCommentText = (text: string, review: ReviewItem, repliesList: ReviewItem[]) => {
     if (!text.includes("@")) return text;
 
-    const threadUserNames = [review.userName, ...repliesList.map((r: any) => r.userName)];
+    const threadUserNames = [review.userName, ...repliesList.map((r) => r.userName)];
     const sortedNames = [...new Set(threadUserNames)]
       .filter(Boolean)
       .sort((a, b) => b.length - a.length);
@@ -339,7 +405,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
   const { data: reviews, refetch: refetchReviews } = useQuery({
     queryKey: ["game-reviews", slug],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>(`/games/${slug}/reviews`);
+      const { data } = await api.get<ApiResponse<ReviewItem[]>>(`/games/${slug}/reviews`);
       return data.data;
     },
     enabled: !!slug
@@ -406,10 +472,10 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
     );
   }
 
-  const g = game as Record<string, any>;
-  const price = (g.discountPrice as number) ?? (g.price as number);
-  const demo = g.demo as { buildUrl: string } | null;
-  const images = (g.images as { url: string; isPrimary: boolean }[]) ?? [];
+  const g = game as unknown as GameDetailData;
+  const price = g.discountPrice ?? g.price;
+  const demo = g.demo ?? null;
+  const images = g.images ?? [];
 
   const buy = async () => {
     const toast = useToastStore.getState();
@@ -435,11 +501,12 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
         setOrderId(data.data.id);
         setShowPay(true);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      const errMsg =
-        error?.response?.data?.error?.message ||
-        (isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : isZh ? "暂无法创建订单，请稍后重试。" : "Could not create order. Please try again.");
+      const errMsg = getApiErrorMessage(
+        error,
+        isVi ? "Không thể tạo đơn hàng lúc này. Vui lòng thử lại." : isZh ? "暂无法创建订单，请稍后重试。" : "Could not create order. Please try again."
+      );
       toast.error(errMsg);
     }
   };
@@ -493,9 +560,9 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
           ? (isVi ? "Đã đăng thông báo Ban Quản Trị thành công!" : isZh ? "已成功发布官方公告！" : "Staff notice posted successfully!")
           : (isVi ? "Đã gửi đánh giá thành công!" : isZh ? "评价提交成功！" : "Submitted successfully!")
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to submit review", error);
-      toast.error(error.response?.data?.error?.message || "Failed to submit review.");
+      toast.error(getApiErrorMessage(error, "Failed to submit review."));
     } finally {
       setSubmittingReview(false);
     }
@@ -516,9 +583,9 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       setReplyingTo(null);
       refetchReviews();
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to submit reply", error);
-      useToastStore.getState().error(error.response?.data?.error?.message || "Failed to submit reply.");
+      useToastStore.getState().error(getApiErrorMessage(error, "Failed to submit reply."));
     } finally {
       setSubmittingReply(false);
     }
@@ -536,9 +603,11 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       await api.delete(`/reviews/${reviewId}`);
       refetchReviews();
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to delete review", error);
-      useToastStore.getState().error(error.response?.data?.error?.message || (isVi ? "Xóa không thành công. Vui lòng kiểm tra quyền truy cập!" : "Failed to delete comment. Please check permissions!"));
+      useToastStore.getState().error(
+        getApiErrorMessage(error, isVi ? "Xóa không thành công. Vui lòng kiểm tra quyền truy cập!" : "Failed to delete comment. Please check permissions!")
+      );
     }
   };
 
@@ -554,29 +623,28 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       setEditingRating(null);
       refetchReviews();
       refetch();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to edit review", error);
-      useToastStore.getState().error(error.response?.data?.error?.message || "Failed to edit review.");
+      useToastStore.getState().error(getApiErrorMessage(error, "Failed to edit review."));
     }
   };
 
   const reviewItems = reviews ?? [];
-  const myRootReview = reviewItems.find((r: any) => !r.parentId && r.userId === user?.id);
+  const myRootReview = reviewItems.find((r) => !r.parentId && r.userId === user?.id);
   const isGameOwned = Boolean(g.isOwned);
 
   const localizedTitle = (locale === "zh" && g.titleZh ? g.titleZh : (locale === "en" && g.titleEn ? g.titleEn : g.title)) as string;
   const localizedShortDesc = (locale === "zh" && g.shortDescriptionZh ? g.shortDescriptionZh : (locale === "en" && g.shortDescriptionEn ? g.shortDescriptionEn : (g.shortDescription || ""))) as string;
   const description = (locale === "zh" && g.descriptionZh ? g.descriptionZh : (locale === "en" && g.descriptionEn ? g.descriptionEn : (g.description || ""))) as string;
-  const originalPrice = g.price as number;
-  const discountPct = computeDiscountPercent(originalPrice, g.discountPrice as number | null | undefined);
+  const originalPrice = g.price;
+  const discountPct = computeDiscountPercent(originalPrice, g.discountPrice);
 
   const ratingDist = [5, 4, 3, 2, 1].map((s) => ({
     star: s,
-    count: reviewItems.filter((r: any) => r.rating === s && !r.parentId).length
+    count: reviewItems.filter((r) => r.rating === s && !r.parentId).length
   }));
-  const maxRatingCount = Math.max(...ratingDist.map((r) => r.count), 1);
-  const totalRatingsCount = reviewItems.filter((r: any) => Boolean(r.rating) && !r.parentId).length;
-  const totalCommentsCount = reviewItems.filter((r: any) => !r.parentId).length;
+  const totalRatingsCount = reviewItems.filter((r) => Boolean(r.rating) && !r.parentId).length;
+  const totalCommentsCount = reviewItems.filter((r) => !r.parentId).length;
 
   const activeImage = images[selectedImageIndex] ?? images[0];
   const primaryCategoryName = typeof g.categoryName === "string" ? g.categoryName.split(",")[0]?.trim() : "";
@@ -645,11 +713,6 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                     {isVi ? "WebGL Demo Sẵn Sàng" : "WebGL Demo Ready"}
                   </span>
                 )}
-                {g.status === "Published" && (
-                  <span className="text-xs font-semibold bg-white/5 text-zinc-400 border border-white/5 px-2.5 py-1 rounded-md">
-                    {isVi ? "Bản Quyền Chính Hãng" : "Genuine License"}
-                  </span>
-                )}
               </div>
 
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
@@ -685,8 +748,8 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
               </div>
             </div>
 
-            {/* Quick rating score badge */}
-            {Number(g.avgRating || 0) > 0 && (
+            {/* Quick rating score badge (require >= 3 reviews) */}
+            {(totalRatingsCount > 0 ? totalRatingsCount : Number(g.reviewCount || 0)) >= 3 && Number(g.avgRating || 0) > 0 && (
               <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#141B2B] px-4 py-2.5 shadow-xl">
                 <div className="text-right">
                   <div className="text-lg font-black text-white flex items-center gap-1 justify-end">
@@ -1145,7 +1208,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                             {[1, 2, 3, 4, 5].map((s) => (
                               <Star
                                 key={s}
-                                className={`size-3.5 ${s <= myRootReview.rating ? "fill-amber-400 text-amber-400" : "text-zinc-700"
+                                className={`size-3.5 ${s <= (myRootReview.rating ?? 0) ? "fill-amber-400 text-amber-400" : "text-zinc-700"
                                   }`}
                               />
                             ))}
@@ -1249,13 +1312,13 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                   </p>
                 ) : (
                   reviewItems
-                    .filter((r: any) => !r.parentId)
-                    .map((review: any) => {
+                    .filter((r) => !r.parentId)
+                    .map((review) => {
                       const isOwner = user?.id === review.userId;
                       const isReviewAdmin = review.userRole === "Admin" || review.userName?.toLowerCase().includes("admin");
                       const replies = reviewItems
-                        .filter((r: any) => r.parentId === review.id)
-                        .sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+                        .filter((r) => r.parentId === review.id)
+                        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
                       return (
                         <div
@@ -1296,7 +1359,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                                     {[1, 2, 3, 4, 5].map((s) => (
                                       <Star
                                         key={s}
-                                        className={`size-3 ${s <= review.rating
+                                        className={`size-3 ${s <= (review.rating ?? 0)
                                           ? "fill-amber-400 text-amber-400"
                                           : "text-zinc-700"
                                           }`}
@@ -1378,7 +1441,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                           {/* Reply Thread */}
                           {replies.length > 0 && (
                             <div className="ml-4 sm:ml-8 pl-4 border-l border-white/[0.08] space-y-3 pt-2">
-                              {replies.map((reply: any) => {
+                              {replies.map((reply) => {
                                 const isRepOwner = user?.id === reply.userId;
                                 const isReplyAdmin = reply.userRole === "Admin" || reply.userName?.toLowerCase().includes("admin");
 
@@ -1716,7 +1779,7 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                   </span>
                 </div>
 
-                {g.minAge > 0 && (
+                {(g.minAge ?? 0) > 0 && (
                   <div className="flex justify-between items-center py-1">
                     <span className="text-zinc-400">{isVi ? "Độ tuổi quy định" : isZh ? "年龄分级" : "Age Rating"}</span>
                     <span className="font-bold text-white bg-white/10 px-2 py-0.5 rounded text-[11px]">

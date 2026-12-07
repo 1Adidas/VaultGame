@@ -711,7 +711,10 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
                 currentAiSettings = JsonSerializer.Deserialize<AiSettings>(content, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 aiAvatarLocalUrl = currentAiSettings?.AvatarUrl;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                details.Add($"Skipped invalid ai-settings.json: {ex.Message}");
+            }
         }
         
         // If no settings.json or avatar URL is the default, check for default-bot.png
@@ -1077,8 +1080,9 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
     }
 
     [HttpGet("revenue")]
-    public async Task<ActionResult<ApiResponse<AdminRevenueDto>>> GetRevenue(CancellationToken ct)
-        => Ok(ApiResponse<AdminRevenueDto>.Ok(await admin.GetRevenueDetailsAsync(ct)));
+    public async Task<ActionResult<ApiResponse<AdminRevenueDto>>> GetRevenue(
+        [FromQuery] DateTime? from = null, [FromQuery] DateTime? to = null, CancellationToken ct = default)
+        => Ok(ApiResponse<AdminRevenueDto>.Ok(await admin.GetRevenueDetailsAsync(from, to, ct)));
 
     [HttpGet("analytics")]
     public async Task<ActionResult<ApiResponse<AdminAnalyticsDto>>> GetAnalytics(

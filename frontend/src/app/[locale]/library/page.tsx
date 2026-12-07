@@ -2,7 +2,7 @@
 
 import { useLibrary } from "@/hooks/useGames";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api/client";
+import { api, getApiErrorMessage } from "@/lib/api/client";
 import { LayoutGrid, List, MoreHorizontal, Play, ExternalLink, Eye, EyeOff, Trash2 } from "lucide-react";
 import { useLocale } from "next-intl";
 import Link from "next/link";
@@ -98,8 +98,8 @@ export default function LibraryPage() {
         queryClient.invalidateQueries({ queryKey: ["library"], refetchType: "all" }),
         refetch(),
       ]);
-    } catch (e: any) {
-      toastError(e?.response?.data?.error?.message || (isVi ? "Không thể ẩn game." : "Failed to hide game."));
+    } catch (e: unknown) {
+      toastError(getApiErrorMessage(e, isVi ? "Không thể ẩn game." : "Failed to hide game."));
     }
   };
 
@@ -111,8 +111,8 @@ export default function LibraryPage() {
         queryClient.invalidateQueries({ queryKey: ["library"], refetchType: "all" }),
         refetch(),
       ]);
-    } catch (e: any) {
-      toastError(e?.response?.data?.error?.message || (isVi ? "Không thể khôi phục game." : "Failed to restore game."));
+    } catch (e: unknown) {
+      toastError(getApiErrorMessage(e, isVi ? "Không thể khôi phục game." : "Failed to restore game."));
     }
   };
 
@@ -140,10 +140,14 @@ export default function LibraryPage() {
       ]);
       refetch();
       toastSuccess(isVi ? "Đã gỡ game thành công." : isZh ? "已成功移除游戏。" : "Game removed successfully.");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to remove from library", error);
-      const msg = error?.response?.data?.error?.message;
-      toastError(msg || (isVi ? "Có lỗi xảy ra khi gỡ game." : isZh ? "移除游戏时发生错误。" : "Failed to remove game."));
+      toastError(
+        getApiErrorMessage(
+          error,
+          isVi ? "Có lỗi xảy ra khi gỡ game." : isZh ? "移除游戏时发生错误。" : "Failed to remove game."
+        )
+      );
     }
   };
 

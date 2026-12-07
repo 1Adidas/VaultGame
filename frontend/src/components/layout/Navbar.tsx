@@ -10,6 +10,18 @@ import { usePathname, useRouter } from "next/navigation";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { formatDateTimeShort, resolveImageUrl } from "@/lib/utils";
 
+interface NotificationItem {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+  relatedEntityType?: string | null;
+  relatedEntityId?: string | null;
+  metadata?: string | { slug?: string; reviewId?: string } | null;
+}
+
 interface NavbarProps {
   onToggleSidebar?: () => void;
 }
@@ -24,7 +36,7 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
   const isVi = locale === "vi";
   const isZh = locale === "zh";
 
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [isLangDropdownOpen, setIsLangDropdownOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
@@ -69,7 +81,7 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
 
   const fetchNotifications = async () => {
     try {
-      const { data } = await api.get<ApiResponse<any[]>>("/notifications");
+      const { data } = await api.get<ApiResponse<NotificationItem[]>>("/notifications");
       if (data?.data) {
         setNotifications(data.data);
       }
@@ -103,19 +115,23 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
     }
   };
 
-  const handleNotificationClick = async (n: any) => {
+  const handleNotificationClick = async (n: NotificationItem) => {
     if (!n.isRead) {
       await markAsRead(n.id);
     }
     setShowDropdown(false);
     if (n.relatedEntityType === "Game" && n.metadata) {
       try {
-        const meta = typeof n.metadata === "string" ? JSON.parse(n.metadata) : n.metadata;
-        const slug = meta?.slug || n.metadata;
+        const meta = (typeof n.metadata === "string" ? JSON.parse(n.metadata) : n.metadata) as {
+          slug?: string;
+          reviewId?: string;
+        } | null;
+        const slug = meta?.slug || (typeof n.metadata === "string" ? n.metadata : "");
         const hash = meta?.reviewId ? `#review-${meta.reviewId}` : "";
         router.push(`${prefix}/game/${slug}${hash}`);
       } catch {
-        router.push(`${prefix}/game/${n.metadata}`);
+        const fallbackSlug = typeof n.metadata === "string" ? n.metadata : n.metadata?.slug ?? "";
+        router.push(`${prefix}/game/${fallbackSlug}`);
       }
     } else if (n.relatedEntityType === "Order" || n.relatedEntityType === "Payment") {
       if (user?.roles.includes("Admin")) {

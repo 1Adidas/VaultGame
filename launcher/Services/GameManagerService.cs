@@ -384,7 +384,8 @@ public class GameManagerService
         var parentDir = Directory.GetParent(targetDir)?.FullName ?? targetDir;
         if (!Directory.Exists(parentDir))
         {
-            try { Directory.CreateDirectory(parentDir); } catch { }
+            try { Directory.CreateDirectory(parentDir); }
+            catch (Exception ex) { App.Log($"CreateDirectory failed ({parentDir}): {ex.Message}"); }
         }
 
         var tempZipPath = Directory.Exists(parentDir)
@@ -735,7 +736,10 @@ public class GameManagerService
                     File.Copy(fullCandidate, exeDest, true);
                     return exeDest;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    App.Log($"Copy DRM stub failed ({fullCandidate}): {ex.Message}");
+                }
             }
         }
 

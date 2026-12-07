@@ -203,14 +203,29 @@ public record AdminOrderItemDto(string GameTitle, decimal UnitPrice, decimal Lin
 
 public record AdminUserDto(Guid Id, string Email, string FullName, DateOnly? DateOfBirth, DateTime CreatedAt, bool IsActive, IReadOnlyList<string> Roles, bool CanHardDelete = false);
 
-public record RevenuePointDto(string Time, decimal Amount);
-public record GameRevenueDto(string GameTitle, decimal Amount);
+public record RevenuePointDto(string Time, decimal Amount, int OrderCount = 0);
+public record GameRevenueDto(string GameTitle, decimal Amount, int OrderCount = 0);
+public record PaymentMethodRevenueDto(string Method, int OrderCount, decimal Amount);
 
 public record AdminRevenueDto(
     decimal TotalRevenue,
     IReadOnlyList<RevenuePointDto> DailyRevenue,
     IReadOnlyList<RevenuePointDto> MonthlyRevenue,
-    IReadOnlyList<GameRevenueDto> GameRevenue);
+    IReadOnlyList<GameRevenueDto> GameRevenue,
+    decimal GrossRevenue = 0,
+    decimal RefundedAmount = 0,
+    decimal PendingPaymentAmount = 0,
+    int PendingPaymentCount = 0,
+    decimal PendingRefundAmount = 0,
+    int PendingRefundCount = 0,
+    int PendingLateReviewCount = 0,
+    int PaidOrderCount = 0,
+    int RefundedOrderCount = 0,
+    decimal AverageOrderValue = 0,
+    double RefundRatePercent = 0,
+    decimal? PreviousNetRevenue = null,
+    IReadOnlyList<PaymentMethodRevenueDto>? PaymentMethods = null,
+    DateTime? GeneratedAtUtc = null);
 
 public record AdminGameListDto(
     Guid Id, string Title, string Slug, decimal Price, string Status,

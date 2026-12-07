@@ -8,19 +8,52 @@ import { useQuery } from "@tanstack/react-query";
 import { useAdminStats } from "@/hooks/useGames";
 import { useToastStore } from "@/lib/toast/store";
 import { confirmAction } from "@/lib/confirm/store";
-import { api, type ApiResponse } from "@/lib/api/client";
+import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { formatPrice, formatDateTimeShort } from "@/lib/utils";
 import { Card } from "@/components/ui/button";
 import { AlertTriangle, ArrowRight, RefreshCw, ShieldAlert } from "lucide-react";
 
+interface TopGameStat {
+  id: string;
+  title: string;
+  downloadCount: number;
+  revenue: number;
+  purchaseCount?: number;
+}
+
+interface RecentDemoPlayItem {
+  id: string;
+  gameTitle: string;
+  userFullName?: string | null;
+  userEmail?: string | null;
+  playedAt: string;
+  playDurationSeconds: number | null;
+}
+
+interface AdminStatsData {
+  totalRevenue?: number;
+  totalPurchases?: number;
+  totalFreeClaims?: number;
+  totalOrders?: number;
+  totalDownloads?: number;
+  totalUsers?: number;
+  totalGames?: number;
+  totalDemoPlays?: number;
+  pendingLatePayments?: number;
+  pendingRefunds?: number;
+  overdueRefundsCount?: number;
+  topGames?: TopGameStat[];
+  recentDemoPlays?: RecentDemoPlayItem[];
+}
+
 export default function OverviewTab() {
   const locale = useLocale();
   const router = useRouter();
-  const { data: stats, isLoading, refetch, dataUpdatedAt } = useAdminStats();
+  const { data: stats, isLoading, isError, refetch, dataUpdatedAt } = useAdminStats();
   const { data: allGamesMeta } = useQuery({
     queryKey: ["admin-games-total-count"],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<any[]>>("/admin/games", {
+      const { data } = await api.get<ApiResponse<unknown[]>>("/admin/games", {
         params: { page: 1, pageSize: 1 },
       });
       return data.meta;
@@ -63,9 +96,12 @@ export default function OverviewTab() {
           );
         }
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(error);
-      const msg = error.response?.data?.error?.message || error.response?.data?.message || (locale === "vi" ? "Đồng bộ thất bại hoặc xảy ra lỗi kết nối." : "Sync failed or connection error.");
+      const msg = getApiErrorMessage(
+        error,
+        locale === "vi" ? "Đồng bộ thất bại hoặc xảy ra lỗi kết nối." : "Sync failed or connection error."
+      );
       toastError(msg);
     } finally {
       setIsMigrating(false);
@@ -105,7 +141,30 @@ export default function OverviewTab() {
 
   if (isLoading) return <p className="text-zinc-400 text-sm">Đang tải dữ liệu tổng quan...</p>;
 
-  const s = stats as any;
+  if (isError || !stats) {
+    return (
+      <Card
+        role="alert"
+        className="p-8 bg-zinc-900/40 border-rose-500/20 flex flex-wrap items-center justify-between gap-4"
+      >
+        <div>
+          <p className="text-sm font-semibold text-rose-300">Không thể tải dữ liệu tổng quan</p>
+          <p className="text-[13px] text-zinc-400 mt-0.5">
+            Đã xảy ra lỗi khi kết nối tới máy chủ.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className="px-3.5 py-1.5 rounded-xl bg-zinc-900/60 border border-white/10 hover:border-white/25 text-xs font-medium text-white transition cursor-pointer"
+        >
+          Thử lại
+        </button>
+      </Card>
+    );
+  }
+
+  const s = stats as unknown as AdminStatsData;
   const pendingLate = s.pendingLatePayments ?? 0;
   const pendingRefunds = s.pendingRefunds ?? 0;
   const overdueRefunds = s.overdueRefundsCount ?? 0;
@@ -182,7 +241,7 @@ export default function OverviewTab() {
   ];
 
   const activeTopGames = (s.topGames ?? []).filter(
-    (g: any) => (g.purchaseCount ?? 0) > 0 || (g.revenue ?? 0) > 0 || (g.downloadCount ?? 0) > 0
+    (g) => (g.purchaseCount ?? 0) > 0 || (g.revenue ?? 0) > 0 || (g.downloadCount ?? 0) > 0
   );
 
   return (
@@ -295,7 +354,7 @@ export default function OverviewTab() {
                     </td>
                   </tr>
                 ) : (
-                  activeTopGames.map((game: any) => {
+                  activeTopGames.map((game) => {
                     const rev = game.revenue ?? 0;
                     return (
                       <tr key={game.id} className="hover:bg-white/[0.02] transition">
@@ -378,7 +437,7 @@ export default function OverviewTab() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05]">
-              {(s.recentDemoPlays ?? []).map((log: any) => {
+              {(s.recentDemoPlays ?? []).map((log) => {
                 const formatDuration = (sec: number | null) => {
                   if (sec === null || sec === undefined) return "—";
                   if (sec < 60) return `${sec} giây`;

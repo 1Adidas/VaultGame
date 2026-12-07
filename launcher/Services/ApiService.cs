@@ -189,7 +189,10 @@ public class ApiService
                 return true;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"TryRefreshTokenAsync failed: {ex.Message}");
+        }
         finally
         {
             _refreshLock.Release();
@@ -312,7 +315,10 @@ public class ApiService
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
             using var response = await SendWithRetryAsync(() => _httpClient.PostAsync($"/api/v1/library/{gameId}/downloads/{requestId}/status", content, ct), ct);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"ReportDownloadStatusAsync failed ({gameId}): {ex.Message}");
+        }
     }
 
     public async Task<LaunchAuthorizeDto> AuthorizeLaunchAsync(Guid gameId, CancellationToken ct = default)
@@ -347,7 +353,10 @@ public class ApiService
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
             using var response = await SendWithRetryAsync(() => _httpClient.PostAsync($"/api/v1/library/{gameId}/playtime", content, ct), ct);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            App.Log($"ReportPlaytimeAsync failed ({gameId}): {ex.Message}");
+        }
     }
 
     public async Task RemoveFromLibraryAsync(Guid gameId, CancellationToken ct = default)

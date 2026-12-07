@@ -9,6 +9,41 @@ import { formatPrice, resolveImageUrl } from "@/lib/utils";
 import Link from "next/link";
 import { useAuthStore } from "@/lib/auth/store";
 
+interface RawAiGameRow {
+  Id?: unknown;
+  id?: unknown;
+  Title?: unknown;
+  title?: unknown;
+  Slug?: unknown;
+  slug?: unknown;
+  Price?: unknown;
+  price?: unknown;
+  DiscountPrice?: unknown;
+  discountPrice?: unknown;
+  Currency?: unknown;
+  currency?: unknown;
+  AvgRating?: unknown;
+  avgRating?: unknown;
+  ReviewCount?: unknown;
+  reviewCount?: unknown;
+  CategoryName?: unknown;
+  categoryName?: unknown;
+  ShortDescription?: string | null;
+  shortDescription?: string | null;
+  PrimaryImageUrl?: string | null;
+  primaryImageUrl?: string | null;
+  HasDemo?: unknown;
+  hasDemo?: unknown;
+}
+
+interface AiChatResponseData {
+  sessionId?: string;
+  answer?: string;
+  games?: RawAiGameRow[] | null;
+  queryResult?: string | null;
+  source?: string;
+}
+
 interface NormalizedGame {
   id: string;
   title: string;
@@ -162,7 +197,7 @@ export function FloatingAiDock() {
     return null;
   }
 
-  const normalizeGame = (r: any): NormalizedGame => ({
+  const normalizeGame = (r: RawAiGameRow): NormalizedGame => ({
     id: String(r.Id ?? r.id ?? ""),
     title: String(r.Title ?? r.title ?? "Unknown Title"),
     slug: String(r.Slug ?? r.slug ?? ""),
@@ -197,7 +232,7 @@ export function FloatingAiDock() {
     setLoading(true);
 
     try {
-      const { data } = await api.post<ApiResponse<any>>("/ai/chat", {
+      const { data } = await api.post<ApiResponse<AiChatResponseData>>("/ai/chat", {
         message: textToSend,
         locale,
         sessionId: sessionId || undefined,
