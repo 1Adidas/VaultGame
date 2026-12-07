@@ -12,8 +12,8 @@ import {
 
 function TabLoading() {
   return (
-    <div className="flex h-64 items-center justify-center rounded-2xl border border-white/5 bg-zinc-900/30">
-      <Loader2 className="size-6 animate-spin text-violet-500" />
+    <div className="flex h-64 items-center justify-center rounded-2xl border border-[#26243A] bg-[#14131C]">
+      <Loader2 className="size-6 animate-spin text-[#6D4AE0]" />
     </div>
   );
 }
@@ -83,7 +83,7 @@ export default function AdminPage() {
   if (!isHydrated || isLoading || !user || !user.roles?.includes("Admin")) {
     return (
       <div className="flex h-[70vh] items-center justify-center">
-        <Loader2 className="size-8 animate-spin text-violet-500" />
+        <Loader2 className="size-8 animate-spin text-[#6D4AE0]" />
       </div>
     );
   }
@@ -92,9 +92,9 @@ export default function AdminPage() {
     <div className="w-full flex flex-col md:flex-row gap-8">
       {/* Sidebar Nav */}
       <aside className="w-full md:w-64 shrink-0">
-        <div className="sticky top-24 rounded-2xl border border-white/5 bg-zinc-900/50 p-4 backdrop-blur shadow-xl space-y-2">
-          <h2 className="px-3 py-2 text-xs font-semibold text-zinc-400 tracking-wider uppercase">
-            BẢNG QUẢN TRỊ GAMEVAULT
+        <div className="sticky top-24 rounded-2xl border border-[#26243A] bg-[#14131C] p-4 space-y-1.5">
+          <h2 className="px-3 py-2 text-[11px] font-bold text-[#A09CB8] tracking-wider uppercase">
+            {isVi ? "Quản trị" : isZh ? "管理后台" : "Admin"}
           </h2>
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -103,13 +103,13 @@ export default function AdminPage() {
               <button
                 key={tab.id}
                 onClick={() => handleTabChange(tab.id)}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] font-medium transition-colors cursor-pointer border ${
                   isActive
-                    ? "bg-violet-600 text-white shadow-lg shadow-violet-900/20"
-                    : "text-zinc-400 hover:text-white hover:bg-white/5"
+                    ? "bg-[#6D4AE0]/15 text-[#B7A4FF] font-semibold border-[#6D4AE0]/35"
+                    : "border-transparent text-[#A09CB8] hover:text-[#ECEAF5] hover:bg-[#6D4AE0]/10"
                 }`}
               >
-                <Icon className="size-4" />
+                <Icon className={`size-4 ${isActive ? "text-[#B7A4FF]" : ""}`} />
                 {tab.label}
               </button>
             );

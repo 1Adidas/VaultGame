@@ -145,7 +145,7 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <header className="sticky top-0 z-40 h-16 border-b border-white/[0.06] bg-[#070A11]/85 backdrop-blur-2xl shrink-0">
+    <header className="sticky top-0 z-40 h-16 border-b border-[#26243A] bg-[#0C0B12]/90 backdrop-blur-xl shrink-0">
       <div className="size-full px-4 sm:px-8 flex items-center justify-between gap-4">
         
         {/* Left Side: Mobile Menu Button & Quick Context */}
@@ -346,7 +346,7 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="text-[11px] font-medium text-zinc-300 hover:text-white px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition cursor-pointer"
+                className="text-[13px] font-medium text-zinc-200 hover:text-white px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition cursor-pointer"
               >
                 {t("logout")}
               </button>

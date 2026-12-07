@@ -420,6 +420,68 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
         }
     }
 
+    public async Task SubmitRefundBankInfoAsync(Guid userId, Guid orderId, SubmitRefundBankInfoRequest request, CancellationToken ct = default)
+    {
+        var bankName = request.BankName?.Trim();
+        var accNumber = request.AccountNumber?.Trim();
+        var accHolder = request.AccountHolder?.Trim();
+
+        if (string.IsNullOrWhiteSpace(bankName) || string.IsNullOrWhiteSpace(accNumber) || string.IsNullOrWhiteSpace(accHolder))
+            throw new AppException("BANK_INFO_REQUIRED", "Vui lòng nhập đầy đủ ngân hàng, số tài khoản và tên chủ tài khoản.", 400);
+
+        var orderLock = OrderLockRegistry.GetLock(orderId);
+        await orderLock.WaitAsync(ct);
+        try
+        {
+            var order = await db.Orders
+                .Include(o => o.CancellationRequests)
+                .FirstOrDefaultAsync(o => o.Id == orderId && o.UserId == userId, ct)
+                ?? throw new AppException("ORDER_NOT_FOUND", "Order not found", 404);
+
+            if (order.Status != OrderStatus.CancellationApproved)
+                throw new AppException("ORDER_NOT_AWAITING_BANK", "Đơn hàng không ở trạng thái chờ hoàn tiền.", 400);
+
+            var req = order.CancellationRequests
+                .Where(r => r.Status == CancellationRequestStatus.AwaitingBankInfo || r.Status == CancellationRequestStatus.Approved)
+                .OrderByDescending(r => r.CreatedAt)
+                .FirstOrDefault()
+                ?? throw new AppException("REFUND_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu hoàn tiền.", 404);
+
+            req.RefundBankName = bankName;
+            req.RefundAccountNumber = accNumber;
+            req.RefundAccountHolder = accHolder.ToUpperInvariant();
+            if (req.Status == CancellationRequestStatus.AwaitingBankInfo)
+            {
+                req.Status = CancellationRequestStatus.Approved;
+            }
+            order.UpdatedAt = DateTime.UtcNow;
+
+            await db.SaveChangesAsync(ct);
+
+            var adminIds = await db.Users
+                .Where(u => u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
+                .Select(u => u.Id)
+                .ToListAsync(ct);
+
+            foreach (var adminId in adminIds)
+            {
+                await notificationService.CreateAsync(
+                    adminId,
+                    NotificationType.CancellationApproved,
+                    $"Khách đã bổ sung TK hoàn tiền #{order.OrderCode}",
+                    $"Khách hàng đã cập nhật thông tin tài khoản ({bankName} - {accNumber}) cho đơn hàng #{order.OrderCode}. Sẵn sàng chuyển khoản hoàn tiền.",
+                    order.Id,
+                    "Order",
+                    null,
+                    ct);
+            }
+        }
+        finally
+        {
+            orderLock.Release();
+        }
+    }
+
     public async Task CancelPendingOrderAsync(Guid userId, Guid orderId, CancellationToken ct = default)
     {
         var orderLock = OrderLockRegistry.GetLock(orderId);
@@ -492,7 +554,8 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
                 r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
                 r.CreatedAt, r.ReviewedAt, r.RefundedAt,
                 r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder,
-                r.EvidenceImageUrl, r.RefundReceiptImageUrl))
+                r.EvidenceImageUrl, r.RefundReceiptImageUrl,
+                r.Source, r.GameId, r.RefundAmount))
             .ToList(),
         3,
         isRefundEligible,

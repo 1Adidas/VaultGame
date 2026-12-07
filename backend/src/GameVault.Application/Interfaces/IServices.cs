@@ -53,6 +53,7 @@ public interface IOrderService
     Task<OrderDto?> GetByIdAsync(Guid userId, Guid orderId, CancellationToken ct = default);
     Task ResendReceiptEmailAsync(Guid userId, Guid orderId, CancellationToken ct = default);
     Task RequestCancellationAsync(Guid userId, Guid orderId, RequestCancellationRequest request, CancellationToken ct = default);
+    Task SubmitRefundBankInfoAsync(Guid userId, Guid orderId, SubmitRefundBankInfoRequest request, CancellationToken ct = default);
     Task CancelPendingOrderAsync(Guid userId, Guid orderId, CancellationToken ct = default);
 }
 
@@ -90,10 +91,11 @@ public interface IAdminService
     Task<GameDetailDto> UpdateGameAsync(Guid id, UpdateGameRequest request, CancellationToken ct = default);
     Task DeleteGameAsync(Guid id, CancellationToken ct = default);
     Task PublishGameAsync(Guid id, CancellationToken ct = default);
-    Task SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default);
+    Task<RevokeImpactPreviewDto> GetRevokeImpactPreviewAsync(Guid id, CancellationToken ct = default);
+    Task<RevokeGameResultDto> SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default);
     Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default);
-    Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);
+    Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, string? source = null, CancellationToken ct = default);
     Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default);
     Task<(IReadOnlyList<AdminUserDto> Items, int Total)> GetAdminUsersPagedAsync(int? page, int? pageSize, string? q = null, CancellationToken ct = default);
     Task ToggleUserActiveAsync(Guid userId, string? reason = null, CancellationToken ct = default);

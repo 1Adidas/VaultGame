@@ -421,7 +421,23 @@ public static class DependencyInjection
             await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundAccountHolder", "VARCHAR(150) NULL");
             await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "EvidenceImageUrl", "VARCHAR(500) NULL");
             await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundReceiptImageUrl", "VARCHAR(500) NULL");
+            await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "Source", "VARCHAR(40) NOT NULL DEFAULT 'Customer'");
+            await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "GameId", "CHAR(36) NULL");
+            await AddColumnIfNotExistsAsync(conn, "OrderCancellationRequests", "RefundAmount", "DECIMAL(18,2) NULL");
             await AddColumnIfNotExistsAsync(conn, "Orders", "RefundReceiptImageUrl", "VARCHAR(500) NULL");
+            using (var idxCmd = conn.CreateCommand())
+            {
+                idxCmd.CommandText = @"
+                    SELECT COUNT(*) FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'OrderCancellationRequests' AND INDEX_NAME = 'UX_OrderCancellationRequests_OrderId_GameId';";
+                var exists = Convert.ToInt32(await idxCmd.ExecuteScalarAsync()) > 0;
+                if (!exists)
+                {
+                    using var addIdx = conn.CreateCommand();
+                    addIdx.CommandText = "CREATE UNIQUE INDEX `UX_OrderCancellationRequests_OrderId_GameId` ON `OrderCancellationRequests` (`OrderId`, `GameId`);";
+                    try { await addIdx.ExecuteNonQueryAsync(); } catch { }
+                }
+            }
 
             // 14. Create DownloadHistories table
             using (var cmd = conn.CreateCommand())

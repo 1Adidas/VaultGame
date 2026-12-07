@@ -392,7 +392,7 @@ export default function WishlistPage() {
                           type="button"
                           disabled={isBuying}
                           onClick={() => handleBuyNow(game)}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] disabled:opacity-60 px-3 text-xs font-medium text-zinc-100 hover:text-white transition-colors cursor-pointer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#6D4AE0] hover:bg-[#7D5CEB] disabled:opacity-60 px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
                         >
                           {isBuying ? (
                             <Loader2 className="size-3.5 animate-spin" />

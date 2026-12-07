@@ -4,22 +4,42 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useLocale } from "next-intl";
 import { useGames, useCategories } from "@/hooks/useGames";
-import { GameCard, GameGrid, type GameListItem } from "@/components/game/GameCard";
+import { GameGrid, type GameListItem } from "@/components/game/GameCard";
 import { formatPrice, resolveImageUrl } from "@/lib/utils";
 import {
   Play,
+  Pause,
   ArrowRight,
   ChevronRight,
   ChevronLeft,
-  Sparkles,
-  Zap,
-  ShieldCheck,
   Trophy,
-  Flame,
-  Layers,
-  Gamepad2,
-  Star
+  Star,
+  Tag,
+  Info,
 } from "lucide-react";
+
+function buildFactualSummary(
+  game: GameListItem,
+  isVi: boolean,
+  isZh: boolean,
+  demoText: string
+): string {
+  if (game.shortDescription?.trim()) return game.shortDescription.trim();
+  const parts: string[] = [];
+  const genre = game.categoryName?.split(",")[0]?.trim();
+  if (genre) parts.push(genre);
+  if (game.hasDemo) parts.push(demoText);
+  if ((game.downloadCount ?? 0) > 0) {
+    parts.push(
+      isVi
+        ? `${game.downloadCount} lượt tải`
+        : isZh
+          ? `${game.downloadCount} 次下载`
+          : `${game.downloadCount} downloads`
+    );
+  }
+  return parts.join(" · ");
+}
 
 export default function HomePage() {
   const locale = useLocale();
@@ -27,18 +47,30 @@ export default function HomePage() {
   const isZh = locale === "zh";
 
   // Data Queries
-  const { data: featuredData } = useGames({ featured: true, pageSize: 6 });
+  const { data: featuredData, isLoading: isFeaturedLoading } = useGames({ featured: true, pageSize: 6 });
   const { data: discountedGamesData } = useGames({ discounted: true, pageSize: 6 });
-  const { data: newReleasesData } = useGames({ sort: "newest", pageSize: 6 });
-  const { data: topRatedData } = useGames({ sort: "rating", pageSize: 5 });
-  const { data: demoGamesData } = useGames({ hasDemo: true, pageSize: 4 });
+  const { data: newReleasesData, isLoading: isNewReleasesLoading } = useGames({ sort: "newest", pageSize: 6 });
+  const { data: topRatedData } = useGames({ sort: "rating", pageSize: 12 });
+  const { data: demoGamesData, isLoading: isDemoLoading } = useGames({ hasDemo: true, pageSize: 4 });
   const { data: categories } = useCategories();
 
   // Hero Carousel State & Auto-play Configuration
   const HERO_AUTOPLAY_INTERVAL = 6000;
   const [activeHeroIndex, setActiveHeroIndex] = useState(0);
   const [rotationKey, setRotationKey] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
+  const [isHoverPaused, setIsHoverPaused] = useState(false);
+  const [isUserPaused, setIsUserPaused] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setPrefersReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const isPaused = isHoverPaused || isUserPaused || prefersReducedMotion;
 
   const heroGames: GameListItem[] =
     featuredData?.games && featuredData.games.length > 0
@@ -53,6 +85,7 @@ export default function HomePage() {
   useEffect(() => {
     if (heroGames.length <= 1) return;
 
+    const barEl = progressBarRef.current;
     let animationFrameId: number;
     let startTime: number | null = null;
     let elapsedBeforePause = 0;
@@ -72,8 +105,8 @@ export default function HomePage() {
       elapsedBeforePause = elapsed;
       const progress = Math.min(elapsed / HERO_AUTOPLAY_INTERVAL, 1);
 
-      if (progressBarRef.current) {
-        progressBarRef.current.style.left = `${progress * 100}%`;
+      if (barEl) {
+        barEl.style.transform = `scaleX(${progress})`;
       }
 
       if (progress < 1) {
@@ -88,8 +121,8 @@ export default function HomePage() {
 
     return () => {
       cancelAnimationFrame(animationFrameId);
-      if (progressBarRef.current) {
-        progressBarRef.current.style.left = "0%";
+      if (barEl) {
+        barEl.style.transform = "scaleX(0)";
       }
     };
   }, [activeHeroIndex, isPaused, heroGames.length]);
@@ -119,11 +152,53 @@ export default function HomePage() {
     setRotationKey((k) => k + 1);
   };
 
-  // Top 5 Leaderboard items
-  const leaderboardGames =
-    topRatedData?.games && topRatedData.games.length > 0
-      ? topRatedData.games.slice(0, 5)
-      : heroGames.slice(0, 5);
+  // Deduplicate games across sections so each title appears at most once on the page
+  const heroIds = new Set(heroGames.map((g) => g.id));
+
+  const topDeals: GameListItem[] = [...(discountedGamesData?.games ?? [])]
+    .filter(
+      (g) =>
+        !heroIds.has(g.id) &&
+        typeof g.discountPrice === "number" &&
+        g.discountPrice < g.price &&
+        g.price > 0
+    )
+    .sort((a, b) => {
+      const pctA = (a.price - (a.discountPrice ?? a.price)) / a.price;
+      const pctB = (b.price - (b.discountPrice ?? b.price)) / b.price;
+      return pctB - pctA;
+    })
+    .slice(0, 4);
+  const showDealsPanel = topDeals.length >= 2;
+  const dealIds = new Set((showDealsPanel ? topDeals : []).map((g) => g.id));
+
+  const webGlGames = (demoGamesData?.games ?? []).filter(
+    (g) => !heroIds.has(g.id) && !dealIds.has(g.id)
+  );
+  const webGlIds = new Set(webGlGames.map((g) => g.id));
+
+  const newReleaseGames = (newReleasesData?.games ?? [])
+    .filter((g) => !heroIds.has(g.id) && !dealIds.has(g.id) && !webGlIds.has(g.id))
+    .slice(0, 4);
+
+  // Top Rated Leaderboard: only rated games, ranked by Bayesian weighted average (m=3, C=3.5) with deterministic tie-breakers
+  const leaderboardGames = (topRatedData?.games ?? [])
+    .filter((g) => (g.reviewCount ?? 0) > 0 && g.avgRating > 0)
+    .sort((a, b) => {
+      const m = 3;
+      const C = 3.5;
+      const va = a.reviewCount ?? 0;
+      const vb = b.reviewCount ?? 0;
+      const scoreA = (va * a.avgRating + m * C) / (va + m);
+      const scoreB = (vb * b.avgRating + m * C) / (vb + m);
+      if (Math.abs(scoreB - scoreA) > 1e-6) return scoreB - scoreA;
+      if (vb !== va) return vb - va;
+      const popA = (a.purchaseCount ?? 0) + (a.downloadCount ?? 0);
+      const popB = (b.purchaseCount ?? 0) + (b.downloadCount ?? 0);
+      if (popB !== popA) return popB - popA;
+      return a.title.localeCompare(b.title);
+    })
+    .slice(0, 5);
 
   return (
     <div className="space-y-16 pb-20">
@@ -133,39 +208,24 @@ export default function HomePage() {
       ========================================================================= */}
       {currentHero ? (
         <div className="relative group/hero">
-          {/* Dynamic Ambient Aura Behind the Hero Stage */}
-          <div className="absolute -inset-2 sm:-inset-4 bg-gradient-to-r from-violet-600/25 via-cyan-500/20 to-indigo-600/25 blur-3xl rounded-[36px] -z-10 pointer-events-none transition-all duration-1000 opacity-70 group-hover/hero:opacity-100" />
-
           <section
-            className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0A0D15] shadow-2xl"
+            aria-label={isVi ? "Trò chơi nổi bật" : isZh ? "精选游戏" : "Featured games"}
+            className="relative overflow-hidden rounded-3xl border border-[var(--gv-border)] bg-[var(--gv-bg-surface)]"
           >
-            {/* Cinematic Optical Flare Wipe Sweep on Slide Change */}
-            <div
-              key={`flare-${activeHeroIndex}-${rotationKey}`}
-              className="absolute inset-0 pointer-events-none z-20 overflow-hidden"
-            >
-              <div className="absolute inset-y-0 w-64 bg-gradient-to-r from-transparent via-cyan-400/35 via-violet-500/20 to-transparent blur-2xl animate-hero-flare" />
-            </div>
-
-            {/* Bottom Edge Master Meteor / Comet Laser (Bolder, thicker beam gliding left-to-right with fading tail) */}
-            <div className="absolute bottom-0 left-0 right-0 h-[6px] sm:h-[7px] bg-white/[0.06] backdrop-blur-md z-30 overflow-hidden pointer-events-none">
+            {/* Clean Single-Brand Purple Progress Bar (GPU-composited) */}
+            <div className="absolute bottom-0 left-0 right-0 h-1 bg-[var(--gv-border)] z-30 overflow-hidden pointer-events-none">
               <div
                 ref={progressBarRef}
-                style={{ left: "0%", transform: "translateX(-100%)" }}
-                className="absolute top-0 bottom-0 w-48 sm:w-72 md:w-96 rounded-full rainbow-glow-bar rainbow-glow-aura comet-fading-tail will-change-[left]"
-              >
-                {/* Luminous laser spark head leading the beam */}
-                <div className="absolute right-0 top-1/2 -translate-y-1/2 size-3 sm:size-3.5 bg-white rounded-full blur-[0.5px] shadow-[0_0_14px_#fff,0_0_24px_#00f2fe]" />
-              </div>
+                style={{ transform: "scaleX(0)", transformOrigin: "left center" }}
+                className="h-full w-full bg-[var(--gv-violet)] will-change-transform"
+              />
             </div>
 
-            {/* Hardware-Accelerated Sliding Carousel Artwork Stage */}
+            {/* Artwork Stage (Left 8 cols focus) */}
             <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
               {heroGames.map((game, idx) => {
-                const isCurrent = idx === activeHeroIndex;
                 if (!game.primaryImageUrl) return null;
 
-                // Calculate relative wrapped offset for flawless directional sliding
                 let offset = (idx - activeHeroIndex + heroGames.length) % heroGames.length;
                 if (offset > heroGames.length / 2) offset -= heroGames.length;
 
@@ -174,8 +234,6 @@ export default function HomePage() {
                   slideClass = "translate-x-0 opacity-100 scale-100 z-10";
                 } else if (offset === -1 || offset < 0) {
                   slideClass = "-translate-x-full opacity-0 pointer-events-none scale-95";
-                } else {
-                  slideClass = "translate-x-full opacity-0 pointer-events-none scale-105";
                 }
 
                 return (
@@ -187,126 +245,140 @@ export default function HomePage() {
                       src={resolveImageUrl(game.primaryImageUrl)}
                       referrerPolicy="no-referrer"
                       alt={game.title}
-                      className="size-full object-cover object-center"
+                      className="size-full object-cover object-[50%_20%]"
                       onError={(e) => {
                         (e.currentTarget as HTMLElement).style.display = "none";
                       }}
                     />
-                    {/* Directional contrast mask: dark on left for text legibility, clear on center & right */}
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#070A10]/95 via-[#070A10]/80 via-40% to-transparent w-full lg:w-3/5" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#070A10]/95 via-[#070A10]/30 to-transparent h-40 bottom-0 top-auto" />
-                    <div className="absolute inset-0 bg-gradient-to-b from-[#070A10]/60 via-transparent to-transparent h-24 top-0" />
+                    {/* Contrast masks for full-bleed legibility */}
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#070A10]/95 via-[#070A10]/70 via-50% to-[#070A10]/45" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#070A10]/95 via-[#070A10]/35 to-transparent h-48 bottom-0 top-auto" />
                   </div>
                 );
               })}
             </div>
 
             {/* Main Stage Grid: Hero Spotlight + Live Queue */}
-            <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 min-h-[520px] lg:min-h-[580px]">
+            <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 min-h-[480px] lg:min-h-[540px]">
 
-              {/* Left 8 Columns: Hero Feature Details with Fluid Entrance */}
+              {/* Left 8 Columns: Hero Feature Details */}
               <div
                 key={`${currentHero.id}-${rotationKey}`}
-                className="lg:col-span-8 p-6 sm:p-10 md:p-14 flex flex-col justify-end space-y-5 relative z-10"
+                className="lg:col-span-8 p-6 sm:p-10 md:p-12 flex flex-col justify-end space-y-4 relative z-10"
               >
 
-                {/* Cinema Editorial Stamp: Pure Typographic Craft (Zero icons, zero pulsing dots, zero generic pill badges) */}
-                <div className="flex flex-wrap items-center gap-3 text-xs tracking-[0.2em] uppercase font-bold text-zinc-400 animate-in fade-in slide-in-from-bottom-2 duration-500">
-                  <span className="text-cyan-400 font-black tracking-[0.25em]">
-                    {isVi ? "TÂM ĐIỂM TUẦN" : isZh ? "本周首发" : "FEATURED PREMIERE"}
-                  </span>
-                  <span className="text-zinc-600 select-none">/</span>
-                  <span className="text-zinc-200">
-                    {currentHero.categoryName || (isVi ? "Game Hành Động" : "Action")}
+                {/* Two concise pill badges */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-white/[0.1] border border-white/[0.14] px-2.5 py-1 text-xs font-medium text-zinc-100">
+                    {currentHero.categoryName?.split(",")[0]?.trim() || (isVi ? "Đề cử" : "Featured")}
                   </span>
                   {currentHero.hasDemo && (
-                    <>
-                      <span className="text-zinc-600 select-none">/</span>
-                      <span className="text-emerald-400 font-semibold tracking-wider">
-                        {isVi ? "Bản Chơi Thử Trực Tiếp" : isZh ? "免安装试玩" : "Instant WebGL Demo"}
-                      </span>
-                    </>
+                    <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                      {isVi ? "Chơi thử WebGL" : isZh ? "WebGL 试玩" : "WebGL demo"}
+                    </span>
                   )}
                 </div>
 
                 {/* Title */}
-                <h1 className="text-4xl sm:text-6xl lg:text-7xl font-normal text-white uppercase tracking-wider leading-[1.05] drop-shadow-[0_12px_28px_rgba(0,0,0,0.9)] animate-in fade-in slide-in-from-left-4 duration-600 font-gaming">
+                <h1 className="text-4xl sm:text-5xl lg:text-6xl font-normal text-white uppercase tracking-wider leading-[1.05] drop-shadow-[0_12px_28px_rgba(0,0,0,0.9)] font-gaming">
                   {currentHero.title}
                 </h1>
 
-                {/* Pitch */}
-                <p className="text-xs sm:text-sm md:text-base text-zinc-300 font-normal leading-relaxed line-clamp-2 max-w-xl animate-in fade-in slide-in-from-left-4 duration-700 delay-100">
-                  {currentHero.shortDescription ||
-                    (isVi
-                      ? "Trải nghiệm tựa game bản quyền đỉnh cao với đồ họa vượt trội và cơ chế gameplay độc bản trên GameVault."
-                      : isZh
-                        ? "在 GameVault 畅享顶尖正版数字力作，感受震撼画面与沉浸式玩法体验。"
-                        : "Experience premier authentic digital gaming with captivating gameplay and state-of-the-art visuals.")}
-                </p>
+                {/* Factual Pitch (no generic AI ad copy) */}
+                {(() => {
+                  const heroDesc = buildFactualSummary(
+                    currentHero,
+                    isVi,
+                    isZh,
+                    isVi ? "Hỗ trợ chơi thử trực tiếp trên trình duyệt" : "Instant browser demo"
+                  );
+                  return heroDesc ? (
+                    <p className="text-sm md:text-base text-zinc-200 font-normal leading-relaxed line-clamp-2 max-w-xl">
+                      {heroDesc}
+                    </p>
+                  ) : null;
+                })()}
 
-                {/* Price & Primary CTA Cluster */}
-                <div className="pt-2 flex flex-wrap items-center gap-4 animate-in fade-in slide-in-from-bottom-3 duration-700 delay-150">
-                  {/* Fixed-width price slot so buttons to the right never shift when text length varies */}
-                  <div className="w-36 sm:w-44 shrink-0 flex items-center">
+                {/* Price & Unified CTA Cluster */}
+                <div className="pt-2 flex flex-wrap items-center gap-4">
+                  <div className="min-w-[140px] shrink-0 flex items-center">
                     {typeof currentHero.discountPrice === "number" && currentHero.discountPrice < currentHero.price ? (
-                      <div className="flex items-baseline gap-2">
-                        <span className="text-2xl sm:text-3xl font-black text-emerald-400">
+                      <div className="flex items-baseline gap-2.5 tabular-nums">
+                        <span className="text-2xl sm:text-3xl font-bold text-[var(--gv-emerald)]">
                           {formatPrice(currentHero.discountPrice, currentHero.currency)}
                         </span>
-                        <span className="text-xs text-zinc-400 line-through">
+                        <span className="text-[13px] text-zinc-300 line-through">
                           {formatPrice(currentHero.price, currentHero.currency)}
                         </span>
                       </div>
                     ) : currentHero.price === 0 ? (
-                      <span className="text-2xl sm:text-3xl font-black text-emerald-400">
-                        {isVi ? "Miễn Phí" : isZh ? "免费" : "Free"}
+                      <span className="text-2xl sm:text-3xl font-bold text-[var(--gv-emerald)] tabular-nums">
+                        {isVi ? "Miễn phí" : isZh ? "免费" : "Free"}
                       </span>
                     ) : (
-                      <span className="text-2xl sm:text-3xl font-black text-white">
+                      <span className="text-2xl sm:text-3xl font-bold text-white tabular-nums">
                         {formatPrice(currentHero.price, currentHero.currency)}
                       </span>
                     )}
                   </div>
 
-                  {/* Fixed-position Action Button Cluster */}
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     {currentHero.hasDemo ? (
-                      <Link href={`/${locale}/game/${currentHero.slug}`}>
-                        <button className="h-11 px-6 min-w-[185px] justify-center rounded-full bg-white text-black font-bold text-xs hover:bg-zinc-200 transition active:scale-[0.98] shadow-xl flex items-center gap-2 cursor-pointer shrink-0">
-                          <Play className="size-3.5 fill-black" />
-                          <span>{isVi ? "Chơi Thử WebGL Ngay" : isZh ? "即刻试玩 WebGL" : "Play WebGL Demo"}</span>
-                        </button>
+                      <Link
+                        href={`/${locale}/game/${currentHero.slug}?autoplay=demo`}
+                        className="inline-flex h-11 px-6 items-center justify-center gap-2 rounded-lg bg-[#6D4AE0] text-white font-semibold text-[13px] hover:bg-[#7D5CEB] transition active:scale-[0.98]"
+                      >
+                        <Play className="size-3.5 fill-current" />
+                        <span>{isVi ? "Chơi thử WebGL" : isZh ? "立即试玩 WebGL" : "Play WebGL demo"}</span>
                       </Link>
                     ) : (
-                      <Link href={`/${locale}/game/${currentHero.slug}`}>
-                        <button className="h-11 px-6 min-w-[185px] justify-center rounded-full bg-white text-black font-bold text-xs hover:bg-zinc-200 transition active:scale-[0.98] shadow-xl flex items-center gap-2 cursor-pointer shrink-0">
-                          <span>{isVi ? "Khám Phá & Mua" : isZh ? "探索并购买" : "Explore Game"}</span>
-                        </button>
+                      <Link
+                        href={`/${locale}/game/${currentHero.slug}`}
+                        className="inline-flex h-11 px-6 items-center justify-center gap-2 rounded-lg bg-[#6D4AE0] text-white font-semibold text-[13px] hover:bg-[#7D5CEB] transition active:scale-[0.98]"
+                      >
+                        <span>{isVi ? "Khám phá game" : isZh ? "探索游戏" : "Explore game"}</span>
+                        <ArrowRight className="size-3.5" />
                       </Link>
                     )}
 
-                    <Link href={`/${locale}/game/${currentHero.slug}`}>
-                      <button className="h-11 px-5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-white font-medium text-xs transition active:scale-[0.98] flex items-center gap-1.5 cursor-pointer shrink-0">
-                        <span>{isVi ? "Chi Tiết" : isZh ? "详情" : "Details"}</span>
-                        <ArrowRight className="size-3.5" />
-                      </button>
+                    <Link
+                      href={`/${locale}/game/${currentHero.slug}`}
+                      className="inline-flex h-11 px-5 items-center justify-center gap-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.12] text-white font-medium text-[13px] transition active:scale-[0.98]"
+                    >
+                      <span>{isVi ? "Xem chi tiết" : isZh ? "查看详情" : "View details"}</span>
+                      <ArrowRight className="size-3.5" />
                     </Link>
 
-                    {/* Prev / Next tactile arrow navigation */}
-                    <div className="hidden sm:flex items-center gap-1.5 ml-1 shrink-0">
+                    <div className="flex items-center gap-1.5 ml-1 shrink-0">
                       <button
                         type="button"
                         onClick={prevHero}
-                        className="size-9 rounded-full bg-white/[0.06] hover:bg-white/[0.18] border border-white/10 text-white flex items-center justify-center transition active:scale-95 cursor-pointer backdrop-blur-md"
+                        aria-label={isVi ? "Game trước" : isZh ? "上一个游戏" : "Previous game"}
                         title={isVi ? "Game trước" : "Previous"}
+                        className="size-9 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/10 text-white flex items-center justify-center transition active:scale-95 cursor-pointer"
                       >
                         <ChevronLeft className="size-4" />
                       </button>
                       <button
                         type="button"
+                        onClick={() => setIsUserPaused((p) => !p)}
+                        aria-label={
+                          isUserPaused
+                            ? (isVi ? "Tiếp tục tự động chuyển" : isZh ? "恢复轮播" : "Resume slideshow")
+                            : (isVi ? "Tạm dừng tự động chuyển" : isZh ? "暂停轮播" : "Pause slideshow")
+                        }
+                        aria-pressed={isUserPaused}
+                        title={isUserPaused ? (isVi ? "Tiếp tục" : "Resume") : (isVi ? "Tạm dừng" : "Pause")}
+                        className="size-9 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/10 text-white flex items-center justify-center transition active:scale-95 cursor-pointer"
+                      >
+                        {isUserPaused ? <Play className="size-3.5 fill-current" /> : <Pause className="size-3.5" />}
+                      </button>
+                      <button
+                        type="button"
                         onClick={nextHero}
-                        className="size-9 rounded-full bg-white/[0.06] hover:bg-white/[0.18] border border-white/10 text-white flex items-center justify-center transition active:scale-95 cursor-pointer backdrop-blur-md"
+                        aria-label={isVi ? "Game tiếp theo" : isZh ? "下一个游戏" : "Next game"}
                         title={isVi ? "Game tiếp theo" : "Next"}
+                        className="size-9 rounded-lg bg-white/[0.08] hover:bg-white/[0.18] border border-white/10 text-white flex items-center justify-center transition active:scale-95 cursor-pointer"
                       >
                         <ChevronRight className="size-4" />
                       </button>
@@ -316,18 +388,18 @@ export default function HomePage() {
 
               </div>
 
-              {/* Right 4 Columns: Live Interactive Queue Rail */}
+              {/* Right 4 Columns: Translucent Queue Rail centered vertically */}
               <div
-                className="lg:col-span-4 p-6 lg:p-8 flex flex-col justify-end border-t lg:border-t-0 lg:border-l border-white/[0.06] bg-[#070A11]/60 backdrop-blur-md relative z-10"
-                onMouseEnter={() => setIsPaused(true)}
-                onMouseLeave={() => setIsPaused(false)}
+                className="lg:col-span-4 p-6 lg:p-7 flex flex-col justify-center border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0C0B12]/75 backdrop-blur-md relative z-10"
+                onMouseEnter={() => setIsHoverPaused(true)}
+                onMouseLeave={() => setIsHoverPaused(false)}
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                      {isVi ? "Danh Sách Nổi Bật Tiếp Theo" : isZh ? "轮播队列" : "Featured Queue"}
+                    <span className="text-[13px] font-semibold text-[var(--gv-text-secondary)]">
+                      {isVi ? "Danh sách nổi bật" : isZh ? "轮播队列" : "Featured queue"}
                     </span>
-                    <span className="text-[10px] font-mono text-zinc-500">
+                    <span className="text-[13px] tabular-nums text-[var(--gv-text-secondary)]">
                       {activeHeroIndex + 1} / {heroGames.length}
                     </span>
                   </div>
@@ -335,37 +407,29 @@ export default function HomePage() {
                   <div className="space-y-2">
                     {heroGames.map((g, idx) => {
                       const isCurrent = idx === activeHeroIndex;
+                      const qGenre = g.categoryName?.split(",")[0]?.trim();
                       return (
                         <button
                           key={g.id}
                           type="button"
                           onClick={() => selectHero(idx)}
-                          className={`group relative w-full p-2.5 rounded-2xl border text-left transition-all duration-300 flex items-center gap-3 cursor-pointer select-none ${isCurrent
-                              ? "bg-gradient-to-r from-cyan-500/15 via-white/[0.08] to-violet-500/10 border-cyan-400/50 shadow-[0_0_28px_rgba(0,242,254,0.2)] scale-[1.03] translate-x-1.5"
-                              : "bg-white/[0.02] border-white/[0.04] hover:bg-white/[0.06] hover:border-white/[0.12] hover:translate-x-1"
+                          aria-current={isCurrent ? "true" : undefined}
+                          className={`group relative w-full p-2.5 rounded-xl border text-left transition-colors duration-200 flex items-center gap-3 cursor-pointer select-none ${isCurrent
+                              ? "bg-[var(--gv-violet)]/15 border-[var(--gv-violet)]/40"
+                              : "bg-[var(--gv-bg-deep)]/70 border-[var(--gv-border)] hover:bg-[var(--gv-violet)]/10 hover:border-[var(--gv-violet)]/25"
                             }`}
                         >
-                          {/* Active Neon Accent Left Indicator */}
-                          {isCurrent && (
-                            <>
-                              <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full rainbow-glow-bar rainbow-glow-aura shadow-[0_0_12px_rgba(0,242,254,0.7)]" />
-                              <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full rainbow-glow-bar opacity-80" />
-                            </>
-                          )}
-
-                          <span className={`text-[10px] font-mono font-bold shrink-0 transition-colors ${isCurrent ? "text-cyan-400" : "text-zinc-600 group-hover:text-zinc-400"
-                            }`}>
+                          <span className={`text-[13px] font-semibold shrink-0 tabular-nums ${isCurrent ? "text-[var(--gv-violet-bright)]" : "text-[var(--gv-text-secondary)] group-hover:text-[var(--gv-text)]"}`}>
                             0{idx + 1}
                           </span>
 
-                          <div className={`size-11 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border relative transition-all duration-300 ${isCurrent ? "border-cyan-400/80 ring-2 ring-cyan-400/50 shadow-md shadow-cyan-400/20" : "border-white/10"
-                            }`}>
+                          <div className="w-16 aspect-video rounded-md overflow-hidden bg-[var(--gv-bg-deep)] shrink-0 border border-[var(--gv-border)]">
                             {g.primaryImageUrl ? (
                               <img
                                 src={resolveImageUrl(g.primaryImageUrl)}
                                 referrerPolicy="no-referrer"
                                 alt={g.title}
-                                className="size-full object-cover group-hover:scale-110 transition-transform duration-500"
+                                className="size-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
                                 onError={(e) => {
                                   (e.currentTarget as HTMLElement).style.display = "none";
                                 }}
@@ -374,18 +438,19 @@ export default function HomePage() {
                           </div>
 
                           <div className="flex-1 min-w-0">
-                            <h4 className={`text-xs font-semibold truncate transition-colors ${isCurrent ? "text-cyan-300 font-bold" : "text-white group-hover:text-cyan-300"
-                              }`}>
+                            <p className={`text-[13px] font-semibold truncate transition-colors ${isCurrent ? "text-[var(--gv-violet-bright)]" : "text-[var(--gv-text)] group-hover:text-white"}`}>
                               {g.title}
-                            </h4>
-                            <span className="text-[10px] text-zinc-400 block truncate mt-0.5">
-                              {g.categoryName || "Game PC"}
-                            </span>
+                            </p>
+                            {qGenre && (
+                              <span className="text-[13px] text-[var(--gv-text-secondary)] block truncate mt-0.5">
+                                {qGenre}
+                              </span>
+                            )}
                           </div>
 
-                          <span className="text-xs font-bold text-zinc-300 shrink-0">
+                          <span className="text-[13px] tabular-nums font-bold text-[var(--gv-text)] shrink-0">
                             {g.price === 0
-                              ? (isVi ? "Miễn Phí" : "Free")
+                              ? (isVi ? "Miễn phí" : "Free")
                               : formatPrice(g.discountPrice ?? g.price, g.currency)}
                           </span>
                         </button>
@@ -398,33 +463,44 @@ export default function HomePage() {
             </div>
           </section>
         </div>
+      ) : (isFeaturedLoading || isNewReleasesLoading) ? (
+        <div
+          aria-busy="true"
+          aria-label={isVi ? "Đang tải trò chơi nổi bật" : "Loading featured games"}
+          className="rounded-3xl border border-[var(--gv-border)] bg-[var(--gv-bg-surface)] min-h-[480px] lg:min-h-[540px] animate-pulse"
+        />
       ) : null}
 
       {/* =========================================================================
-          2. BENTO STOREFRONT ARCHITECTURE: FLAGSHIP SPOTLIGHT + TOP 5 LEADERBOARD
+          2. BENTO STOREFRONT ARCHITECTURE: TOP DEALS + TOP 5 LEADERBOARD
       ========================================================================= */}
       <section className="space-y-6">
-        <div className="flex items-end justify-between border-b border-white/[0.06] pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--gv-border)] pb-4">
           <div>
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-400">
-              {isVi ? "Bảng Vinh Danh & Đề Cử" : isZh ? "排行榜与精选" : "Top Charts & Picks"}
-            </span>
-            <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight mt-1">
-              {isVi ? "Tâm Điểm Cửa Hàng" : isZh ? "热销风向标" : "Storefront Showcase"}
+            <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight">
+              {showDealsPanel
+                ? (isVi ? "Ưu đãi nổi bật" : isZh ? "精选特惠" : "Featured deals")
+                : (isVi ? "Bảng xếp hạng đánh giá" : isZh ? "好评风云榜" : "Top rated games")}
             </h2>
-            <p className="text-xs text-zinc-400 mt-1">
-              {isVi
-                ? "Những trò chơi được cộng đồng game thủ săn đón và tải nhiều nhất"
-                : isZh
-                  ? "玩家社区最受追捧、下载量最高的热门力作"
-                  : "Top recommended titles trending across the GameVault community"}
+            <p className="text-sm text-[var(--gv-text-secondary)] mt-1">
+              {showDealsPanel
+                ? (isVi
+                    ? "Các tựa game giảm giá và xếp hạng đánh giá từ người chơi."
+                    : isZh
+                      ? "折扣游戏与玩家评分排行榜。"
+                      : "Discounted titles alongside player-rated rankings.")
+                : (isVi
+                    ? "Xếp hạng dựa trên điểm đánh giá từ người chơi."
+                    : isZh
+                      ? "基于玩家评分的排行榜。"
+                      : "Ranked by weighted player reviews.")}
             </p>
           </div>
           <Link
             href={`/${locale}/games`}
-            className="group text-xs font-medium text-zinc-400 hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-white/[0.06]"
+            className="group text-[13px] font-medium text-[var(--gv-violet-bright)] hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-[var(--gv-violet)]/15"
           >
-            <span>{isVi ? "Xem toàn bộ kho game" : isZh ? "查看全部" : "Explore Catalog"}</span>
+            <span>{isVi ? "Xem toàn bộ kho game" : isZh ? "查看全部" : "Explore catalog"}</span>
             <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
           </Link>
         </div>
@@ -432,109 +508,170 @@ export default function HomePage() {
         {/* Bento Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
 
-          {/* Bento Flagship Spotlight Card (8 Cols) */}
-          {heroGames[0] && (
-            <div className="lg:col-span-8 rounded-3xl border border-white/[0.08] bg-[#0A0E18] p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden group">
-              <div className="absolute -top-24 -right-24 w-96 h-96 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
-
-              <div className="relative z-10 space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-violet-600/20 text-violet-300 border border-violet-500/30">
-                    {isVi ? "Siêu Phẩm Tuần Này" : "Weekly Flagship"}
-                  </span>
-                  {heroGames[0].hasDemo && (
-                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                      WebGL Demo
-                    </span>
-                  )}
-                </div>
-
-                <div className="aspect-[16/9] w-full rounded-2xl overflow-hidden bg-black/60 border border-white/10 relative shadow-2xl">
-                  {heroGames[0].primaryImageUrl && (
-                    <img
-                      src={resolveImageUrl(heroGames[0].primaryImageUrl)}
-                      referrerPolicy="no-referrer"
-                      alt={heroGames[0].title}
-                      className="size-full object-cover group-hover:scale-102 transition-transform duration-700"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLElement).style.display = "none";
-                      }}
-                    />
-                  )}
-                </div>
-
-                <div className="space-y-2 pt-2">
-                  <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    {heroGames[0].title}
+          {/* Compact Top Deals Bento Panel (8 Cols, shown only when >= 2 discounted games) */}
+          {showDealsPanel && (
+            <div className="lg:col-span-8 rounded-2xl border border-[var(--gv-border)] bg-[var(--gv-bg-surface)] p-5 flex flex-col">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--gv-border)] pb-3.5 mb-4">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Tag className="size-4 text-[var(--gv-rose)] shrink-0" />
+                  <h3 className="text-sm font-bold text-[var(--gv-text)] tracking-tight truncate">
+                    {isVi ? "Giảm giá nhiều nhất" : isZh ? "超值特惠" : "Biggest discounts"}
                   </h3>
-                  <p className="text-xs sm:text-sm text-zinc-400 line-clamp-2 leading-relaxed">
-                    {heroGames[0].shortDescription || (isVi ? "Khám phá tựa game đỉnh cao với công nghệ đồ họa mới nhất." : isZh ? "探索拥有顶尖图形技术的绝佳游戏。" : "Explore the top-tier game with cutting-edge graphics technology.")}
-                  </p>
                 </div>
-              </div>
-
-              <div className="relative z-10 pt-6 mt-4 border-t border-white/[0.06] flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] text-zinc-500 uppercase tracking-wider block">
-                    {isVi ? "Giá bán" : isZh ? "售价" : "Price"}
-                  </span>
-                  <span className="text-lg font-bold text-white">
-                    {heroGames[0].price === 0
-                      ? (isVi ? "Miễn Phí" : isZh ? "免费" : "Free")
-                      : formatPrice(heroGames[0].discountPrice ?? heroGames[0].price, heroGames[0].currency)}
-                  </span>
-                </div>
-                <Link href={`/${locale}/game/${heroGames[0].slug}`}>
-                  <button className="h-10 px-5 rounded-full bg-white text-black font-semibold text-xs hover:bg-zinc-200 transition active:scale-[0.98] cursor-pointer">
-                    {isVi ? "Xem Chi Tiết →" : isZh ? "查看详情 →" : "View Details →"}
-                  </button>
+                <Link
+                  href={`/${locale}/games?discounted=true`}
+                  className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--gv-violet-bright)] hover:text-white shrink-0 transition-colors"
+                >
+                  <span>{isVi ? "Xem tất cả" : isZh ? "查看全部" : "View all"}</span>
+                  <ChevronRight className="size-3.5" />
                 </Link>
               </div>
-            </div>
-          )}
 
-          {/* Bento Top 5 Leaderboard Column (4 Cols) */}
-          <div className="lg:col-span-4 rounded-3xl border border-white/[0.08] bg-[#0A0E18] p-6 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between border-b border-white/[0.06] pb-3 mb-4">
-                <div className="flex items-center gap-2">
-                  <Trophy className="size-4 text-amber-400" />
-                  <h3 className="text-sm font-bold text-white tracking-tight">
-                    {isVi ? "Bảng Xếp Hạng Đánh Giá" : isZh ? "好评风云榜" : "Top Rated Games"}
-                  </h3>
-                </div>
-                <span className="text-[10px] text-zinc-500 font-mono">TOP 5</span>
-              </div>
-
-              <div className="space-y-2.5">
-                {leaderboardGames.map((game, index) => {
-                  const rankColors = [
-                    "bg-amber-400 text-black", // #1 Gold
-                    "bg-zinc-300 text-black",  // #2 Silver
-                    "bg-amber-700 text-white", // #3 Bronze
-                    "bg-white/10 text-zinc-400", // #4
-                    "bg-white/10 text-zinc-400", // #5
-                  ];
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {topDeals.map((game) => {
+                  const discountPct = Math.round((1 - game.discountPrice! / game.price) * 100);
+                  const primaryGenre = game.categoryName?.split(",")[0]?.trim();
 
                   return (
                     <Link
                       key={game.id}
                       href={`/${locale}/game/${game.slug}`}
-                      className="group flex items-center gap-3 p-2 rounded-2xl hover:bg-white/[0.06] transition"
+                      className="group flex items-center gap-3.5 p-2.5 rounded-xl border border-[var(--gv-border)] bg-[var(--gv-bg-deep)]/60 hover:bg-[var(--gv-bg-elevated)] hover:border-[var(--gv-border-hover)] transition-all"
                     >
-                      {/* Rank Badge */}
-                      <span className={`size-6 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${rankColors[index] || "bg-white/10 text-zinc-400"}`}>
-                        {index + 1}
-                      </span>
-
-                      {/* Thumbnail */}
-                      <div className="size-10 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
+                      <div className="relative w-28 sm:w-32 aspect-video rounded-lg overflow-hidden bg-[var(--gv-bg-deep)] shrink-0 border border-[var(--gv-border)]">
                         {game.primaryImageUrl && (
                           <img
                             src={resolveImageUrl(game.primaryImageUrl)}
                             referrerPolicy="no-referrer"
                             alt={game.title}
-                            className="size-full object-cover group-hover:scale-105 transition-transform"
+                            className="size-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = "none";
+                            }}
+                          />
+                        )}
+                        <span className="absolute top-1.5 right-1.5 rounded bg-rose-600 px-1.5 py-0.5 text-xs font-bold text-white shadow-sm tabular-nums">
+                          -{discountPct}%
+                        </span>
+                      </div>
+
+                      <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+                        <div>
+                          <p className="text-sm font-semibold text-[var(--gv-text)] truncate group-hover:text-white transition-colors">
+                            {game.title}
+                          </p>
+                          {(primaryGenre || game.hasDemo) && (
+                            <div className="flex items-center gap-2 mt-0.5 text-[13px] text-[var(--gv-text-secondary)]">
+                              {primaryGenre && <span className="truncate">{primaryGenre}</span>}
+                              {game.hasDemo && (
+                                <span className="text-[var(--gv-emerald)] font-medium shrink-0">
+                                  {primaryGenre ? "· WebGL" : "WebGL"}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-baseline gap-2 tabular-nums">
+                          <span className="text-sm font-bold text-[var(--gv-emerald)]">
+                            {formatPrice(game.discountPrice!, game.currency)}
+                          </span>
+                          <span className="text-[13px] text-[var(--gv-text-secondary)] line-through">
+                            {formatPrice(game.price, game.currency)}
+                          </span>
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Bento Top Rated Leaderboard Column */}
+          <div className={`${showDealsPanel ? "lg:col-span-4" : "lg:col-span-12"} rounded-2xl border border-[var(--gv-border)] bg-[var(--gv-bg-surface)] p-5 flex flex-col`}>
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--gv-border)] pb-3.5 mb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Trophy className="size-4 text-[var(--gv-amber)] shrink-0" />
+                <h3 className="text-sm font-bold text-[var(--gv-text)] tracking-tight truncate">
+                  {isVi ? "Bảng xếp hạng đánh giá" : isZh ? "好评风云榜" : "Top rated games"}
+                </h3>
+                <div className="group/info relative inline-flex items-center">
+                  <button
+                    type="button"
+                    aria-label={isVi ? "Cách tính xếp hạng" : "Ranking methodology"}
+                    aria-describedby="leaderboard-methodology"
+                    className="inline-flex items-center text-[var(--gv-text-secondary)] hover:text-[var(--gv-text)] cursor-help rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gv-violet)]"
+                  >
+                    <Info className="size-3.5" />
+                  </button>
+                  <span
+                    id="leaderboard-methodology"
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover/info:opacity-100 group-focus-within/info:opacity-100 transition-opacity absolute left-1/2 -translate-x-1/2 top-6 z-30 w-64 rounded-lg border border-[var(--gv-border)] bg-[var(--gv-bg-surface)] p-2.5 text-xs font-normal text-[var(--gv-text)] shadow-xl leading-relaxed"
+                  >
+                    {isVi
+                      ? "Chỉ xếp hạng game đã có đánh giá. Điểm được tính có trọng số (ưu tiên từ 3 đánh giá); khi hòa điểm sẽ xét số lượt đánh giá và lượt tải."
+                      : isZh
+                        ? "仅展示已评分游戏。按加权评分排序（优先 3 条以上评价）；同分时按评价数与下载量排序。"
+                        : "Only reviewed games are ranked using a weighted score (3+ reviews favored); ties broken by review count and downloads."}
+                  </span>
+                </div>
+              </div>
+              <Link
+                href={`/${locale}/games?sort=rating`}
+                className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--gv-violet-bright)] hover:text-white shrink-0 transition-colors"
+              >
+                <span>{isVi ? "Xem đầy đủ" : isZh ? "查看全部" : "View all"}</span>
+                <ChevronRight className="size-3.5" />
+              </Link>
+            </div>
+
+            {leaderboardGames.length === 0 ? (
+              <div className="py-8 text-center space-y-1.5">
+                <p className="text-[13px] font-medium text-[var(--gv-text)]">
+                  {isVi ? "Chưa đủ dữ liệu xếp hạng" : isZh ? "暂无足够评分数据" : "Not enough rating data"}
+                </p>
+                <p className="text-[13px] text-[var(--gv-text-secondary)]">
+                  {isVi
+                    ? "Bảng xếp hạng sẽ hiển thị khi có trò chơi được người chơi đánh giá."
+                    : isZh
+                      ? "玩家评分后将显示排行榜。"
+                      : "Rankings will appear once players submit reviews."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {leaderboardGames.map((game, index) => {
+                  const rankColors = [
+                    "bg-amber-400 text-black", // #1 Gold
+                    "bg-zinc-300 text-black",  // #2 Silver
+                    "bg-amber-700 text-white", // #3 Bronze
+                    "bg-white/10 text-zinc-300", // #4
+                    "bg-white/10 text-zinc-300", // #5
+                  ];
+                  const primaryGenre = game.categoryName?.split(",")[0]?.trim();
+                  const reviews = game.reviewCount ?? 0;
+
+                  return (
+                    <Link
+                      key={game.id}
+                      href={`/${locale}/game/${game.slug}`}
+                      className="group flex items-center gap-3 p-2 -mx-2 min-h-[60px] rounded-xl border border-transparent hover:border-white/[0.08] hover:bg-white/[0.06] transition cursor-pointer"
+                    >
+                      {/* Rank Badge */}
+                      <span className={`size-6 rounded-lg font-black text-xs flex items-center justify-center shrink-0 ${rankColors[index] || "bg-white/10 text-zinc-300"}`}>
+                        {index + 1}
+                      </span>
+
+                      {/* 16:9 Thumbnail preserving cover art framing */}
+                      <div className="w-16 aspect-video rounded-md overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
+                        {game.primaryImageUrl && (
+                          <img
+                            src={resolveImageUrl(game.primaryImageUrl)}
+                            referrerPolicy="no-referrer"
+                            alt={game.title}
+                            className="size-full object-cover object-center group-hover:scale-105 transition-transform"
                             onError={(e) => {
                               (e.currentTarget as HTMLElement).style.display = "none";
                             }}
@@ -542,52 +679,44 @@ export default function HomePage() {
                         )}
                       </div>
 
-                      {/* Details */}
+                      {/* Details: Title + Primary Genre (equal row height) */}
                       <div className="flex-1 min-w-0">
-                        <h4 className="text-xs font-semibold text-white truncate group-hover:text-zinc-200">
+                        <p className="text-[13px] font-semibold text-[var(--gv-text)] truncate group-hover:text-white transition-colors">
                           {game.title}
-                        </h4>
-                        <span className="text-[10px] text-zinc-500 block truncate">
-                          {game.categoryName || "Game PC"}
+                        </p>
+                        {primaryGenre && (
+                          <span className="text-[13px] text-[var(--gv-text-secondary)] block truncate">
+                            {primaryGenre}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Rating & Review Count */}
+                      <div className="text-right shrink-0 space-y-0.5">
+                        <div className="inline-flex items-center justify-end gap-1 text-[13px] font-bold text-[var(--gv-amber)] tabular-nums">
+                          <Star className="size-3.5 fill-amber-400" />
+                          <span>{game.avgRating.toFixed(1)}</span>
+                        </div>
+                        <span className="text-[13px] text-[var(--gv-text-secondary)] block tabular-nums">
+                          {isVi
+                            ? `${reviews} đánh giá`
+                            : isZh
+                              ? `${reviews} 条评价`
+                              : `${reviews} ${reviews === 1 ? "review" : "reviews"}`}
+                          {reviews < 3 && (
+                            <span className="text-[var(--gv-text-secondary)]">
+                              {isVi ? " · Chưa đủ đánh giá" : isZh ? " · 评价不足" : " · Under 3 reviews"}
+                            </span>
+                          )}
                         </span>
                       </div>
 
-                      {/* Rating & Price */}
-                      <div className="text-right shrink-0">
-                        {game.avgRating > 0 ? (
-                          <div className="inline-flex items-center justify-end gap-1 text-xs font-bold text-amber-400">
-                            <Star className="size-3 fill-amber-400" />
-                            <span>{game.avgRating.toFixed(1)}</span>
-                            {typeof game.reviewCount === "number" && game.reviewCount > 0 && (
-                              <span className="text-[10px] font-normal text-zinc-400">
-                                ({game.reviewCount})
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[10px] font-medium text-zinc-500 block">
-                            {isVi ? "Chưa đánh giá" : isZh ? "暂无评分" : "Unrated"}
-                          </span>
-                        )}
-                        <span className="text-[11px] font-medium text-zinc-400 block mt-0.5">
-                          {game.price === 0
-                            ? (isVi ? "Miễn Phí" : isZh ? "免费" : "Free")
-                            : formatPrice(game.discountPrice ?? game.price, game.currency)}
-                        </span>
-                      </div>
+                      <ChevronRight className="size-3.5 text-[var(--gv-text-secondary)] group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
                     </Link>
                   );
                 })}
               </div>
-            </div>
-
-            <div className="pt-4 mt-4 border-t border-white/[0.06]">
-              <Link href={`/${locale}/games?sort=rating`} className="block">
-                <button className="w-full py-2.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-white bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] transition text-center cursor-pointer">
-                  {isVi ? "Xem bảng xếp hạng đầy đủ →" : "View Full Leaderboard →"}
-                </button>
-              </Link>
-            </div>
+            )}
           </div>
 
         </div>
@@ -596,145 +725,102 @@ export default function HomePage() {
       {/* =========================================================================
           3. INSTANT WEBGL DEMO ARENA (CHƠI THỬ TRỰC TIẾP TRÊN TRÌNH DUYỆT)
       ========================================================================= */}
-      <section className="relative overflow-hidden rounded-3xl border border-emerald-500/20 bg-gradient-to-br from-[#081515] via-[#070A10] to-[#0A0D18] p-6 sm:p-10 shadow-2xl">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 border-b border-white/[0.06] pb-6 mb-8">
-          <div className="space-y-1.5 max-w-xl">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-              {isVi ? "Đấu Trường WebGL" : isZh ? "WebGL 试玩专区" : "Instant WebGL Arena"}
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-              {isVi ? "Chơi Thử Tức Thì Không Cần Cài Đặt" : isZh ? "即刻试玩，无需下载" : "Zero-Install Instant Demos"}
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              {isVi
-                ? "Khởi chạy trải nghiệm gameplay trực tiếp trên Chrome, Edge, Safari hoặc Firefox với đồ họa 3D thời gian thực."
-                : isZh
-                  ? "直接在主流浏览器中体验即时 3D 游戏操作与核心玩法，完全免费免下载。"
-                  : "Launch full 3D interactive gameplay directly inside your web browser. Completely free, no disk installation."}
-            </p>
-          </div>
-
-          <Link href={`/${locale}/games?hasDemo=true`}>
-            <button className="h-11 px-6 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs transition active:scale-[0.98] shadow-lg shadow-emerald-500/20 cursor-pointer">
-              {isVi ? "Khám Phá Tất Cả Bản Demo →" : isZh ? "浏览全部试玩 →" : "Browse All Demos →"}
-            </button>
-          </Link>
-        </div>
-
-        {/* Demo Games Grid */}
-        {demoGamesData?.games && demoGamesData.games.length > 0 ? (
-          <GameGrid games={demoGamesData.games} />
-        ) : (
-          <div className="p-8 text-center text-zinc-500 text-xs">
-            {isVi ? "Đang đồng bộ danh sách game có WebGL Demo..." : "Syncing WebGL demos..."}
-          </div>
-        )}
-      </section>
-
-      {/* =========================================================================
-          4. SPECIAL DEALS & PROMOTIONS (ƯU ĐÃI TUẦN NÀY)
-      ========================================================================= */}
-      {discountedGamesData?.games && discountedGamesData.games.length > 0 && (
-        <section className="space-y-6">
-          <div className="flex items-end justify-between border-b border-white/[0.06] pb-4">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-400">
-                {isVi ? "Cơ Hội Tiết Kiệm" : isZh ? "本周特惠" : "Promotions"}
-              </span>
-              <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight mt-1">
-                {isVi ? "Ưu Đãi Đặc Biệt & Giảm Giá" : isZh ? "特别优惠" : "Special Offers"}
+      {(isDemoLoading || webGlGames.length > 0) && (
+        <section className="relative overflow-hidden rounded-3xl border border-emerald-500/20 bg-gradient-to-br from-[#081515] via-[var(--gv-bg-deep)] to-[var(--gv-bg-surface)] p-6 sm:p-10">
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 border-b border-[var(--gv-border)] pb-6 mb-8">
+            <div className="space-y-1.5 max-w-xl">
+              <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                {isVi ? "Chơi thử trực tiếp trên trình duyệt" : isZh ? "浏览器即时试玩" : "Playable browser demos"}
               </h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="text-[13px] sm:text-sm text-[var(--gv-text-secondary)] leading-relaxed">
                 {isVi
-                  ? "Các tựa game bản quyền đang áp dụng chính sách giảm giá tốt nhất"
+                  ? "Khởi chạy bản chơi thử 3D ngay trên trình duyệt, không cần cài đặt."
                   : isZh
-                    ? "限时特惠折扣中的正版游戏精选"
-                    : "Authentic digital game licenses on limited-time discounts"}
+                    ? "直接在浏览器中体验 3D 游戏试玩，免下载安装。"
+                    : "Launch interactive 3D gameplay directly in your browser without installing."}
               </p>
             </div>
+
             <Link
-              href={`/${locale}/games?discounted=true`}
-              className="group text-xs font-medium text-zinc-400 hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-white/[0.06]"
+              href={`/${locale}/games?hasDemo=true`}
+              className="inline-flex h-10 px-5 items-center justify-center rounded-lg border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 font-semibold text-[13px] transition active:scale-[0.98]"
             >
-              <span>{isVi ? "Xem tất cả ưu đãi" : isZh ? "查看全部特惠" : "View all deals"}</span>
-              <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
+              {isVi ? "Xem tất cả bản demo →" : isZh ? "浏览全部试玩 →" : "Browse all demos →"}
             </Link>
           </div>
 
-          <GameGrid games={discountedGamesData.games.slice(0, 4)} />
+          {isDemoLoading ? (
+            <div className="p-8 text-center text-[var(--gv-text-secondary)] text-[13px]">
+              {isVi ? "Đang tải danh sách game có WebGL Demo..." : "Loading WebGL demos..."}
+            </div>
+          ) : (
+            <GameGrid games={webGlGames} />
+          )}
         </section>
       )}
 
       {/* =========================================================================
-          5. NEW ARRIVALS (MỚI PHÁT HÀNH)
+          4. NEW ARRIVALS (MỚI PHÁT HÀNH)
       ========================================================================= */}
-      {newReleasesData?.games && newReleasesData.games.length > 0 && (
+      {newReleaseGames.length > 0 && (
         <section className="space-y-6">
-          <div className="flex items-end justify-between border-b border-white/[0.06] pb-4">
+          <div className="flex items-end justify-between border-b border-[var(--gv-border)] pb-4">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
-                {isVi ? "Mới Lên Sàn" : isZh ? "最新发布" : "Just Added"}
-              </span>
-              <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight mt-1">
-                {isVi ? "Mới Cập Nhật & Phát Hành" : isZh ? "最新上架" : "New Releases"}
+              <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight">
+                {isVi ? "Mới phát hành" : isZh ? "最新上架" : "New releases"}
               </h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="text-[13px] text-[var(--gv-text-secondary)] mt-1">
                 {isVi
-                  ? "Những tựa game bản quyền mới nhất vừa cập bến kho lưu trữ GameVault"
+                  ? "Các tựa game vừa được thêm vào cửa hàng."
                   : isZh
-                    ? "刚刚登陆 GameVault 的正版力作"
-                    : "Latest authentic titles recently added to GameVault"}
+                    ? "近期上架的正版游戏。"
+                    : "Titles recently added to the store."}
               </p>
             </div>
             <Link
               href={`/${locale}/games?sort=newest`}
-              className="group text-xs font-medium text-zinc-400 hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-white/[0.06]"
+              className="group text-[13px] font-medium text-[var(--gv-violet-bright)] hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-[var(--gv-violet)]/15"
             >
-              <span>{isVi ? "Xem tất cả game mới" : isZh ? "查看全部新品" : "View all new"}</span>
+              <span>{isVi ? "Xem tất cả" : isZh ? "查看全部新品" : "View all"}</span>
               <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
             </Link>
           </div>
 
-          <GameGrid games={newReleasesData.games.slice(0, 4)} />
+          <GameGrid games={newReleaseGames} />
         </section>
       )}
 
       {/* =========================================================================
-          6. BROWSE BY GENRE CAPSULES (KHÁM PHÁ THEO THỂ LOẠI)
+          5. BROWSE BY GENRE CAPSULES (KHÁM PHÁ THEO THỂ LOẠI)
       ========================================================================= */}
       {categories && categories.length > 0 && (
         <section className="space-y-6">
-          <div className="flex items-end justify-between border-b border-white/[0.06] pb-4">
+          <div className="flex items-end justify-between border-b border-[var(--gv-border)] pb-4">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                {isVi ? "Danh Mục Trò Chơi" : isZh ? "游戏分类" : "Categories"}
-              </span>
-              <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight mt-1">
-                {isVi ? "Khám Phá Theo Phong Cách Game" : isZh ? "按类型探索" : "Browse by Genre"}
+              <h2 className="text-2xl md:text-3xl font-bold text-white tracking-tight">
+                {isVi ? "Khám phá theo thể loại" : isZh ? "按类型探索" : "Browse by genre"}
               </h2>
             </div>
             <Link
               href={`/${locale}/games`}
-              className="group text-xs font-medium text-zinc-400 hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-white/[0.06]"
+              className="group text-[13px] font-medium text-[var(--gv-violet-bright)] hover:text-white flex items-center gap-1 transition-colors px-3 py-1.5 rounded-full hover:bg-[var(--gv-violet)]/15"
             >
               <span>{isVi ? "Xem cửa hàng" : "Go to store"}</span>
               <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
             {categories.map((cat) => (
               <Link
                 key={cat.id}
                 href={`/${locale}/games?categoryId=${cat.id}`}
-                className="group relative overflow-hidden p-4 rounded-2xl bg-[#0A0E18] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/[0.18] transition-all text-left flex flex-col justify-between min-h-[96px] active:scale-[0.98] shadow-sm hover:shadow-xl"
+                className="group relative overflow-hidden px-4 py-4 rounded-2xl bg-[var(--gv-bg-surface)] hover:bg-[var(--gv-bg-elevated)] border border-[var(--gv-border)] hover:border-[var(--gv-border-hover)] transition-all text-left flex items-center justify-between gap-2 min-h-[72px] active:scale-[0.98]"
               >
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                  {isVi ? "Thể loại" : "Genre"}
-                </span>
-                <span className="text-xs font-bold text-zinc-200 group-hover:text-white transition-colors line-clamp-1">
+                <span className="text-sm font-semibold text-[var(--gv-text)] group-hover:text-white transition-colors truncate">
                   {cat.name}
                 </span>
+                <ChevronRight className="size-4 text-[var(--gv-text-secondary)] group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
               </Link>
             ))}
           </div>
@@ -742,58 +828,58 @@ export default function HomePage() {
       )}
 
       {/* =========================================================================
-          7. PLATFORM QUALITY PILLARS & GUARANTEES
+          6. PLATFORM QUALITY PILLARS & GUARANTEES
       ========================================================================= */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
-        <div className="p-5 rounded-2xl bg-[#0A0D15] border border-white/[0.06] space-y-2">
-          <span className="text-xs font-bold text-white block">
-            {isVi ? "Bản Quyền 100% Chính Hãng" : isZh ? "100% 正版官方授权" : "100% Genuine Digital License"}
-          </span>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
+        <div className="p-5 rounded-2xl bg-[var(--gv-bg-surface)] border border-[var(--gv-border)] space-y-2">
+          <h3 className="text-sm font-bold text-[var(--gv-text)]">
+            {isVi ? "Bản quyền chính hãng" : isZh ? "正版官方授权" : "Genuine digital license"}
+          </h3>
+          <p className="text-[13px] text-[var(--gv-text-secondary)] leading-relaxed">
             {isVi
-              ? "Phân phối bản quyền kỹ thuật số trực tiếp từ nhà phát triển và đối tác được ủy quyền."
+              ? "Phân phối bản quyền kỹ thuật số trực tiếp từ nhà phát triển."
               : isZh
-                ? "直接由游戏开发商及官方授权合作伙伴分发正版数字版权。"
-                : "Direct digital distribution authorized by developers and verified publishers."}
+                ? "直接由游戏开发商分发正版数字版权。"
+                : "Digital distribution directly from developers and verified publishers."}
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#0A0D15] border border-white/[0.06] space-y-2">
-          <span className="text-xs font-bold text-white block">
-            {isVi ? "Thanh Toán VietQR Tự Động" : isZh ? "VietQR 自动极速支付" : "Automated VietQR Payment"}
-          </span>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
+        <div className="p-5 rounded-2xl bg-[var(--gv-bg-surface)] border border-[var(--gv-border)] space-y-2">
+          <h3 className="text-sm font-bold text-[var(--gv-text)]">
+            {isVi ? "Thanh toán VietQR tự động" : isZh ? "VietQR 自动支付" : "Automated VietQR checkout"}
+          </h3>
+          <p className="text-[13px] text-[var(--gv-text-secondary)] leading-relaxed">
             {isVi
-              ? "Quét mã QR chuyển khoản ngân hàng 24/7, kích hoạt trò chơi tức thì vào kho cá nhân."
+              ? "Quét mã QR ngân hàng, kích hoạt game ngay vào thư viện cá nhân."
               : isZh
-                ? "24/7 全天候银行二维码极速转账，游戏即时秒级激活入库。"
-                : "Instant 24/7 banking QR transfer, activating games to your library immediately."}
+                ? "扫描银行二维码，支付后立即入库。"
+                : "Scan banking QR to activate games to your library automatically."}
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#0A0D15] border border-white/[0.06] space-y-2">
-          <span className="text-xs font-bold text-white block">
-            {isVi ? "Chơi Thử WebGL Không Cài Đặt" : isZh ? "WebGL 免安装即时试玩" : "No-Install WebGL Demo Play"}
-          </span>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
+        <div className="p-5 rounded-2xl bg-[var(--gv-bg-surface)] border border-[var(--gv-border)] space-y-2">
+          <h3 className="text-sm font-bold text-[var(--gv-text)]">
+            {isVi ? "Tải lại không giới hạn" : isZh ? "无限次重新下载" : "Unlimited re-downloads"}
+          </h3>
+          <p className="text-[13px] text-[var(--gv-text-secondary)] leading-relaxed">
             {isVi
-              ? "Trải nghiệm gameplay thời gian thực trực tiếp trên trình duyệt web chỉ bằng 1 cú nhấp chuột."
+              ? "Game đã mua gắn với tài khoản của bạn để tải lại trên mọi máy."
               : isZh
-                ? "只需一键点击，即可在网页浏览器中直接体验实时游戏玩法。"
-                : "Experience real-time gameplay directly in your web browser with a single click."}
+                ? "已购游戏绑定账户，支持多设备重新下载。"
+                : "Purchased titles stay in your account for re-downloading anytime."}
           </p>
         </div>
 
-        <div className="p-5 rounded-2xl bg-[#0A0D15] border border-white/[0.06] space-y-2">
-          <span className="text-xs font-bold text-white block">
-            {isVi ? "Bảo Hành Bản Quyền Trọn Đời" : isZh ? "正版授权永久质保" : "Lifetime License Guarantee"}
-          </span>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
+        <div className="p-5 rounded-2xl bg-[var(--gv-bg-surface)] border border-[var(--gv-border)] space-y-2">
+          <h3 className="text-sm font-bold text-[var(--gv-text)]">
+            {isVi ? "Hoàn tiền khi game bị gỡ" : isZh ? "下架退款保障" : "Refund if title is removed"}
+          </h3>
+          <p className="text-[13px] text-[var(--gv-text-secondary)] leading-relaxed">
             {isVi
-              ? "Trò chơi gắn liền vĩnh viễn với tài khoản của bạn, tải lại không giới hạn số lần trên mọi thiết bị."
+              ? "Hỗ trợ hoàn tiền minh bạch nếu trò chơi bị thu hồi hoặc ngừng phân phối."
               : isZh
-                ? "数字游戏授权永久绑定至您的个人账户，支持无限次多设备下载与自动更新。"
-                : "Digital licenses are permanently tied to your account with unlimited downloads on all devices."}
+                ? "若游戏下架或撤销授权，提供透明退款流程。"
+                : "Transparent refund support if a title is revoked or removed."}
           </p>
         </div>
       </section>

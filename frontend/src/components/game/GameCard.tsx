@@ -67,37 +67,38 @@ export function GameCard({ game }: { game: GameListItem }) {
           )}
 
           {/* Minimal Badges */}
-          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
-            {game.hasDemo ? (
-              <span className="rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-200 backdrop-blur-md border border-white/10">
-                WebGL Demo
-              </span>
-            ) : <span />}
-
-            {hasDiscount && (
-              <span className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
-                -{discountPercent}%
-              </span>
-            )}
-          </div>
+          {game.hasDemo && (
+            <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-md bg-[#0C0B12]/90 px-2 py-0.5 text-xs font-semibold text-emerald-300 border border-white/15 shadow-sm">
+              WebGL Demo
+            </span>
+          )}
+          {hasDiscount && (
+            <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-md bg-rose-600 px-2 py-0.5 text-xs font-bold text-white shadow-sm tabular-nums">
+              -{discountPercent}%
+            </span>
+          )}
         </div>
 
         {/* Content Hierarchy */}
         <div className="mt-3 flex flex-col flex-1 justify-between pt-1">
           <div>
             {/* Category & Rating Row */}
-            <div className="flex items-center justify-between text-xs text-zinc-400 mb-1.5">
-              <span className="text-[11px] font-medium tracking-wide uppercase text-zinc-400 truncate max-w-[150px]">
-                {game.categoryName || (isVi ? "Game PC" : isZh ? "PC 游戏" : "PC Game")}
-              </span>
+            {(game.categoryName || game.avgRating > 0) && (
+              <div className="flex items-center justify-between text-[13px] text-[var(--gv-text-secondary)] mb-1.5">
+                {game.categoryName ? (
+                  <span className="font-medium truncate max-w-[150px]">
+                    {game.categoryName}
+                  </span>
+                ) : <span />}
 
-              {game.avgRating > 0 && (
-                <div className="flex items-center gap-1 text-[11px] font-semibold text-zinc-300">
-                  <Star className="size-3 fill-amber-400 text-amber-400" />
-                  <span>{game.avgRating.toFixed(1)}</span>
-                </div>
-              )}
-            </div>
+                {game.avgRating > 0 && (
+                  <div className="flex items-center gap-1 text-[13px] font-semibold text-zinc-200 tabular-nums">
+                    <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                    <span>{game.avgRating.toFixed(1)}</span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Game Title */}
             <h3 className="font-bold text-sm text-white line-clamp-1 group-hover:text-zinc-200 transition-colors">
@@ -106,29 +107,29 @@ export function GameCard({ game }: { game: GameListItem }) {
           </div>
 
           {/* Price */}
-          <div className="mt-4 pt-3 border-t border-white/[0.06] flex items-baseline justify-between">
-            <div className="flex items-baseline gap-2">
+          <div className="mt-4 pt-3 border-t border-[var(--gv-border)] flex items-baseline justify-between">
+            <div className="flex items-baseline gap-2 tabular-nums">
               {hasDiscount ? (
                 <>
-                  <span className="text-base font-extrabold text-emerald-400">
+                  <span className="text-base font-bold text-[var(--gv-emerald)]">
                     {formatPrice(game.discountPrice!, game.currency)}
                   </span>
-                  <span className="text-xs text-zinc-500 line-through">
+                  <span className="text-[13px] text-[var(--gv-text-secondary)] line-through">
                     {formatPrice(game.price, game.currency)}
                   </span>
                 </>
               ) : game.price === 0 ? (
-                <span className="text-sm font-extrabold text-zinc-100 uppercase tracking-wide">
-                  {isVi ? "Miễn Phí" : isZh ? "免费" : "Free"}
+                <span className="text-base font-bold text-[var(--gv-emerald)]">
+                  {isVi ? "Miễn phí" : isZh ? "免费" : "Free"}
                 </span>
               ) : (
-                <span className="text-base font-extrabold text-white">
+                <span className="text-base font-bold text-white">
                   {formatPrice(game.price, game.currency)}
                 </span>
               )}
             </div>
             {(typeof game.purchaseCount === "number" && game.purchaseCount > 0) && (
-              <span className="text-[11px] font-medium text-zinc-400">
+              <span className="text-[13px] font-medium text-[var(--gv-text-secondary)] tabular-nums">
                 {game.purchaseCount} {isVi ? "đã mua" : isZh ? "已购" : "sold"}
               </span>
             )}

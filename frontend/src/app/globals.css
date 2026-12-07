@@ -8,41 +8,39 @@
 @layer base {
   :root {
     /* ── Core Palette ── */
-    --gv-bg-deep:       #060911;
-    --gv-bg-base:       #0A0E1A;
-    --gv-bg-surface:    #0F1424;
-    --gv-bg-elevated:   #151B30;
-    --gv-bg-hover:      #1A2240;
-    --gv-bg-active:     #1F2950;
+    --gv-bg-deep:       #0C0B12;
+    --gv-bg-base:       #0C0B12;
+    --gv-bg-surface:    #14131C;
+    --gv-bg-elevated:   #1A1826;
+    --gv-bg-hover:      rgba(109, 74, 224, 0.14);
+    --gv-bg-active:     rgba(109, 74, 224, 0.14);
 
     /* ── Accent Colors ── */
-    --gv-violet:        #8B5CF6;
-    --gv-violet-bright: #A78BFA;
-    --gv-violet-dim:    #6D28D9;
-    --gv-cyan:          #22D3EE;
-    --gv-cyan-dim:      #0891B2;
+    --gv-violet:        #6D4AE0;
+    --gv-violet-bright: #B7A4FF;
+    --gv-violet-dim:    #5B38CE;
     --gv-emerald:       #34D399;
     --gv-amber:         #FBBF24;
-    --gv-rose:          #FB7185;
+    --gv-rose:          #F0506E;
 
     /* ── Border & Surface ── */
-    --gv-border:        rgba(255, 255, 255, 0.06);
-    --gv-border-hover:  rgba(255, 255, 255, 0.12);
-    --gv-border-accent: rgba(139, 92, 246, 0.25);
-    --gv-glass:         rgba(15, 20, 36, 0.75);
-    --gv-glass-heavy:   rgba(10, 14, 26, 0.88);
+    --gv-border:        #26243A;
+    --gv-border-hover:  #353252;
+    --gv-border-accent: rgba(109, 74, 224, 0.35);
+    --gv-glass:         rgba(20, 19, 28, 0.85);
+    --gv-glass-heavy:   rgba(12, 11, 18, 0.92);
 
     /* ── Typography ── */
-    --gv-text:          #F1F5F9;
-    --gv-text-secondary:#94A3B8;
-    --gv-text-muted:    #64748B;
-    --gv-text-dim:      #475569;
+    --gv-text:          #ECEAF5;
+    --gv-text-secondary:#A09CB8;
+    --gv-text-muted:    #A09CB8;
+    --gv-text-dim:      #787492;
 
     /* ── Shadows ── */
     --gv-shadow-sm:     0 2px 8px rgba(0,0,0,0.25);
     --gv-shadow-md:     0 8px 32px rgba(0,0,0,0.35);
     --gv-shadow-lg:     0 16px 64px rgba(0,0,0,0.5);
-    --gv-shadow-glow:   0 0 40px rgba(139,92,246,0.08);
+    --gv-shadow-glow:   none;
 
     /* ── Motion ── */
     --gv-ease:          cubic-bezier(0.16, 1, 0.3, 1);
@@ -89,16 +87,16 @@
   }
 
   ::selection {
-    background-color: rgba(0, 242, 254, 0.35);
+    background-color: rgba(109, 74, 224, 0.35);
     color: #ffffff;
   }
   ::-moz-selection {
-    background-color: rgba(0, 242, 254, 0.35);
+    background-color: rgba(109, 74, 224, 0.35);
     color: #ffffff;
   }
   input::selection,
   textarea::selection {
-    background-color: rgba(0, 242, 254, 0.35);
+    background-color: rgba(109, 74, 224, 0.35);
     color: #ffffff;
   }
 }
@@ -284,39 +282,25 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 48px;
-  padding: 0 28px;
-  border-radius: 14px;
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 12px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.01em;
-  background: linear-gradient(135deg, var(--gv-violet) 0%, var(--gv-violet-dim) 100%);
-  color: #fff;
-  border: 1px solid rgba(139, 92, 246, 0.3);
-  box-shadow: 0 4px 16px rgba(139, 92, 246, 0.2), inset 0 1px 0 rgba(255,255,255,0.1);
-  transition: all var(--gv-duration) var(--gv-ease);
+  background: var(--gv-violet);
+  color: #ffffff;
+  border: 1px solid rgba(109, 74, 224, 0.5);
+  transition: background-color 0.2s ease, transform 0.15s ease;
   cursor: pointer;
   position: relative;
   overflow: hidden;
 }
-.btn-primary::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, rgba(255,255,255,0.1) 0%, transparent 60%);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
 .btn-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 32px rgba(139, 92, 246, 0.35), inset 0 1px 0 rgba(255,255,255,0.15);
-}
-.btn-primary:hover::before {
-  opacity: 1;
+  background: #7D5CEB;
 }
 .btn-primary:active {
-  transform: translateY(0);
-  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.2);
+  transform: scale(0.99);
 }
 
 .btn-secondary {

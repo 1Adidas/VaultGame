@@ -106,15 +106,15 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
   };
 
   const navItemClass = (active: boolean) =>
-    `group relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all duration-200 ease-out select-none border ${active
-      ? "bg-white/[0.1] text-white font-semibold border-white/[0.14] border-l-2 border-l-indigo-400"
-      : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+    `group relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] font-medium transition-colors duration-200 select-none border ${active
+      ? "bg-[#6D4AE0]/15 text-[#B7A4FF] font-semibold border-[#6D4AE0]/35"
+      : "border-transparent text-[#A09CB8] hover:text-[#ECEAF5] hover:bg-[#6D4AE0]/10"
     }`;
 
   const iconClass = (active: boolean) =>
     `size-4 transition-colors duration-200 ${active
-      ? "text-white"
-      : "text-zinc-400 group-hover:text-white"
+      ? "text-[#B7A4FF]"
+      : "text-[#A09CB8] group-hover:text-[#ECEAF5]"
     }`;
 
   return (
@@ -129,22 +129,25 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 w-72 lg:w-64 bg-[#070A11]/95 backdrop-blur-2xl border-r border-white/[0.06] flex flex-col transition-transform duration-300 ease-out lg:translate-x-0 ${isOpen ? "translate-x-0" : "-translate-x-full"
+        className={`fixed top-0 bottom-0 left-0 z-50 w-72 lg:w-64 bg-[#14131C] border-r border-[#26243A] flex flex-col transition-transform duration-300 ease-out lg:translate-x-0 ${isOpen ? "translate-x-0" : "-translate-x-full"
           }`}
       >
         {/* Brand Header */}
-        <div className="h-16 px-5 flex items-center justify-between border-b border-white/[0.06] shrink-0">
+        <div className="h-16 px-5 flex items-center justify-between border-b border-[#26243A] shrink-0">
           <Link href={prefix} onClick={onClose} className="flex items-center gap-2.5 group">
-            <div className="size-9 rounded-xl bg-gradient-to-br from-violet-600 via-indigo-600 to-cyan-400 p-[1px] shadow-lg shadow-violet-500/20 group-hover:scale-105 transition-transform">
-              <div className="size-full rounded-[11px] bg-[#080B11] flex items-center justify-center p-1.5">
-                <img src="/logo.png" alt="GameVault Logo" className="size-full object-contain" />
-              </div>
+            <div className="size-9 rounded-xl bg-[#0C0B12] border border-[#26243A] flex items-center justify-center p-1.5">
+              <img src="/logo.png" alt="GameVault Logo" className="size-full object-contain" />
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="text-sm font-extrabold tracking-tight text-white">GAMEVAULT</span>
+                <span className="text-sm font-extrabold tracking-tight text-[#ECEAF5]">GAMEVAULT</span>
+                {effectiveUser?.roles?.includes("Admin") && (
+                  <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-[#6D4AE0]/15 text-[#B7A4FF] border border-[#6D4AE0]/30">
+                    Quản trị
+                  </span>
+                )}
               </div>
-              <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest block -mt-0.5">
+              <span className="text-[10px] font-mono text-[#A09CB8] uppercase tracking-widest block -mt-0.5">
                 Digital Gaming Hub
               </span>
             </div>
@@ -160,11 +163,11 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
         </div>
 
         {/* Scrollable Navigation Groups */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-4 pb-14 space-y-6 scrollbar-thin">
+        <div className="flex-1 overflow-y-auto px-3.5 py-4 pb-6 space-y-5 scrollbar-thin">
 
           {/* Section 1: Storefront */}
           <div className="space-y-1">
-            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            <span className="px-3 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
               {isVi ? "Cửa hàng trò chơi" : isZh ? "正版游戏商城" : "Storefront"}
             </span>
 
@@ -228,7 +231,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
           {/* Section 2: Personal Vault (Hidden for Admin) */}
           {!effectiveUser?.roles?.includes("Admin") && (
             <div className="space-y-1">
-              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <span className="px-3 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
                 {isVi ? "Bộ sưu tập của bạn" : isZh ? "个人空间" : "My Vault"}
               </span>
 
@@ -291,21 +294,18 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
           {/* Section 3: Admin Console (if Admin) */}
           {effectiveUser?.roles?.includes("Admin") && (
             <div className="space-y-1">
-              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-violet-400">
-                {isVi ? "Quản Trị Hệ Thống" : isZh ? "系统管理" : "Administration"}
+              <span className="px-3 text-[11px] font-bold uppercase tracking-wider text-[#A09CB8]">
+                {isVi ? "Quản trị hệ thống" : isZh ? "系统管理" : "Administration"}
               </span>
 
               <Link
                 href={`${prefix}/admin`}
                 onClick={onClose}
-                className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${isActive(`${prefix}/admin`)
-                    ? "bg-violet-600 text-white font-bold shadow-lg shadow-violet-600/30"
-                    : "text-violet-300 hover:text-white bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/20"
-                  }`}
+                className={navItemClass(isActive(`${prefix}/admin`))}
               >
                 <div className="flex items-center gap-2.5">
-                  <ShieldAlert className="size-4" />
-                  <span>{isVi ? "Bảng Quản Trị" : isZh ? "管理控制台" : "Admin Console"}</span>
+                  <ShieldAlert className={iconClass(isActive(`${prefix}/admin`))} />
+                  <span>{isVi ? "Bảng quản trị" : isZh ? "管理控制台" : "Admin Console"}</span>
                 </div>
               </Link>
             </div>
@@ -314,7 +314,7 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
           {/* Section 4: Hot Categories List */}
           {visibleCategories && visibleCategories.length > 0 && (
             <div className="space-y-1">
-              <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <span className="px-3 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
                 {isVi ? "Thể loại nổi bật" : isZh ? "热门分类" : "Top Genres"}
               </span>
 
@@ -326,13 +326,13 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
                       key={cat.id}
                       href={`${prefix}/games?categoryId=${cat.id}`}
                       onClick={onClose}
-                      className={`group/cat flex items-center justify-between px-3 py-1.5 rounded-lg text-xs transition-all duration-200 select-none ${catActive
+                      className={`group/cat flex items-center justify-between px-3 py-1.5 rounded-lg text-[13px] transition-all duration-200 select-none ${catActive
                           ? "bg-white/10 text-white font-semibold"
                           : "text-zinc-300 hover:text-white hover:bg-white/[0.04]"
                         }`}
                     >
                       <span className="truncate">{cat.name}</span>
-                      <span className="text-[11px] text-zinc-400 group-hover/cat:text-white group-hover/cat:translate-x-0.5 transition-all font-mono">→</span>
+                      <span className="text-xs text-zinc-400 group-hover/cat:text-white group-hover/cat:translate-x-0.5 transition-all font-mono">→</span>
                     </Link>
                   );
                 })}
@@ -342,9 +342,9 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
 
         </div>
 
-        {/* Bottom Interactive Vault Pod: Mystery Game Roulette ("Hôm Nay Chơi Gì?") */}
-        <div className="p-3.5 pb-8 border-t border-white/[0.06] bg-[#05080E] shrink-0">
-          <div className="rounded-2xl border border-violet-500/20 bg-gradient-to-br from-violet-950/40 via-[#070A12] to-indigo-950/20 p-3 shadow-lg space-y-2.5">
+        {/* Bottom Interactive Vault Pod: Mystery Game Roulette ("Hôm nay chơi gì?") */}
+        <div className="p-3.5 border-t border-white/[0.06] bg-[#05080E] shrink-0">
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 space-y-2.5">
 
             {/* Header / Mode Indicator */}
             <div className="flex items-center justify-between">
@@ -425,21 +425,21 @@ export function AppSidebar({ isOpen, onClose }: AppSidebarProps) {
               </div>
             ) : (
               <div className="space-y-2 pt-0.5">
-                <p className="text-[11px] text-zinc-400 leading-snug">
+                <p className="text-xs text-zinc-300 leading-snug">
                   {isVi
-                    ? "Phân vân chưa biết chọn game nào? Hãy lắc xúc xắc để Vault chọn cho bạn!"
+                    ? "Chưa biết chọn game nào? Để hệ thống chọn ngẫu nhiên cho bạn."
                     : isZh
                       ? "不知道玩什么？点击骰子让 GameVault 为您随机推荐！"
-                      : "Not sure what to play? Roll the dice for a mystery game pick!"}
+                      : "Not sure what to play? Roll for a random pick."}
                 </p>
                 <button
                   type="button"
                   onClick={handleRollRoulette}
                   disabled={isRolling}
-                  className="w-full h-8 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98] shadow-md shadow-violet-600/25 cursor-pointer"
+                  className="w-full h-9 rounded-lg bg-[#6D4AE0] hover:bg-[#7D5CEB] text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98] cursor-pointer"
                 >
                   <Dices className={`size-3.5 ${isRolling ? "animate-spin" : ""}`} />
-                  <span>{isVi ? "🎲 Lắc Game Ngẫu Nhiên" : isZh ? "🎲 随机抽取游戏" : "🎲 Roll Random Game"}</span>
+                  <span>{isVi ? "Lắc game ngẫu nhiên" : isZh ? "随机抽取游戏" : "Roll random game"}</span>
                 </button>
               </div>
             )}

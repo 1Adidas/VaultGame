@@ -387,6 +387,9 @@ public class OrderCancellationRequest
     public User User { get; set; } = null!;
     public string Reason { get; set; } = string.Empty;
     public string Status { get; set; } = CancellationRequestStatus.Pending;
+    public string Source { get; set; } = RefundSource.Customer;
+    public Guid? GameId { get; set; }
+    public decimal? RefundAmount { get; set; }
     public string? AdminNote { get; set; }
     public string? RefundMethod { get; set; }
     public string? RefundReference { get; set; }

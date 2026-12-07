@@ -73,6 +73,20 @@ export default function RefundPolicyPage() {
                 <li>Số tiền thanh toán sẽ được hoàn trả lại cho bạn theo phương thức đã đối soát.</li>
               </ul>
             </section>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <span className="size-5 rounded-full bg-white/10 text-[11px] flex items-center justify-center font-bold">4</span>
+                Thu hồi trò chơi do vi phạm chính sách
+              </h2>
+              <p className="text-zinc-400">
+                Trong trường hợp trò chơi bị gỡ khỏi nền tảng do vi phạm bản quyền (DMCA), bảo mật hoặc chính sách phát hành:
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5 text-zinc-400">
+                <li>Quyền tải bộ cài và khởi chạy trò chơi trên GameVault sẽ bị thu hồi ngay lập tức đối với toàn bộ tài khoản sở hữu.</li>
+                <li>Các đơn hàng trả phí chứa trò chơi bị thu hồi sẽ tự động được chuyển sang hàng đợi hoàn tiền theo đúng số tiền bạn đã thanh toán cho trò chơi đó (không tính phí nhận miễn phí/tặng).</li>
+              </ul>
+            </section>
           </>
         ) : isZh ? (
           <>

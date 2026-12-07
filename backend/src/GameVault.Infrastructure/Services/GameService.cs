@@ -64,7 +64,12 @@ public class GameService(AppDbContext db, ICacheService cache, IConfiguration co
         {
             "price_asc" => itemsQ.OrderBy(g => g.DiscountPrice ?? g.Price),
             "price_desc" => itemsQ.OrderByDescending(g => g.DiscountPrice ?? g.Price),
-            "rating" => itemsQ.OrderByDescending(g => g.AvgRating).ThenByDescending(g => g.ReviewCount),
+            "rating" => itemsQ
+                .OrderByDescending(g => g.ReviewCount > 0)
+                .ThenByDescending(g => (g.ReviewCount * g.AvgRating + 3m * 3.5m) / (g.ReviewCount + 3))
+                .ThenByDescending(g => g.ReviewCount)
+                .ThenByDescending(g => g.PurchaseCount + g.DownloadCount)
+                .ThenByDescending(g => g.PublishedAt ?? g.CreatedAt),
             "title" => itemsQ.OrderBy(g => g.Title),
             _ => itemsQ.OrderByDescending(g => g.PublishedAt ?? g.CreatedAt)
         };

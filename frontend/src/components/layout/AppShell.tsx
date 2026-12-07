@@ -20,11 +20,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   // Dedicated distraction-free layout for Launcher OAuth / Handshake
   if (isLauncher) {
     return (
-      <div className="min-h-screen bg-[#070A10] text-zinc-100 flex flex-col justify-center items-center selection:bg-cyan-500/30 selection:text-white relative overflow-hidden">
-        {/* Ambient subtle gaming glow */}
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[650px] h-[360px] bg-cyan-500/5 rounded-full blur-[130px] pointer-events-none" />
-        <div className="absolute bottom-1/4 left-1/2 -translate-x-1/2 translate-y-1/2 w-[550px] h-[320px] bg-violet-600/5 rounded-full blur-[110px] pointer-events-none" />
-
+      <div className="min-h-screen bg-[#0C0B12] text-[#ECEAF5] flex flex-col justify-center items-center selection:bg-[#6D4AE0]/30 selection:text-white relative overflow-hidden">
         <main className="w-full max-w-lg mx-auto px-4 py-8 relative z-10">
           {children}
         </main>
@@ -33,7 +29,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#070A10] text-zinc-100 flex flex-col selection:bg-cyan-500/30 selection:text-white">
+    <div className="min-h-screen bg-[#0C0B12] text-[#ECEAF5] flex flex-col selection:bg-[#6D4AE0]/30 selection:text-white">
       {/* 1. Left Gaming Rail / Sidebar */}
       <Suspense fallback={null}>
         <AppSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
@@ -44,8 +40,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         {/* Top App Header with Live OmniSearch & Actions */}
         <Navbar onToggleSidebar={() => setSidebarOpen(true)} />
 
-        {/* Expansive Main Content Canvas */}
-        <main className="flex-1 w-full max-w-[1720px] mx-auto px-4 sm:px-8 py-8 min-w-0">
+        {/* Expansive Main Content Canvas — symmetric padding aligned with sidebar */}
+        <main className="flex-1 w-full px-5 sm:px-8 lg:px-10 py-8 min-w-0">
           {children}
         </main>
 

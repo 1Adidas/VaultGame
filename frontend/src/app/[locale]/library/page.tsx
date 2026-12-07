@@ -211,8 +211,8 @@ export default function LibraryPage() {
             <span
               className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
                 showHidden
-                  ? "bg-indigo-500 border-indigo-400"
-                  : "bg-zinc-800 border-white/[0.12]"
+                  ? "bg-[#6D4AE0] border-[#6D4AE0]"
+                  : "bg-[#14131C] border-[#26243A]"
               }`}
             >
               <span
@@ -402,7 +402,7 @@ export default function LibraryPage() {
                         <button
                           type="button"
                           onClick={() => openInLauncher(g.gameId, g.title)}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.15] px-3 text-xs font-medium text-zinc-100 hover:text-white transition-colors cursor-pointer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#6D4AE0] hover:bg-[#7D5CEB] px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
                         >
                           <Play className="size-3 fill-current" />
                           <span>{isVi ? "Chơi / Cài đặt" : isZh ? "安装 / 启动" : "Play / Install"}</span>

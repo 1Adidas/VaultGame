@@ -58,6 +58,13 @@ public class OrdersController(IOrderService orders, IPaymentService payments, IG
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
+    [HttpPost("{id:guid}/refund-bank-info")]
+    public async Task<ActionResult<ApiResponse<object>>> SubmitRefundBankInfo(Guid id, SubmitRefundBankInfoRequest request, CancellationToken ct)
+    {
+        await orders.SubmitRefundBankInfoAsync(UserId, id, request, ct);
+        return Ok(ApiResponse<object>.Ok(new { success = true }));
+    }
+
     [HttpPost("{id:guid}/cancel")]
     public async Task<ActionResult<ApiResponse<object>>> CancelPending(Guid id, CancellationToken ct)
     {

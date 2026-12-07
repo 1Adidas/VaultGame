@@ -423,47 +423,270 @@ public class AdminService(
         cache.InvalidateGames();
     }
 
-    public async Task SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default)
+    public async Task<RevokeImpactPreviewDto> GetRevokeImpactPreviewAsync(Guid id, CancellationToken ct = default)
+    {
+        var exists = await db.Games.AsNoTracking().AnyAsync(g => g.Id == id, ct);
+        if (!exists) throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
+
+        var ownerCount = await db.UserGames.AsNoTracking().CountAsync(ug => ug.GameId == id, ct);
+
+        var paidItems = await db.OrderItems.AsNoTracking()
+            .Where(oi => oi.GameId == id
+                && oi.LineTotal > 0
+                && (oi.Order.Status == OrderStatus.Paid || oi.Order.Status == OrderStatus.CancellationPending))
+            .Select(oi => new { oi.OrderId, oi.LineTotal })
+            .ToListAsync(ct);
+
+        var paidOrderCount = paidItems.Select(x => x.OrderId).Distinct().Count();
+        var totalRefundAmount = paidItems.Sum(x => x.LineTotal);
+
+        var freeOrGiftCount = await db.UserGames.AsNoTracking()
+            .Where(ug => ug.GameId == id && (ug.OrderId == null || db.OrderItems.Any(oi => oi.OrderId == ug.OrderId && oi.GameId == id && oi.LineTotal == 0)))
+            .CountAsync(ct);
+
+        var pendingOrderCount = await db.Orders.AsNoTracking()
+            .CountAsync(o => o.Status == OrderStatus.Pending && o.Items.Any(i => i.GameId == id), ct);
+
+        return new RevokeImpactPreviewDto(ownerCount, paidOrderCount, totalRefundAmount, freeOrGiftCount, pendingOrderCount);
+    }
+
+    public async Task<RevokeGameResultDto> SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default)
     {
         var game = await db.Games.FindAsync([id], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
         var reason = request.Reason?.Trim();
         if (request.Revoke && string.IsNullOrWhiteSpace(reason))
             throw new AppException("REVOKE_REASON_REQUIRED", "Vui lòng nhập lý do thu hồi quyền phân phối.", 400);
 
-        game.IsDistributionRevoked = request.Revoke;
-        game.RevokeReason = request.Revoke ? reason : null;
-        if (request.Revoke && game.Status == GameStatus.Published)
-        {
-            game.Status = GameStatus.Archived;
-        }
-        game.UpdatedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        var emailTasks = new List<(string Email, string FullName, string OrderCode, decimal Amount, string Currency, bool NeedsBankInfo)>();
+        int revokedOwnersCount = 0;
+        int refundsCreatedCount = 0;
+        int refundsUpdatedCount = 0;
+        int pendingCancelledCount = 0;
+        decimal totalRefundAmount = 0m;
 
-        if (request.Revoke)
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        try
         {
-            var owners = await db.UserGames.AsNoTracking()
-                .Where(ug => ug.GameId == id)
-                .Select(ug => ug.UserId)
-                .ToListAsync(ct);
-            foreach (var ownerId in owners)
+            game.IsDistributionRevoked = request.Revoke;
+            game.RevokeReason = request.Revoke ? reason : null;
+            if (request.Revoke && game.Status == GameStatus.Published)
             {
-                db.Notifications.Add(new Notification
-                {
-                    UserId = ownerId,
-                    Type = NotificationType.System,
-                    Title = $"Thông báo ngừng bán mới: {game.Title}",
-                    Message = $"Trò chơi '{game.Title}' đã ngừng phân phối mới trên Cửa hàng ({reason}). Bản quyền bạn đã sở hữu vẫn được giữ nguyên để tải và chơi bình thường.",
-                    RelatedEntityId = id,
-                    RelatedEntityType = "Game"
-                });
+                game.Status = GameStatus.Archived;
             }
+            game.UpdatedAt = now;
+
+            if (request.Revoke)
+            {
+                // 1. Cancel any Pending orders containing this game (no refund needed)
+                var pendingOrders = await db.Orders
+                    .Where(o => o.Status == OrderStatus.Pending && o.Items.Any(i => i.GameId == id))
+                    .ToListAsync(ct);
+                foreach (var po in pendingOrders)
+                {
+                    po.Status = OrderStatus.Cancelled;
+                    po.CancelReason = $"Trò chơi '{game.Title}' đã bị thu hồi quyền phân phối";
+                    po.UpdatedAt = now;
+                    pendingCancelledCount++;
+                }
+
+                // 2. Revoke ownership (UserGames) for all owners of this game
+                var userGames = await db.UserGames.Where(ug => ug.GameId == id).ToListAsync(ct);
+                revokedOwnersCount = userGames.Count;
+                var ownerUserIds = userGames.Select(ug => ug.UserId).Distinct().ToList();
+                var freeOrGiftOwnerIds = userGames.Where(ug => ug.OrderId == null).Select(ug => ug.UserId).ToHashSet();
+
+                if (userGames.Count > 0)
+                {
+                    db.UserGames.RemoveRange(userGames);
+                }
+
+                // 3. Convert Paid / CancellationPending orders containing this game directly into Refund Queue
+                var eligibleOrders = await db.Orders
+                    .Include(o => o.User)
+                    .Include(o => o.Items)
+                    .Include(o => o.CancellationRequests)
+                    .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending)
+                                && o.Items.Any(i => i.GameId == id))
+                    .ToListAsync(ct);
+
+                var orderUserIds = eligibleOrders.Select(o => o.UserId).Distinct().ToList();
+                var latestSavedBanks = orderUserIds.Count > 0
+                    ? await db.OrderCancellationRequests.AsNoTracking()
+                        .Where(r => orderUserIds.Contains(r.UserId) && !string.IsNullOrEmpty(r.RefundAccountNumber))
+                        .OrderByDescending(r => r.CreatedAt)
+                        .ToListAsync(ct)
+                    : new List<OrderCancellationRequest>();
+
+                var notifiedOrderUsers = new HashSet<Guid>();
+                foreach (var order in eligibleOrders)
+                {
+                    var itemRefund = order.Items.Where(i => i.GameId == id).Sum(i => i.LineTotal);
+                    if (itemRefund <= 0)
+                    {
+                        if (game.FreeClaimCount > 0) game.FreeClaimCount--;
+                        if (notifiedOrderUsers.Add(order.UserId))
+                        {
+                            db.Notifications.Add(new Notification
+                            {
+                                UserId = order.UserId,
+                                Type = NotificationType.System,
+                                Title = $"Trò chơi {game.Title} đã bị gỡ",
+                                Message = $"Trò chơi '{game.Title}' (nhận miễn phí/tặng) đã bị thu hồi khỏi thư viện do vi phạm chính sách ({reason}).",
+                                RelatedEntityId = id,
+                                RelatedEntityType = "Game"
+                            });
+                        }
+                        continue;
+                    }
+
+                    // Skip if already refunded for this game/order
+                    var alreadyRefunded = order.CancellationRequests.Any(r =>
+                        r.Status == CancellationRequestStatus.Refunded && (r.GameId == id || r.GameId == null));
+                    if (alreadyRefunded) continue;
+
+                    var activeReq = order.CancellationRequests
+                        .Where(r => r.Status == CancellationRequestStatus.Pending
+                                 || r.Status == CancellationRequestStatus.Approved
+                                 || r.Status == CancellationRequestStatus.AwaitingBankInfo)
+                        .OrderByDescending(r => r.CreatedAt)
+                        .FirstOrDefault(r => r.GameId == id || r.GameId == null);
+
+                    var savedBank = latestSavedBanks.FirstOrDefault(b => b.UserId == order.UserId);
+                    var bankName = activeReq?.RefundBankName ?? savedBank?.RefundBankName;
+                    var bankAcc = activeReq?.RefundAccountNumber ?? savedBank?.RefundAccountNumber;
+                    var bankHolder = activeReq?.RefundAccountHolder ?? savedBank?.RefundAccountHolder;
+                    var hasBank = !string.IsNullOrWhiteSpace(bankAcc);
+                    var targetReqStatus = hasBank ? CancellationRequestStatus.Approved : CancellationRequestStatus.AwaitingBankInfo;
+
+                    if (activeReq != null)
+                    {
+                        activeReq.Source = RefundSource.GameRevoked;
+                        activeReq.GameId ??= id;
+                        activeReq.RefundAmount = itemRefund;
+                        activeReq.Status = targetReqStatus;
+                        activeReq.RefundBankName = bankName;
+                        activeReq.RefundAccountNumber = bankAcc;
+                        activeReq.RefundAccountHolder = bankHolder;
+                        activeReq.AdminNote = $"[Thu hồi game] {reason}";
+                        activeReq.ReviewedByAdminId = CurrentAdminId;
+                        activeReq.ReviewedAt = now;
+                        refundsUpdatedCount++;
+                    }
+                    else
+                    {
+                        db.OrderCancellationRequests.Add(new OrderCancellationRequest
+                        {
+                            OrderId = order.Id,
+                            UserId = order.UserId,
+                            Source = RefundSource.GameRevoked,
+                            GameId = id,
+                            RefundAmount = itemRefund,
+                            Reason = $"Thu hồi game '{game.Title}': {reason}",
+                            Status = targetReqStatus,
+                            AdminNote = $"Chuyển thẳng chờ hoàn tiền do thu hồi phân phối.",
+                            RefundBankName = bankName,
+                            RefundAccountNumber = bankAcc,
+                            RefundAccountHolder = bankHolder,
+                            ReviewedByAdminId = CurrentAdminId,
+                            ReviewedAt = now,
+                            CreatedAt = now
+                        });
+                        refundsCreatedCount++;
+                    }
+
+                    order.Status = OrderStatus.CancellationApproved;
+                    order.AdminNote = $"Hoàn tiền do thu hồi game '{game.Title}': {reason}";
+                    order.UpdatedAt = now;
+                    totalRefundAmount += itemRefund;
+                    if (game.PurchaseCount > 0) game.PurchaseCount--;
+                    notifiedOrderUsers.Add(order.UserId);
+
+                    var bankGuide = hasBank
+                        ? "Khoản hoàn tiền đang chờ Admin chuyển khoản tới tài khoản ngân hàng bạn đã lưu."
+                        : "Vui lòng vào mục Lịch sử đơn hàng để nhập tài khoản ngân hàng nhận hoàn tiền.";
+
+                    db.Notifications.Add(new Notification
+                    {
+                        UserId = order.UserId,
+                        Type = NotificationType.CancellationApproved,
+                        Title = $"Hoàn tiền do thu hồi game {game.Title} (#{order.OrderCode})",
+                        Message = $"Trò chơi '{game.Title}' đã bị gỡ khỏi cửa hàng ({reason}). Bạn sẽ được hoàn {itemRefund:N0} {order.Currency}. {bankGuide}",
+                        RelatedEntityId = order.Id,
+                        RelatedEntityType = "Order"
+                    });
+
+                    emailTasks.Add((order.User.Email, order.User.FullName, order.OrderCode, itemRefund, order.Currency, !hasBank));
+                }
+
+                // 4. Notify any remaining gift/free owners without an order row
+                foreach (var freeOwnerId in freeOrGiftOwnerIds.Where(uid => !notifiedOrderUsers.Contains(uid)))
+                {
+                    db.Notifications.Add(new Notification
+                    {
+                        UserId = freeOwnerId,
+                        Type = NotificationType.System,
+                        Title = $"Trò chơi {game.Title} đã bị gỡ",
+                        Message = $"Trò chơi '{game.Title}' đã bị thu hồi khỏi thư viện do vi phạm chính sách ({reason}).",
+                        RelatedEntityId = id,
+                        RelatedEntityType = "Game"
+                    });
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            await tx.RollbackAsync(ct);
+            throw;
         }
 
-        await db.SaveChangesAsync(ct);
         await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail,
             request.Revoke ? "Game.RevokeDistribution" : "Game.RestoreDistribution",
             "Game", id.ToString(),
-            $"{(request.Revoke ? "Revoked" : "Restored")} distribution for '{game.Title}'. Reason: {reason ?? "-"}", ct: ct);
+            $"{(request.Revoke ? "Revoked" : "Restored")} distribution for '{game.Title}'. Reason: {reason ?? "-"}. Owners={revokedOwnersCount}, RefundsCreated={refundsCreatedCount}, RefundsUpdated={refundsUpdatedCount}, TotalRefund={totalRefundAmount:N0}",
+            ct: ct);
         cache.InvalidateGames();
+
+        // Send emails outside transaction
+        foreach (var item in emailTasks)
+        {
+            try
+            {
+                var guide = item.NeedsBankInfo
+                    ? "Vui lòng đăng nhập GameVault và mở trang Lịch sử đơn hàng để cung cấp thông tin tài khoản ngân hàng nhận hoàn tiền."
+                    : "Hệ thống đã ghi nhận thông tin tài khoản nhận hoàn tiền của bạn. Quản trị viên sẽ tiến hành chuyển khoản và gửi xác nhận sớm nhất.";
+
+                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
+                    categoryLabel: "THU HỒI GAME & HOÀN TIỀN",
+                    fullName: item.FullName,
+                    introParagraph: $"Trò chơi '{game.Title}' trong đơn hàng #{item.OrderCode} đã bị gỡ khỏi nền tảng do vi phạm chính sách/bản quyền.",
+                    details:
+                    [
+                        ("Mã đơn hàng", $"#{item.OrderCode}"),
+                        ("Số tiền sẽ hoàn", $"{item.Amount:N0} {item.Currency}"),
+                        ("Trạng thái", item.NeedsBankInfo ? "Chờ thông tin tài khoản ngân hàng" : "Chờ chuyển khoản hoàn tiền"),
+                    ],
+                    closingParagraph: guide);
+
+                await email.TrySendAsync(item.Email, $"GameVault - Thông báo hoàn tiền đơn hàng #{item.OrderCode}", body, ct);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[RevokeEmail Error] {item.OrderCode}: {ex.Message}");
+            }
+        }
+
+        return new RevokeGameResultDto(
+            true,
+            revokedOwnersCount,
+            refundsCreatedCount,
+            refundsUpdatedCount,
+            pendingCancelledCount,
+            totalRefundAmount,
+            []);
     }
 
     public async Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default)
@@ -537,10 +760,10 @@ public class AdminService(
     }
 
     public async Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default)
-        => (await GetAdminOrdersPagedAsync(null, null, null, null, ct)).Items;
+        => (await GetAdminOrdersPagedAsync(null, null, null, null, null, ct)).Items;
 
     public async Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(
-        int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default)
+        int? page, int? pageSize, string? q = null, string? status = null, string? source = null, CancellationToken ct = default)
     {
         var query = db.Orders.AsNoTracking()
             .Include(o => o.User)
@@ -568,6 +791,12 @@ public class AdminService(
                 "refund" => query.Where(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded),
                 _ => query.Where(o => o.Status == status)
             };
+        }
+
+        if (!string.IsNullOrWhiteSpace(source) && !string.Equals(source, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            var srcNorm = source.Trim();
+            query = query.Where(o => o.CancellationRequests.Any(r => r.Source == srcNorm));
         }
 
         query = query.OrderByDescending(o => o.CreatedAt);
@@ -639,7 +868,8 @@ public class AdminService(
                         r.Id, r.Status, r.Reason, r.AdminNote, r.RefundMethod, r.RefundReference,
                         r.CreatedAt, r.ReviewedAt, r.RefundedAt,
                         r.RefundBankName, r.RefundAccountNumber, r.RefundAccountHolder,
-                        r.EvidenceImageUrl, r.RefundReceiptImageUrl))
+                        r.EvidenceImageUrl, r.RefundReceiptImageUrl,
+                        r.Source, r.GameId, r.RefundAmount))
                     .ToList(),
                 downloadUsageSummary,
                 playMinutes,
@@ -1245,7 +1475,7 @@ public class AdminService(
         }
 
         var approvedReq = order.CancellationRequests
-            .Where(r => r.Status == CancellationRequestStatus.Approved)
+            .Where(r => r.Status == CancellationRequestStatus.Approved || r.Status == CancellationRequestStatus.AwaitingBankInfo)
             .OrderByDescending(r => r.CreatedAt)
             .FirstOrDefault();
         if (approvedReq != null)
@@ -1258,12 +1488,14 @@ public class AdminService(
             approvedReq.RefundedAt = now;
         }
 
+        var refundAmount = approvedReq?.RefundAmount ?? order.TotalAmount;
+
         db.Notifications.Add(new Notification
         {
             UserId = order.UserId,
             Type = NotificationType.RefundCompleted,
             Title = $"Đã hoàn tiền thành công #{order.OrderCode}",
-            Message = $"Số tiền {order.TotalAmount:N0} {order.Currency} cho đơn hàng #{order.OrderCode} đã được hoàn qua {method} (Mã tham chiếu: {reference}).",
+            Message = $"Số tiền {refundAmount:N0} {order.Currency} cho đơn hàng #{order.OrderCode} đã được hoàn qua {method} (Mã tham chiếu: {reference}).",
             RelatedEntityId = order.Id,
             RelatedEntityType = "Order"
         });

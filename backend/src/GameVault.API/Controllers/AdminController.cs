@@ -112,12 +112,13 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         return Ok(ApiResponse<object>.Ok(new { success = true, status = game.Status }));
     }
 
+    [HttpGet("games/{id:guid}/revoke-preview")]
+    public async Task<ActionResult<ApiResponse<RevokeImpactPreviewDto>>> GetRevokePreview(Guid id, CancellationToken ct)
+        => Ok(ApiResponse<RevokeImpactPreviewDto>.Ok(await admin.GetRevokeImpactPreviewAsync(id, ct)));
+
     [HttpPost("games/{id:guid}/revoke")]
-    public async Task<ActionResult<ApiResponse<object>>> RevokeDistribution(Guid id, [FromBody] RevokeGameDistributionRequest request, CancellationToken ct)
-    {
-        await admin.SetGameDistributionRevokedAsync(id, request, ct);
-        return Ok(ApiResponse<object>.Ok(new { success = true }));
-    }
+    public async Task<ActionResult<ApiResponse<RevokeGameResultDto>>> RevokeDistribution(Guid id, [FromBody] RevokeGameDistributionRequest request, CancellationToken ct)
+        => Ok(ApiResponse<RevokeGameResultDto>.Ok(await admin.SetGameDistributionRevokedAsync(id, request, ct)));
 
     [HttpPost("games/translate")]
     public async Task<ActionResult<ApiResponse<TranslateGameTextResponse>>> TranslateGameText([FromBody] TranslateGameTextRequest request, CancellationToken ct)
@@ -963,9 +964,10 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         [FromQuery] int? pageSize = null,
         [FromQuery] string? q = null,
         [FromQuery] string? status = null,
+        [FromQuery] string? source = null,
         CancellationToken ct = default)
     {
-        var (items, total) = await admin.GetAdminOrdersPagedAsync(page, pageSize, q, status, ct);
+        var (items, total) = await admin.GetAdminOrdersPagedAsync(page, pageSize, q, status, source, ct);
         var effectivePage = Math.Max(1, page ?? 1);
         var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
         return Ok(ApiResponse<IReadOnlyList<AdminOrderDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));

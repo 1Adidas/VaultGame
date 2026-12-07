@@ -57,6 +57,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<LatePaymentTransaction>().HasIndex(x => x.TransactionId);
         modelBuilder.Entity<LatePaymentTransaction>().HasIndex(x => new { x.OrderId, x.Status });
         modelBuilder.Entity<OrderCancellationRequest>().HasIndex(x => new { x.OrderId, x.Status });
+        modelBuilder.Entity<OrderCancellationRequest>().HasIndex(x => new { x.OrderId, x.GameId }).IsUnique();
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => x.RequestId).IsUnique();
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.GameId, x.DownloadedAt });
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.UserId, x.GameId });

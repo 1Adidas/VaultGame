@@ -75,3 +75,5 @@ backend/src/GameVault.API/wwwroot/uploads/games/*/installer/*.exe
 !backend/src/GameVault.API/wwwroot/uploads/games/shootv2/installer/4cfa0238-80d8-4475-abac-7a364f31dbc6_Game.zip
 !backend/src/GameVault.API/wwwroot/uploads/games/survival-on-earth/installer/37535633-b650-4d9d-bdb3-490e7bc3c75a_Game.zip
 
+
+graphify-out/

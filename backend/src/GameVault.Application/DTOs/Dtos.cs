@@ -129,7 +129,8 @@ public record OrderCancellationRequestDto(
     string? RefundMethod, string? RefundReference,
     DateTime CreatedAt, DateTime? ReviewedAt, DateTime? RefundedAt,
     string? RefundBankName = null, string? RefundAccountNumber = null, string? RefundAccountHolder = null,
-    string? EvidenceImageUrl = null, string? RefundReceiptImageUrl = null);
+    string? EvidenceImageUrl = null, string? RefundReceiptImageUrl = null,
+    string Source = "Customer", Guid? GameId = null, decimal? RefundAmount = null);
 
 public record CreateOrderRequest(IReadOnlyList<Guid> GameIds);
 public record OrderDto(
@@ -276,6 +277,21 @@ public record ApproveCancellationRequest(string AdminNote, string? RefundMethod 
 public record RejectCancellationRequest(string AdminNote);
 public record CompleteRefundRequest(string RefundReference, string? RefundMethod = null, string? AdminNote = null, string? RefundReceiptImageUrl = null);
 public record RevokeGameDistributionRequest(bool Revoke, string? Reason = null);
+public record RevokeImpactPreviewDto(
+    int OwnerCount,
+    int PaidOrderCount,
+    decimal TotalRefundAmount,
+    int FreeOrGiftCount,
+    int PendingOrderCount);
+public record RevokeGameResultDto(
+    bool Success,
+    int RevokedOwnersCount,
+    int RefundsCreatedCount,
+    int RefundsUpdatedCount,
+    int PendingOrdersCancelledCount,
+    decimal TotalRefundAmount,
+    IReadOnlyList<string> FailedOrderCodes);
+public record SubmitRefundBankInfoRequest(string BankName, string AccountNumber, string AccountHolder);
 
 public record LatePaymentDto(
     Guid Id, Guid OrderId, string OrderCode, string BuyerEmail, string BuyerFullName,

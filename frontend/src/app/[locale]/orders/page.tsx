@@ -60,6 +60,8 @@ export default function OrdersPage() {
   const { data: libraryData } = useLibrary(true);
 
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [bankFormOrderId, setBankFormOrderId] = useState<string | null>(null);
+  const [submittingBankInfo, setSubmittingBankInfo] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [refundBankName, setRefundBankName] = useState("");
   const [bankDropdownOpen, setBankDropdownOpen] = useState(false);
@@ -91,6 +93,49 @@ export default function OrdersPage() {
     if (s === "Rejected") return isVi ? "Từ chối" : isZh ? "已拒绝" : "Rejected";
     if (s === "Refunded") return isVi ? "Đã hoàn tiền" : isZh ? "已退款" : "Refunded";
     return s;
+  };
+
+  const handleSubmitBankInfo = async (orderId: string) => {
+    const matchedBank = POPULAR_VN_BANKS.find(
+      (b) =>
+        b.name.toLowerCase() === refundBankName.trim().toLowerCase() ||
+        b.code.toLowerCase() === refundBankName.trim().toLowerCase()
+    );
+    if (!matchedBank) {
+      toastError(isVi ? "Vui lòng chọn ngân hàng hợp lệ từ danh sách gợi ý." : "Please select a valid bank.");
+      return;
+    }
+    const cleanAccNum = refundAccountNumber.trim();
+    if (!/^\d{6,20}$/.test(cleanAccNum)) {
+      toastError(isVi ? "Số tài khoản ngân hàng phải gồm 6–20 chữ số." : "Bank account number must be 6–20 digits.");
+      return;
+    }
+    const cleanHolder = refundAccountHolder.trim();
+    if (cleanHolder.length < 4 || /\d/.test(cleanHolder)) {
+      toastError(isVi ? "Tên chủ tài khoản không hợp lệ (tối thiểu 4 ký tự, không chứa số)." : "Invalid account holder name.");
+      return;
+    }
+    setSubmittingBankInfo(true);
+    try {
+      await api.post(`/orders/${orderId}/refund-bank-info`, {
+        bankName: matchedBank.name,
+        accountNumber: cleanAccNum,
+        accountHolder: cleanHolder.toUpperCase(),
+      });
+      await refetch();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("gv:refresh-notifications"));
+      }
+      setBankFormOrderId(null);
+      setRefundBankName("");
+      setRefundAccountNumber("");
+      setRefundAccountHolder("");
+      toastSuccess(isVi ? "Đã gửi thông tin tài khoản nhận hoàn tiền!" : "Refund bank details submitted!");
+    } catch (err: any) {
+      toastError(err?.response?.data?.error?.message || "Không thể lưu thông tin tài khoản.");
+    } finally {
+      setSubmittingBankInfo(false);
+    }
   };
 
   const handleCancelPending = async (orderId: string) => {
@@ -347,6 +392,7 @@ export default function OrdersPage() {
             const savings = totalOriginal - totalPaid;
 
             const cancelRequests = Array.isArray(o.cancellationRequests) ? o.cancellationRequests : [];
+            const latestReq = cancelRequests[0];
             const maxAttempts = typeof o.maxCancellationAttempts === "number" ? o.maxCancellationAttempts : 3;
             const remainingAttempts = Math.max(0, maxAttempts - cancelRequests.length);
 
@@ -536,6 +582,28 @@ export default function OrdersPage() {
                       </Link>
                     )}
 
+                    {o.status === "CancellationApproved" && latestReq?.status === "AwaitingBankInfo" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBankFormOrderId(bankFormOrderId === o.id ? null : o.id);
+                          setRefundBankName("");
+                          setRefundAccountNumber("");
+                          setRefundAccountHolder("");
+                          setBankDropdownOpen(false);
+                        }}
+                        className="text-xs flex items-center gap-1.5 py-1.5 px-3 rounded-lg border font-semibold bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/25 transition cursor-pointer"
+                      >
+                        <span>
+                          {bankFormOrderId === o.id
+                            ? "Đóng biểu mẫu"
+                            : latestReq?.source === "GameRevoked"
+                              ? "Nhập TK nhận hoàn tiền (Thu hồi game)"
+                              : "Nhập TK nhận hoàn tiền"}
+                        </span>
+                      </button>
+                    )}
+
                     {o.status === "Paid" && !isEligibleForRefund && (o.totalAmount ?? 0) > 0 && (
                       <span className="text-[11px] text-zinc-500">
                         {o.refundIneligibleReason === "REFUND_GAME_DOWNLOADED"
@@ -565,6 +633,97 @@ export default function OrdersPage() {
                     )}
                   </div>
                 </div>
+
+                {/* Inline Bank Info Box when AwaitingBankInfo */}
+                {bankFormOrderId === o.id && (
+                  <div className="border-t border-white/[0.08] bg-[#080B11] p-6 space-y-4">
+                    <p className="text-xs text-amber-200">
+                      {latestReq?.source === "GameRevoked"
+                        ? `Trò chơi trong đơn này đã bị thu hồi phân phối. Vui lòng nhập tài khoản ngân hàng để nhận hoàn tiền ${formatPrice(latestReq?.refundAmount ?? o.totalAmount, o.currency)}.`
+                        : "Vui lòng cung cấp tài khoản ngân hàng để quản trị viên chuyển khoản hoàn tiền."}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1 relative">
+                        <label className="text-[11px] font-semibold text-zinc-300 block">Ngân hàng nhận tiền hoàn *</label>
+                        <input
+                          type="text"
+                          value={refundBankName}
+                          onFocus={() => setBankDropdownOpen(true)}
+                          onBlur={() => window.setTimeout(() => setBankDropdownOpen(false), 150)}
+                          onChange={(e) => {
+                            setRefundBankName(e.target.value);
+                            setBankDropdownOpen(true);
+                          }}
+                          placeholder="Chọn hoặc gõ tên NH (MB, VCB...)"
+                          className="w-full rounded-lg border border-white/10 bg-[#0E131E] px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-500 outline-none focus:border-white/30"
+                        />
+                        {bankDropdownOpen && (() => {
+                          const q = refundBankName.trim().toLowerCase();
+                          const matched = POPULAR_VN_BANKS.filter(
+                            (b) => !q || b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q)
+                          );
+                          if (matched.length === 0) return null;
+                          return (
+                            <div className="absolute left-0 right-0 top-full mt-1 z-30 max-h-48 overflow-y-auto rounded-lg border border-white/15 bg-[#0E131E] shadow-2xl divide-y divide-white/[0.05]">
+                              {matched.map((b) => (
+                                <button
+                                  key={b.code}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setRefundBankName(b.name);
+                                    setBankDropdownOpen(false);
+                                  }}
+                                  className="w-full px-3 py-2 text-left text-xs text-zinc-200 hover:bg-white/[0.08] flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <span>{b.name}</span>
+                                  <span className="text-[10px] font-mono text-zinc-400">{b.code}</span>
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300 block">Số tài khoản *</label>
+                        <input
+                          type="text"
+                          value={refundAccountNumber}
+                          onChange={(e) => setRefundAccountNumber(e.target.value)}
+                          placeholder="Nhập số tài khoản..."
+                          className="w-full rounded-lg border border-white/10 bg-[#0E131E] px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-500 outline-none focus:border-white/30"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-zinc-300 block">Chủ tài khoản *</label>
+                        <input
+                          type="text"
+                          value={refundAccountHolder}
+                          onChange={(e) => setRefundAccountHolder(e.target.value)}
+                          placeholder="NGUYEN VAN A"
+                          className="w-full rounded-lg border border-white/10 bg-[#0E131E] px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-500 outline-none focus:border-white/30 uppercase"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBankFormOrderId(null)}
+                        className="px-4 py-2 rounded-lg border border-white/10 text-xs text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submittingBankInfo}
+                        onClick={() => handleSubmitBankInfo(o.id)}
+                        className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+                      >
+                        {submittingBankInfo ? "Đang lưu..." : "Gửi thông tin tài khoản"}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Inline Cancel Reason Box */}
                 {cancellingOrderId === o.id && (

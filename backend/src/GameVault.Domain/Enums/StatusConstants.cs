@@ -53,8 +53,15 @@ public static class CancellationRequestStatus
 {
     public const string Pending = "Pending";
     public const string Approved = "Approved";
+    public const string AwaitingBankInfo = "AwaitingBankInfo";
     public const string Rejected = "Rejected";
     public const string Refunded = "Refunded";
+}
+
+public static class RefundSource
+{
+    public const string Customer = "Customer";
+    public const string GameRevoked = "GameRevoked";
 }
 
 public static class DownloadHistoryStatus

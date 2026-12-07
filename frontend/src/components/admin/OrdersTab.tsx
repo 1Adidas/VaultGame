@@ -9,7 +9,7 @@ import { Button, Card } from "@/components/ui/button";
 import { useToastStore } from "@/lib/toast/store";
 import { useAdminStats } from "@/hooks/useGames";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, XCircle, AlertTriangle, Clock, CreditCard, Search, X, Eye, Loader2, Copy, Check, ImagePlus, ChevronDown } from "lucide-react";
+import { CheckCircle2, XCircle, AlertTriangle, CreditCard, Search, X, Eye, Loader2, Copy, Check, ImagePlus, ChevronDown } from "lucide-react";
 
 const REFUND_METHOD_OPTIONS = [
   { value: "Chuyển Khoản", label: "Chuyển khoản ngân hàng" },
@@ -22,6 +22,9 @@ type RefundModalOrder = {
   buyerFullName: string;
   buyerEmail: string;
   totalAmount: number;
+  refundAmount?: number;
+  source?: string;
+  latestReqStatus?: string;
   createdAt: string;
   items: { gameTitle: string; lineTotal?: number }[];
   refundMethod?: string;
@@ -52,7 +55,7 @@ function OrderSummaryBlock({ order }: { order: RefundModalOrder }) {
       <div className="flex items-center justify-between gap-3 pt-1.5 border-t border-white/[0.06]">
         <span className="text-zinc-300 font-medium">Số tiền hoàn</span>
         <span className="font-mono tabular-nums text-sm font-bold text-white">
-          {formatPrice(order.totalAmount)}
+          {formatPrice(order.refundAmount ?? order.totalAmount)}
         </span>
       </div>
     </div>
@@ -173,10 +176,14 @@ export default function OrdersTab() {
   const isZh = locale === "zh";
 
   const initialFilterParam = searchParams.get("filter") as OrderFilter | null;
+  const initialSourceParam = searchParams.get("source") ?? "all";
   const initialQueryParam = searchParams.get("q")?.trim() ?? "";
 
   const [statusFilter, setStatusFilter] = useState<OrderFilter>(
     initialFilterParam && VALID_FILTERS.includes(initialFilterParam) ? initialFilterParam : "all"
+  );
+  const [sourceFilter, setSourceFilter] = useState<string>(
+    initialSourceParam === "Customer" || initialSourceParam === "GameRevoked" ? initialSourceParam : "all"
   );
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState(initialQueryParam);
@@ -187,6 +194,11 @@ export default function OrdersTab() {
     const filterParam = searchParams.get("filter") as OrderFilter | null;
     if (filterParam && VALID_FILTERS.includes(filterParam)) {
       setStatusFilter(filterParam);
+      setPage(1);
+    }
+    const srcParam = searchParams.get("source");
+    if (srcParam === "Customer" || srcParam === "GameRevoked" || srcParam === "all") {
+      setSourceFilter(srcParam);
       setPage(1);
     }
     const qParam = searchParams.get("q")?.trim();
@@ -200,7 +212,7 @@ export default function OrdersTab() {
   const { data: adminStats, refetch: refetchAdminStats } = useAdminStats();
 
   const { data: ordersResponse, isLoading, refetch: refetchOrders } = useQuery({
-    queryKey: ["admin-orders-list", page, searchQuery, statusFilter],
+    queryKey: ["admin-orders-list", page, searchQuery, statusFilter, sourceFilter],
     queryFn: async () => {
       const { data } = await api.get<ApiResponse<any[]>>("/admin/orders", {
         params: {
@@ -208,6 +220,7 @@ export default function OrdersTab() {
           pageSize,
           q: searchQuery || undefined,
           status: statusFilter !== "late" && statusFilter !== "all" ? statusFilter : undefined,
+          source: sourceFilter !== "all" ? sourceFilter : undefined,
         },
       });
       return { items: data.data ?? [], meta: data.meta };
@@ -242,6 +255,7 @@ export default function OrdersTab() {
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
 
   const buildRefundModalOrder = (o: any): RefundModalOrder => {
+    const latestReq = (o.cancellationRequests ?? [])[0];
     const bankReq = (o.cancellationRequests ?? []).find(
       (r: any) => r.refundAccountNumber || r.refundBankName || r.refundAccountHolder
     );
@@ -251,6 +265,9 @@ export default function OrdersTab() {
       buyerFullName: o.buyerFullName || "Khách hàng",
       buyerEmail: o.buyerEmail || "",
       totalAmount: Number(o.totalAmount ?? 0),
+      refundAmount: latestReq?.refundAmount ?? undefined,
+      source: latestReq?.source ?? "Customer",
+      latestReqStatus: latestReq?.status,
       createdAt: o.createdAt,
       items: Array.isArray(o.items) ? o.items : [],
       refundMethod: o.refundMethod,
@@ -499,7 +516,7 @@ export default function OrdersTab() {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-3xl font-bold text-white">Quản Lý Đơn Hàng & Đối Soát</h1>
           <p className="text-sm text-zinc-400 mt-1">Theo dõi giao dịch, quy trình hoàn tiền 2 bước và đối soát thanh toán QR quá hạn.</p>
@@ -594,17 +611,80 @@ export default function OrdersTab() {
         </div>
       </div>
 
+      {/* Refund Source Filter Bar */}
+      {(statusFilter === "refund" || sourceFilter !== "all") && statusFilter !== "late" && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-zinc-400 font-medium mr-1">Nguồn hoàn tiền:</span>
+          {[
+            { id: "all", label: "Tất cả nguồn" },
+            { id: "Customer", label: "Khách yêu cầu" },
+            { id: "GameRevoked", label: "Thu hồi game" },
+          ].map((src) => (
+            <button
+              key={src.id}
+              type="button"
+              onClick={() => {
+                setSourceFilter(src.id);
+                setPage(1);
+              }}
+              className={`px-3 py-1 rounded-lg border font-medium transition cursor-pointer ${
+                sourceFilter === src.id
+                  ? src.id === "GameRevoked"
+                    ? "bg-rose-500/15 border-rose-500/35 text-rose-300"
+                    : "bg-white/[0.1] border-white/[0.2] text-white"
+                  : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white"
+              }`}
+            >
+              {src.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {statusFilter === "late" ? (
-        <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur overflow-hidden">
-          <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-            <Clock className="size-4 text-amber-400" />
-            Danh sách giao dịch webhook nhận sau khi QR hết hạn / bất thường
-          </h3>
-          {loadingLate ? (
-            <p className="text-sm text-zinc-500">Đang tải dữ liệu giao dịch trễ...</p>
-          ) : latePayments.length === 0 ? (
-            <p className="text-sm text-zinc-500 py-6 text-center">Không có giao dịch trễ nào cần đối soát.</p>
-          ) : (
+        loadingLate ? (
+          <Card
+            role="status"
+            className="px-6 py-4 bg-zinc-900/40 border-white/5 backdrop-blur flex items-center justify-between gap-4"
+          >
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h3 className="text-sm font-semibold text-white">Giao dịch QR quá hạn</h3>
+              <p className="text-[13px] text-zinc-400">Đang tải dữ liệu đối soát...</p>
+            </div>
+          </Card>
+        ) : latePayments.length === 0 ? (
+          <Card
+            role="status"
+            className="px-6 py-4 bg-zinc-900/40 border-white/5 backdrop-blur flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h3 className="text-sm font-semibold text-white">Giao dịch QR quá hạn</h3>
+              <span className="text-[13px] text-zinc-400">
+                Không có giao dịch nào cần đối soát.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refetchLatePayments()}
+              className="text-[13px] font-medium text-zinc-300 hover:text-white px-3 py-1.5 rounded-lg bg-zinc-900/50 border border-white/[0.08] hover:border-white/20 transition cursor-pointer"
+            >
+              Làm mới
+            </button>
+          </Card>
+        ) : (
+          <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur overflow-hidden">
+            <div className="flex items-center justify-between gap-4 mb-4">
+              <h3 className="text-base font-semibold text-white">
+                Giao dịch QR quá hạn ({latePayments.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => void refetchLatePayments()}
+                className="text-[13px] font-medium text-zinc-300 hover:text-white px-3 py-1.5 rounded-lg bg-zinc-900/50 border border-white/[0.08] hover:border-white/20 transition cursor-pointer"
+              >
+                Làm mới
+              </button>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm text-zinc-400">
                 <thead>
@@ -676,8 +756,8 @@ export default function OrdersTab() {
                 </tbody>
               </table>
             </div>
-          )}
-        </Card>
+          </Card>
+        )
       ) : (
         <Card className="p-6 bg-zinc-900/40 border-white/5 backdrop-blur overflow-hidden">
           <div className="overflow-x-auto">
@@ -731,6 +811,21 @@ export default function OrdersTab() {
                           <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusStyle(o.status)}`}>
                             {getStatusLabel(o.status)}
                           </span>
+                          {o.cancellationRequests?.[0]?.source === "GameRevoked" && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-rose-500/15 text-rose-300 border-rose-500/30">
+                              Thu hồi game
+                            </span>
+                          )}
+                          {o.cancellationRequests?.[0]?.source === "Customer" && (o.status === "CancellationPending" || o.status === "CancellationApproved" || o.status === "Refunded") && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium border bg-white/[0.05] text-zinc-300 border-white/[0.1]">
+                              Khách yêu cầu
+                            </span>
+                          )}
+                          {o.cancellationRequests?.[0]?.status === "AwaitingBankInfo" && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30">
+                              Chờ thông tin TK
+                            </span>
+                          )}
                           {o.isOverdueRefund && (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-rose-500/15 text-rose-400 border-rose-500/30">
                               Quá hạn &gt;24h
@@ -1387,14 +1482,18 @@ export default function OrdersTab() {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <h3 className="text-base font-semibold text-white">
-                    Hoàn tất hoàn tiền
+                    {completingRefundOrder.source === "GameRevoked"
+                      ? "Hoàn tiền do thu hồi game"
+                      : "Hoàn tất hoàn tiền"}
                   </h3>
                   <span className="font-mono tabular-nums text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white/[0.07] text-zinc-200">
                     {completingRefundOrder.code}
                   </span>
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
-                    Bước 2/2
-                  </span>
+                  {completingRefundOrder.source !== "GameRevoked" && (
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
+                      Bước 2/2
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1413,6 +1512,11 @@ export default function OrdersTab() {
 
             <div className="space-y-2.5">
               <OrderSummaryBlock order={completingRefundOrder} />
+              {completingRefundOrder.latestReqStatus === "AwaitingBankInfo" && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                  Khách hàng chưa cung cấp tài khoản ngân hàng nhận hoàn tiền (trạng thái: Chờ thông tin tài khoản).
+                </div>
+              )}
               <RefundBankCard
                 bankName={completingRefundOrder.bankName}
                 accountNumber={completingRefundOrder.bankAccountNumber}
