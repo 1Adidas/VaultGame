@@ -61,7 +61,6 @@ public static class CancellationRequestStatus
 public static class RefundSource
 {
     public const string Customer = "Customer";
-    public const string GameRevoked = "GameRevoked";
 }
 
 public static class DownloadHistoryStatus

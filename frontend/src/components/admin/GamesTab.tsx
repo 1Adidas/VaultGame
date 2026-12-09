@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, Fragment } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { useAdminStats, useCategories } from "@/hooks/useGames";
 import { useAuthStore } from "@/lib/auth/store";
@@ -18,7 +19,7 @@ import {
   XCircle, ToggleLeft, ToggleRight, Info, PlusCircle, Save, ExternalLink,
   Bot, AlertTriangle, BarChart3, TrendingUp, Clock, ArrowUpRight, Download, Settings,
   Sparkles, Globe, Loader2, Languages, Image as ImageIcon, Film, HardDrive,
-  Package, CreditCard, Shield, RefreshCw, ChevronDown, ArrowUpDown, Check, X
+  Package, CreditCard, RefreshCw, ChevronDown, ArrowUpDown, Check, X
 } from "lucide-react";
 import { DropzoneFileInput } from "./DropzoneFileInput";
 import { generateSlug } from "./adminUtils";
@@ -64,7 +65,6 @@ interface AdminGameListItem {
   purchaseCount: number;
   freeClaimCount: number;
   hasOrders: boolean;
-  isDistributionRevoked: boolean;
 }
 
 interface AdminGameDetail {
@@ -101,8 +101,6 @@ interface AdminGameDetail {
   hasFile: boolean;
   purchaseCount: number;
   freeClaimCount: number;
-  isDistributionRevoked: boolean;
-  revokeReason?: string | null;
 }
 
 interface AdminGameModalState extends AdminGameDetail {
@@ -134,37 +132,35 @@ interface TagItem {
   slug: string;
 }
 
-interface RevokeImpactPreview {
-  ownerCount: number;
-  paidOrderCount: number;
-  totalRefundAmount: number;
-  freeOrGiftCount: number;
-  pendingOrderCount: number;
-}
-
-interface RevokeGameResult {
-  success: boolean;
-  revokedOwnersCount: number;
-  refundsCreatedCount: number;
-  refundsUpdatedCount: number;
-  pendingOrdersCancelledCount: number;
-  totalRefundAmount: number;
-  failedOrderCodes: string[];
-}
-
 export default function GamesTab() {
   const locale = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { data: categories } = useCategories();
   const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [searchInput, setSearchInput] = useState(() => searchParams.get("q")?.trim() ?? "");
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q")?.trim() ?? "");
+  const [statusFilter, setStatusFilter] = useState<string>(() => searchParams.get("status") ?? "all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [missingInfoOnly, setMissingInfoOnly] = useState(false);
+  const [missingInfoOnly, setMissingInfoOnly] = useState(() => searchParams.get("missing") === "1");
+  const [gameIdFilter, setGameIdFilter] = useState<string>(() => searchParams.get("gameId")?.trim() ?? "");
   const [sortBy, setSortBy] = useState<"title" | "price" | "purchases" | "downloads" | "demos" | "wishlist" | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [openStatusMenuId, setOpenStatusMenuId] = useState<string | null>(null);
   const pageSize = 20;
+
+  useEffect(() => {
+    const qParam = searchParams.get("q")?.trim() ?? "";
+    const statusParam = searchParams.get("status") ?? "all";
+    const missingParam = searchParams.get("missing") === "1";
+    const gidParam = searchParams.get("gameId")?.trim() ?? "";
+    setSearchInput(qParam);
+    setSearchQuery(qParam);
+    setStatusFilter(statusParam);
+    setMissingInfoOnly(missingParam);
+    setGameIdFilter(gidParam);
+    setPage(1);
+  }, [searchParams]);
 
   // Live debounced search
   useEffect(() => {
@@ -184,10 +180,17 @@ export default function GamesTab() {
 
   // Queries
   const { data: gamesResponse, refetch: refetchGames } = useQuery({
-    queryKey: ["admin-games-list", page, searchQuery],
+    queryKey: ["admin-games-list", page, searchQuery, statusFilter, missingInfoOnly, gameIdFilter],
     queryFn: async () => {
       const { data } = await api.get<ApiResponse<AdminGameListItem[]>>("/admin/games", {
-        params: { page, pageSize, q: searchQuery || undefined },
+        params: {
+          page,
+          pageSize,
+          q: searchQuery || undefined,
+          status: statusFilter !== "all" ? statusFilter : undefined,
+          missing: missingInfoOnly ? true : undefined,
+          gameId: gameIdFilter || undefined,
+        },
       });
       return { items: data.data ?? [], meta: data.meta };
     }
@@ -205,49 +208,6 @@ export default function GamesTab() {
   const [editingGame, setEditingGame] = useState<AdminGameModalState | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [selectedGameForUpload, setSelectedGameForUpload] = useState<AdminUploadModalState | null>(null);
-  const [revokingGame, setRevokingGame] = useState<{
-    id: string;
-    title: string;
-    isRevoked: boolean;
-    ownerCount: number;
-  } | null>(null);
-  const [revokePreview, setRevokePreview] = useState<RevokeImpactPreview | null>(null);
-  const [loadingRevokePreview, setLoadingRevokePreview] = useState(false);
-  const [lastRevokeRefundCount, setLastRevokeRefundCount] = useState<number>(0);
-  const [revokeCategory, setRevokeCategory] = useState<string>("");
-  const [revokeReason, setRevokeReason] = useState("");
-  const [revokeConfirmText, setRevokeConfirmText] = useState("");
-  const [submittingRevoke, setSubmittingRevoke] = useState(false);
-  const cancelRevokeBtnRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (!revokingGame) {
-      setRevokePreview(null);
-      return;
-    }
-    const t = setTimeout(() => cancelRevokeBtnRef.current?.focus(), 0);
-    if (!revokingGame.isRevoked) {
-      setLoadingRevokePreview(true);
-      api
-        .get<ApiResponse<RevokeImpactPreview>>(`/admin/games/${revokingGame.id}/revoke-preview`)
-        .then((res) => setRevokePreview(res.data?.data ?? null))
-        .catch(() => setRevokePreview(null))
-        .finally(() => setLoadingRevokePreview(false));
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submittingRevoke) {
-        setRevokingGame(null);
-        setRevokeCategory("");
-        setRevokeReason("");
-        setRevokeConfirmText("");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [revokingGame, submittingRevoke]);
 
   // Form fields
   const [title, setTitle] = useState("");
@@ -666,70 +626,6 @@ export default function GamesTab() {
             ? `删除游戏失败: ${errMsg}`
             : `Failed to delete game: ${errMsg}`
       );
-    }
-  };
-
-  const handleToggleRevoke = async () => {
-    if (!revokingGame) return;
-    const nextRevoke = !revokingGame.isRevoked;
-    const trimmedReason = revokeReason.trim();
-    if (nextRevoke) {
-      if (!revokeCategory) {
-        useToastStore.getState().error("Vui lòng chọn loại lý do thu hồi.");
-        return;
-      }
-      if (trimmedReason.length < 20) {
-        useToastStore.getState().error("Ghi chú lý do cần tối thiểu 20 ký tự.");
-        return;
-      }
-      if (revokeConfirmText.trim() !== revokingGame.title.trim()) {
-        useToastStore.getState().error(`Vui lòng gõ chính xác "${revokingGame.title}" để xác nhận.`);
-        return;
-      }
-    }
-    const payloadReason = nextRevoke
-      ? `[${revokeCategory}] ${trimmedReason}`
-      : trimmedReason || undefined;
-
-    setSubmittingRevoke(true);
-    try {
-      const res = await api.post<ApiResponse<RevokeGameResult>>(`/admin/games/${revokingGame.id}/revoke`, {
-        revoke: nextRevoke,
-        reason: payloadReason,
-      });
-      const result = res.data?.data;
-      const refundJobs = (result?.refundsCreatedCount ?? 0) + (result?.refundsUpdatedCount ?? 0);
-      if (nextRevoke) {
-        setLastRevokeRefundCount(refundJobs);
-      } else {
-        setLastRevokeRefundCount(0);
-      }
-      refetchGames();
-      setEditingGame((prev) =>
-        prev && prev.id === revokingGame.id
-          ? { ...prev, isDistributionRevoked: nextRevoke, status: nextRevoke && prev.status === "Published" ? "Archived" : prev.status }
-          : prev
-      );
-      if (nextRevoke && status === "Published") {
-        setStatus("Archived");
-      }
-      setRevokingGame(null);
-      setRevokeCategory("");
-      setRevokeReason("");
-      setRevokeConfirmText("");
-      useToastStore.getState().success(
-        nextRevoke
-          ? refundJobs > 0
-            ? `Đã thu hồi game và chuyển ${refundJobs} đơn sang hàng đợi hoàn tiền.`
-            : "Đã thu hồi quyền phân phối trò chơi."
-          : "Đã khôi phục quyền phân phối trò chơi."
-      );
-    } catch (error: unknown) {
-      console.error("Toggle revoke error:", error);
-      const errMsg = getApiErrorMessage(error, "Unknown error");
-      useToastStore.getState().error(errMsg);
-    } finally {
-      setSubmittingRevoke(false);
     }
   };
 
@@ -1542,59 +1438,6 @@ export default function GamesTab() {
               </div>
             </div>
 
-            {editingGame && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-zinc-950/60 px-4 py-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                    <Shield className={`size-4 ${editingGame.isDistributionRevoked ? "text-rose-400" : "text-zinc-400"}`} />
-                    <span>
-                      Quyền phân phối:{" "}
-                      {editingGame.isDistributionRevoked ? (
-                        <span className="text-rose-400">Đã thu hồi (chặn tải &amp; khởi chạy)</span>
-                      ) : (
-                        <span className="text-emerald-400">Bình thường</span>
-                      )}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-400">
-                    Khóa quyền tải và chơi của người đã mua khi vi phạm bản quyền hoặc gặp lỗi nghiêm trọng.
-                  </p>
-                  {editingGame.isDistributionRevoked && (
-                    <Link
-                      href={`/${locale}/admin?tab=orders&filter=refund&source=GameRevoked`}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200 underline underline-offset-4 pt-1"
-                    >
-                      <span>
-                        Xem yêu cầu hoàn tiền{lastRevokeRefundCount > 0 ? ` (${lastRevokeRefundCount} đơn vừa tạo)` : ""} →
-                      </span>
-                    </Link>
-                  )}
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={editingGame.isDistributionRevoked ? "outline" : "danger"}
-                  onClick={() => {
-                    setRevokingGame({
-                      id: editingGame.id,
-                      title: editingGame.title || title,
-                      isRevoked: !!editingGame.isDistributionRevoked,
-                      ownerCount: (editingGame.purchaseCount ?? 0) + (editingGame.freeClaimCount ?? 0),
-                    });
-                    setRevokeCategory("");
-                    setRevokeReason("");
-                    setRevokeConfirmText("");
-                  }}
-                  className={`text-xs font-semibold shadow-none ${editingGame.isDistributionRevoked
-                      ? "bg-emerald-600/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-600 hover:text-white"
-                      : "bg-rose-600/15 text-rose-300 border-rose-500/30 hover:bg-rose-600 hover:text-white"
-                    }`}
-                >
-                  {editingGame.isDistributionRevoked ? "Khôi phục phân phối" : "Thu hồi phân phối"}
-                </Button>
-              </div>
-            )}
-
             {/* System Requirements */}
             <div className="p-4 bg-zinc-950/40 rounded-2xl border border-white/5 space-y-4">
               <h3 className="font-semibold text-violet-400 text-sm">Yêu Cầu Cấu Hình Hệ Thống</h3>
@@ -2358,6 +2201,22 @@ export default function GamesTab() {
               >
                 Thiếu thông tin
               </button>
+
+              {gameIdFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGameIdFilter("");
+                    setSearchInput("");
+                    setSearchQuery("");
+                    router.replace(`/${locale}/admin?tab=games`, { scroll: false });
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#6D4AE0]/40 bg-[#6D4AE0]/15 text-xs font-medium text-[#B7A4FF] hover:text-white transition cursor-pointer"
+                >
+                  <span>Đang lọc theo 1 game</span>
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
 
             <span className="text-xs text-zinc-300 font-mono tabular-nums">
@@ -2455,11 +2314,6 @@ export default function GamesTab() {
                             )}
                             <div className="min-w-[130px] max-w-[210px] space-y-1">
                               <span className="font-semibold text-zinc-100 block truncate" title={g.title}>{g.title}</span>
-                              {g.isDistributionRevoked && (
-                                <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/25">
-                                  Đã thu hồi phân phối
-                                </span>
-                              )}
                             </div>
                           </div>
                         </td>
@@ -2650,227 +2504,6 @@ export default function GamesTab() {
           )}
         </Card>
       )}
-
-      {revokingGame && (() => {
-        const isRestoring = revokingGame.isRevoked;
-        const trimmedReason = revokeReason.trim();
-        const isReasonValid = trimmedReason.length >= 20;
-        const isNameMatched = revokeConfirmText.trim() === revokingGame.title.trim();
-        const canSubmit = isRestoring || (Boolean(revokeCategory) && isReasonValid && isNameMatched);
-        const hasDraft = Boolean(revokeCategory || trimmedReason || revokeConfirmText.trim());
-
-        const closeModal = () => {
-          if (submittingRevoke) return;
-          setRevokingGame(null);
-          setRevokeCategory("");
-          setRevokeReason("");
-          setRevokeConfirmText("");
-        };
-
-        const REVOKE_CATEGORIES = [
-          "Vi phạm bản quyền / DMCA",
-          "Vi phạm chính sách nền tảng",
-          "Lỗi nghiêm trọng (bảo mật, mã độc)",
-          "Yêu cầu từ nhà phát hành",
-          "Khác",
-        ];
-
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
-            onClick={() => {
-              if (!hasDraft) closeModal();
-            }}
-          >
-            <Card
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="revoke-modal-title"
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg bg-[#11151E] border border-white/[0.12] p-6 shadow-2xl space-y-5 rounded-2xl"
-            >
-              {/* Header with explicit Close button */}
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Shield className={`size-5 shrink-0 ${isRestoring ? "text-emerald-400" : "text-rose-400"}`} />
-                  <h3 id="revoke-modal-title" className="text-lg font-bold text-white truncate">
-                    {isRestoring
-                      ? `Khôi phục phân phối: ${revokingGame.title}`
-                      : `Thu hồi phân phối: ${revokingGame.title}`}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  disabled={submittingRevoke}
-                  aria-label="Đóng hộp thoại"
-                  className="size-9 -mr-1.5 -mt-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] inline-flex items-center justify-center transition cursor-pointer shrink-0"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-
-              {/* Impact / Warning Block */}
-              {isRestoring ? (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-[13px] text-emerald-100 leading-relaxed">
-                  Khôi phục sẽ cho phép <strong>{revokingGame.ownerCount}</strong> người sở hữu hợp lệ tải lại bộ cài và khởi chạy game bình thường.
-                </div>
-              ) : (
-                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-[13px] text-rose-100 space-y-1.5 leading-relaxed">
-                  <p className="font-semibold text-white">
-                    Game sẽ bị gỡ khỏi cửa hàng, ẩn khỏi bảng xếp hạng và chặn tải/khởi chạy ngay lập tức.
-                  </p>
-                  <p className="text-rose-200/90 text-xs">
-                    {revokingGame.ownerCount} người đang sở hữu sẽ mất quyền truy cập · Có thể khôi phục lại trong trang Quản lý trò chơi.
-                  </p>
-                </div>
-              )}
-
-              {/* Reason Category (when revoking) */}
-              {!isRestoring && (
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-zinc-200 block">
-                    Loại lý do <span className="font-normal text-zinc-400">(bắt buộc, chọn một)</span>
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {REVOKE_CATEGORIES.map((cat) => {
-                      const active = revokeCategory === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => setRevokeCategory(cat)}
-                          className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
-                            active
-                              ? "border-rose-400 bg-rose-500/20 text-white"
-                              : "border-white/[0.14] bg-zinc-950/80 text-zinc-300 hover:border-white/30 hover:text-white"
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Note Input */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="revoke-reason-input" className="text-xs font-semibold text-zinc-200">
-                    {isRestoring ? (
-                      <>Ghi chú khôi phục <span className="font-normal text-zinc-400">(tùy chọn)</span></>
-                    ) : (
-                      <>Ghi chú chi tiết <span className="font-normal text-zinc-400">(bắt buộc, tối thiểu 20 ký tự)</span></>
-                    )}
-                  </label>
-                  {!isRestoring && (
-                    <span className={`text-[11px] font-mono tabular-nums ${isReasonValid ? "text-emerald-400" : "text-zinc-400"}`}>
-                      {trimmedReason.length}/20
-                    </span>
-                  )}
-                </div>
-                <textarea
-                  id="revoke-reason-input"
-                  value={revokeReason}
-                  onChange={(e) => setRevokeReason(e.target.value)}
-                  placeholder={
-                    isRestoring
-                      ? "Ghi chú lý do khôi phục quyền phân phối..."
-                      : "Mô tả điều khoản bị vi phạm hoặc căn cứ thu hồi..."
-                  }
-                  className="w-full h-24 rounded-lg border border-white/20 bg-zinc-950 px-3.5 py-2.5 text-[13px] text-white placeholder:text-zinc-400 outline-none focus:border-rose-400 focus:ring-1 focus:ring-rose-400/40 resize-none transition"
-                />
-                <p className="text-xs text-zinc-400">
-                  Ghi vào nhật ký quản trị nội bộ, không gửi cho người dùng.
-                </p>
-              </div>
-
-              {/* Impact Preview (when revoking) */}
-              {!isRestoring && (
-                <div className="rounded-xl border border-white/[0.1] bg-zinc-950/80 px-3.5 py-2.5 text-xs text-zinc-200 space-y-1">
-                  <span className="font-semibold text-zinc-300 block">Xem trước tác động</span>
-                  {loadingRevokePreview ? (
-                    <span className="text-zinc-400">Đang tính số đơn hàng bị ảnh hưởng...</span>
-                  ) : revokePreview ? (
-                    <>
-                      <p className="font-mono tabular-nums text-white">
-                        {revokePreview.ownerCount} người sở hữu · {revokePreview.paidOrderCount} đơn đã thanh toán · tổng{" "}
-                        <span className="text-amber-300 font-semibold">{formatPrice(revokePreview.totalRefundAmount)}</span>{" "}
-                        sẽ chuyển sang chờ hoàn tiền
-                      </p>
-                      {(revokePreview.freeOrGiftCount > 0 || revokePreview.pendingOrderCount > 0) && (
-                        <p className="text-zinc-400">
-                          {revokePreview.freeOrGiftCount > 0 ? `${revokePreview.freeOrGiftCount} nhận miễn phí/tặng (chỉ thu hồi quyền)` : ""}
-                          {revokePreview.freeOrGiftCount > 0 && revokePreview.pendingOrderCount > 0 ? " · " : ""}
-                          {revokePreview.pendingOrderCount > 0 ? `${revokePreview.pendingOrderCount} đơn chờ thanh toán sẽ bị hủy` : ""}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-zinc-400">{revokingGame.ownerCount} người đang sở hữu game này.</span>
-                  )}
-                </div>
-              )}
-
-              {/* Type Game Title to Confirm (when revoking) */}
-              {!isRestoring && (
-                <div className="space-y-1.5">
-                  <label htmlFor="revoke-confirm-name" className="text-xs font-semibold text-zinc-200 block">
-                    Gõ <span className="font-mono text-white bg-white/[0.08] px-1.5 py-0.5 rounded">{revokingGame.title}</span> để xác nhận
-                  </label>
-                  <input
-                    id="revoke-confirm-name"
-                    type="text"
-                    value={revokeConfirmText}
-                    onChange={(e) => setRevokeConfirmText(e.target.value)}
-                    placeholder={revokingGame.title}
-                    className="w-full h-10 rounded-lg border border-white/20 bg-zinc-950 px-3.5 text-[13px] text-white placeholder:text-zinc-500 outline-none focus:border-rose-400 focus:ring-1 focus:ring-rose-400/40 transition"
-                  />
-                </div>
-              )}
-
-              {/* Actions & Clear Disabled Explanation */}
-              <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-zinc-400">
-                  {!isRestoring && !canSubmit
-                    ? "Chọn lý do, nhập đủ 20 ký tự và gõ đúng tên game."
-                    : ""}
-                </span>
-                <div className="flex items-center gap-2.5 ml-auto">
-                  <button
-                    ref={cancelRevokeBtnRef}
-                    type="button"
-                    onClick={closeModal}
-                    disabled={submittingRevoke}
-                    className="h-10 px-4 rounded-lg border border-white/[0.15] bg-white/[0.06] hover:bg-white/[0.12] text-[13px] font-medium text-zinc-100 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleToggleRevoke}
-                    disabled={submittingRevoke || !canSubmit}
-                    className={`h-10 px-5 rounded-lg text-[13px] font-semibold transition ${
-                      isRestoring
-                        ? "bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        : canSubmit
-                          ? "bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
-                          : "bg-rose-950/60 text-rose-300/50 border border-rose-500/20 cursor-not-allowed"
-                    }`}
-                  >
-                    {submittingRevoke
-                      ? "Đang xử lý..."
-                      : isRestoring
-                        ? "Xác nhận khôi phục"
-                        : "Xác nhận thu hồi"}
-                  </button>
-                </div>
-              </div>
-            </Card>
-          </div>
-        );
-      })()}
     </div>
   );
 }

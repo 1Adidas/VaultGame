@@ -31,7 +31,7 @@ public class GameService(AppDbContext db, ICacheService cache, IConfiguration co
             }
         }
 
-        var countQ = db.Games.AsNoTracking().Where(g => g.Status == targetStatus && !g.IsDistributionRevoked);
+        var countQ = db.Games.AsNoTracking().Where(g => g.Status == targetStatus);
 
         if (hasSearchText)
         {
@@ -124,9 +124,6 @@ public class GameService(AppDbContext db, ICacheService cache, IConfiguration co
             wished = await db.Wishlists.AnyAsync(w => w.UserId == userId.Value && w.GameId == baseDetail.Id, ct);
         }
 
-        if (baseDetail.IsDistributionRevoked && !owned)
-            return null;
-
         return userId.HasValue ? baseDetail with { IsOwned = owned, IsWishlisted = wished } : baseDetail;
     }
 
@@ -142,7 +139,7 @@ public class GameService(AppDbContext db, ICacheService cache, IConfiguration co
     {
         var game = await db.Games.Include(g => g.UnityDemo).FirstOrDefaultAsync(g => g.Slug == slug, ct);
         if (game is null) throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
-        if (game.Status != GameStatus.Published || game.IsDistributionRevoked)
+        if (game.Status != GameStatus.Published)
             throw new AppException("DEMO_UNAVAILABLE", "Trò chơi hiện không hỗ trợ chơi thử công khai.", 403);
         if (game.UnityDemo is null || !game.UnityDemo.IsActive)
             throw new AppException("DEMO_NOT_FOUND", "Trò chơi này hiện chưa có bản chơi thử.", 404);
@@ -269,8 +266,6 @@ public class GameService(AppDbContext db, ICacheService cache, IConfiguration co
             g.Status, g.IsFeatured,
             g.Files != null && g.Files.Any(f => f.IsActive),
             g.PurchaseCount,
-            g.FreeClaimCount,
-            g.IsDistributionRevoked,
-            g.RevokeReason);
+            g.FreeClaimCount);
     }
 }

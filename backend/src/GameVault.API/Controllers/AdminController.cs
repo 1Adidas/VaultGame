@@ -19,10 +19,8 @@ namespace GameVault.API.Controllers;
 [ApiController]
 [Authorize(Roles = "Admin")]
 [Route("api/v1/admin")]
-public class AdminController(IAdminService admin, IGoogleDriveService drive, AppDbContext db, ICacheService cache, IAuditLogService auditLog) : ControllerBase
+public class AdminController(IAdminService admin, IGoogleDriveService drive, AppDbContext db, ICacheService cache) : ControllerBase
 {
-    private Guid? CurrentAdminId => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
-    private string CurrentAdminEmail => User.FindFirstValue(ClaimTypes.Email) ?? "admin";
     [HttpGet("dashboard/stats")]
     public async Task<ActionResult<ApiResponse<AdminStatsDto>>> Stats(CancellationToken ct)
         => Ok(ApiResponse<AdminStatsDto>.Ok(await admin.GetStatsAsync(ct)));
@@ -87,10 +85,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }
         else if (string.Equals(normalizedStatus, GameVault.Domain.Enums.GameStatus.Published, StringComparison.OrdinalIgnoreCase))
         {
-            if (game.IsDistributionRevoked)
-            {
-                return BadRequest(ApiResponse<object>.Fail("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối, cần gỡ thu hồi trước khi chuyển sang Published."));
-            }
             game.Status = GameVault.Domain.Enums.GameStatus.Published;
             if (game.PublishedAt is null)
             {
@@ -107,18 +101,9 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.UpdateStatus", "Game", id.ToString(), $"Status -> {game.Status}", ct: ct);
         cache.InvalidateGames();
         return Ok(ApiResponse<object>.Ok(new { success = true, status = game.Status }));
     }
-
-    [HttpGet("games/{id:guid}/revoke-preview")]
-    public async Task<ActionResult<ApiResponse<RevokeImpactPreviewDto>>> GetRevokePreview(Guid id, CancellationToken ct)
-        => Ok(ApiResponse<RevokeImpactPreviewDto>.Ok(await admin.GetRevokeImpactPreviewAsync(id, ct)));
-
-    [HttpPost("games/{id:guid}/revoke")]
-    public async Task<ActionResult<ApiResponse<RevokeGameResultDto>>> RevokeDistribution(Guid id, [FromBody] RevokeGameDistributionRequest request, CancellationToken ct)
-        => Ok(ApiResponse<RevokeGameResultDto>.Ok(await admin.SetGameDistributionRevokedAsync(id, request, ct)));
 
     [HttpPost("games/translate")]
     public async Task<ActionResult<ApiResponse<TranslateGameTextResponse>>> TranslateGameText([FromBody] TranslateGameTextRequest request, CancellationToken ct)
@@ -293,8 +278,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
                     break;
             }
             await db.SaveChangesAsync(ct);
-            await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.UploadAsset", "Game", id.ToString(),
-                $"Uploaded {normalizedType}: {file.FileName} ({file.Length} bytes)", ct: ct);
             cache.InvalidateGames();
             return Ok(ApiResponse<object>.Ok(new { fileId, url }));
         }
@@ -426,7 +409,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         }
         db.GameFiles.RemoveRange(files);
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.DeleteInstaller", "Game", id.ToString(), $"Removed {files.Count} installer file(s)", ct: ct);
         cache.InvalidateGames();
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
@@ -968,9 +950,12 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         [FromQuery] string? q = null,
         [FromQuery] string? status = null,
         [FromQuery] string? source = null,
+        [FromQuery] string? from = null,
+        [FromQuery] string? to = null,
+        [FromQuery] Guid? gameId = null,
         CancellationToken ct = default)
     {
-        var (items, total) = await admin.GetAdminOrdersPagedAsync(page, pageSize, q, status, source, ct);
+        var (items, total) = await admin.GetAdminOrdersPagedAsync(page, pageSize, q, status, source, from, to, gameId, ct);
         var effectivePage = Math.Max(1, page ?? 1);
         var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
         return Ok(ApiResponse<IReadOnlyList<AdminOrderDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));
@@ -1038,10 +1023,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
-    [HttpGet("audit-logs")]
-    public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminAuditLogDto>>>> GetAuditLogs([FromQuery] int limit = 100, CancellationToken ct = default)
-        => Ok(ApiResponse<IReadOnlyList<AdminAuditLogDto>>.Ok(await admin.GetAuditLogsAsync(limit, ct)));
-
     [HttpGet("users")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<AdminUserDto>>>> GetUsers(
         [FromQuery] int? page = null,
@@ -1086,9 +1067,11 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         [FromQuery] int? pageSize = null,
         [FromQuery] string? q = null,
         [FromQuery] string? status = null,
+        [FromQuery] bool? missing = null,
+        [FromQuery] Guid? gameId = null,
         CancellationToken ct = default)
     {
-        var (items, total) = await admin.GetAdminGamesPagedAsync(page, pageSize, q, status, ct);
+        var (items, total) = await admin.GetAdminGamesPagedAsync(page, pageSize, q, status, missing, gameId, ct);
         var effectivePage = Math.Max(1, page ?? 1);
         var effectiveSize = pageSize is > 0 ? Math.Clamp(pageSize.Value, 1, 100) : Math.Max(1, total);
         return Ok(ApiResponse<IReadOnlyList<AdminGameListDto>>.Ok(items, new ApiMeta(effectivePage, effectiveSize, total)));

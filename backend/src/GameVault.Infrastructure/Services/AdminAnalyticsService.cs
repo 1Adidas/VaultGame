@@ -10,13 +10,8 @@ public partial class AdminService
     public async Task<AdminRevenueDto> GetRevenueDetailsAsync(
         DateTime? from = null, DateTime? to = null, CancellationToken ct = default)
     {
-        static DateTime ToUtc(DateTime dt) =>
-            dt.Kind == DateTimeKind.Utc ? dt : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
-
-        DateTime? fromUtc = from.HasValue ? ToUtc(from.Value) : null;
-        DateTime? toExclusiveUtc = to.HasValue
-            ? (to.Value.TimeOfDay == TimeSpan.Zero ? ToUtc(to.Value).AddDays(1) : ToUtc(to.Value).AddTicks(1))
-            : null;
+        DateTime? fromUtc = from.HasValue ? VnDayStartToUtc(from.Value) : null;
+        DateTime? toExclusiveUtc = to.HasValue ? VnDayEndExclusiveUtc(to.Value) : null;
 
         var allOrders = await db.Orders.AsNoTracking()
             .Include(o => o.Items).ThenInclude(i => i.Game)
@@ -104,19 +99,19 @@ public partial class AdminService
             .Select(g => new RevenuePointDto(g.Key.ToString("yyyy-MM"), g.Sum(o => o.TotalAmount), g.Count()))
             .ToList();
 
-        var gameRevenueDict = new Dictionary<string, (decimal Amount, int Count)>();
+        var gameRevenueDict = new Dictionary<Guid, (string Title, decimal Amount, int Count)>();
         foreach (var order in netPaidOrders)
         {
             foreach (var item in order.Items)
             {
                 if (item.LineTotal <= 0) continue;
                 var title = item.Game?.Title ?? "Unknown Game";
-                var current = gameRevenueDict.TryGetValue(title, out var existing) ? existing : (0m, 0);
-                gameRevenueDict[title] = (current.Item1 + item.LineTotal, current.Item2 + 1);
+                var current = gameRevenueDict.TryGetValue(item.GameId, out var existing) ? existing : (title, 0m, 0);
+                gameRevenueDict[item.GameId] = (title, current.Item2 + item.LineTotal, current.Item3 + 1);
             }
         }
         var gameRevenue = gameRevenueDict
-            .Select(kv => new GameRevenueDto(kv.Key, kv.Value.Amount, kv.Value.Count))
+            .Select(kv => new GameRevenueDto(kv.Value.Title, kv.Value.Amount, kv.Value.Count, kv.Key))
             .OrderByDescending(x => x.Amount)
             .ToList();
 
@@ -157,54 +152,56 @@ public partial class AdminService
         DateTime? endDate,
         CancellationToken ct = default)
     {
-        var now = DateTime.UtcNow;
+        var nowUtc = DateTime.UtcNow;
+        var vnNow = nowUtc + VnOffset;
+        var vnTodayStartUtc = VnDayStartToUtc(vnNow.Date);
         DateTime start;
-        DateTime end;
+        DateTime endExclusive;
 
         if (!string.IsNullOrEmpty(range))
         {
-            switch (range.ToLower())
+            switch (range.ToLowerInvariant())
             {
                 case "today":
-                    start = now.Date;
-                    end = now;
+                    start = vnTodayStartUtc;
+                    endExclusive = nowUtc;
                     break;
                 case "week":
-                    var daysSinceMonday = ((int)now.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
-                    start = now.Date.AddDays(-daysSinceMonday);
-                    end = now;
+                    // 7 days rolling including today in VN UTC+7
+                    start = vnTodayStartUtc.AddDays(-6);
+                    endExclusive = nowUtc;
                     break;
                 case "month":
-                    start = new DateTime(now.Year, now.Month, 1);
-                    end = now;
+                    start = VnDayStartToUtc(new DateTime(vnNow.Year, vnNow.Month, 1));
+                    endExclusive = nowUtc;
                     break;
                 case "year":
-                    start = new DateTime(now.Year, 1, 1);
-                    end = now;
+                    start = VnDayStartToUtc(new DateTime(vnNow.Year, 1, 1));
+                    endExclusive = nowUtc;
                     break;
                 case "all":
-                    start = new DateTime(2024, 1, 1);
-                    end = now;
+                    start = VnDayStartToUtc(new DateTime(2024, 1, 1));
+                    endExclusive = nowUtc;
                     break;
                 case "custom":
-                    start = startDate ?? now.Date;
-                    end = endDate ?? now;
+                    start = VnDayStartToUtc(startDate ?? vnNow.Date);
+                    endExclusive = VnDayEndExclusiveUtc(endDate ?? startDate ?? vnNow.Date);
                     break;
                 default:
-                    start = new DateTime(now.Year, now.Month, 1);
-                    end = now;
+                    start = VnDayStartToUtc(new DateTime(vnNow.Year, vnNow.Month, 1));
+                    endExclusive = nowUtc;
                     break;
             }
         }
         else if (startDate.HasValue && endDate.HasValue)
         {
-            start = startDate.Value;
-            end = endDate.Value;
+            start = VnDayStartToUtc(startDate.Value);
+            endExclusive = VnDayEndExclusiveUtc(endDate.Value);
         }
         else
         {
-            start = new DateTime(now.Year, now.Month, 1);
-            end = now;
+            start = VnDayStartToUtc(new DateTime(vnNow.Year, vnNow.Month, 1));
+            endExclusive = nowUtc;
         }
 
         var adminUserIds = await db.UserRoles.AsNoTracking()
@@ -212,55 +209,61 @@ public partial class AdminService
             .Select(ur => ur.UserId)
             .ToHashSetAsync(ct);
 
-        var duration = end - start;
+        var duration = endExclusive - start;
         var prevStart = start - duration;
-        var prevEnd = start;
+        var prevEndExclusive = start;
 
-        var selectedPeriod = await GetSummaryForRangeAsync(start, end, adminUserIds, ct);
-        var previousPeriod = await GetSummaryForRangeAsync(prevStart, prevEnd, adminUserIds, ct);
+        var selectedPeriod = await GetSummaryForRangeAsync(start, endExclusive, adminUserIds, ct);
+        var previousPeriod = await GetSummaryForRangeAsync(prevStart, prevEndExclusive, adminUserIds, ct);
 
-        // Batched period queries (eliminates N+1 loops)
+        // Batched period queries (eliminates N+1 loops) using VN UTC+7 boundaries
         var periodOrders = await db.Orders.AsNoTracking()
             .Include(o => o.Items)
             .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded)
-                && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
+                && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) < endExclusive)
             .Select(o => new
             {
                 o.Id,
                 o.UserId,
                 o.Status,
                 o.TotalAmount,
-                Date = (o.CompletedAt ?? o.CreatedAt).Date,
+                VnDate = ((o.CompletedAt ?? o.CreatedAt).AddHours(7)).Date,
                 Items = o.Items.Select(i => new { i.GameId, i.LineTotal }).ToList()
             })
             .ToListAsync(ct);
 
         var periodDownloads = await db.DownloadHistories.AsNoTracking()
-            .Where(d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt <= end)
-            .Select(d => new { d.GameId, d.UserId, Date = d.DownloadedAt.Date })
+            .Where(d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt < endExclusive)
+            .Select(d => new { d.GameId, d.UserId, VnDate = d.DownloadedAt.AddHours(7).Date })
             .ToListAsync(ct);
 
         var periodNewUsers = await db.Users.AsNoTracking()
-            .Where(u => !adminUserIds.Contains(u.Id) && u.CreatedAt >= start && u.CreatedAt <= end)
-            .Select(u => u.CreatedAt.Date)
+            .Where(u => !adminUserIds.Contains(u.Id) && u.CreatedAt >= start && u.CreatedAt < endExclusive)
+            .Select(u => u.CreatedAt.AddHours(7).Date)
             .ToListAsync(ct);
 
-        var periodDemos = await db.DemoPlayHistories.AsNoTracking()
-            .Where(d => (d.UserId == null || !adminUserIds.Contains(d.UserId.Value)) && d.PlayedAt >= start && d.PlayedAt <= end)
-            .Select(d => new { d.GameId, d.UserId, Date = d.PlayedAt.Date, d.PlayDurationSeconds })
+        var periodAllDemos = await db.DemoPlayHistories.AsNoTracking()
+            .Where(d => (d.UserId == null || !adminUserIds.Contains(d.UserId.Value)) && d.PlayedAt >= start && d.PlayedAt < endExclusive)
+            .Select(d => new { d.GameId, d.UserId, VnDate = d.PlayedAt.AddHours(7).Date, d.PlayDurationSeconds })
             .ToListAsync(ct);
 
-        var periodUserGames = await db.UserGames.AsNoTracking()
-            .Where(ug => !adminUserIds.Contains(ug.UserId) && ug.AcquiredAt >= start && ug.AcquiredAt <= end)
-            .Select(ug => new { ug.GameId, ug.UserId })
-            .ToListAsync(ct);
+        // Qualified Demo Plays: >= 10s or still open (null), filtering out accidental 1s-9s opens
+        var periodQualifiedDemos = periodAllDemos
+            .Where(d => !d.PlayDurationSeconds.HasValue || d.PlayDurationSeconds.Value >= 10)
+            .ToList();
 
         var periodWishlists = await db.Wishlists.AsNoTracking()
-            .Where(w => !adminUserIds.Contains(w.UserId) && w.AddedAt >= start && w.AddedAt <= end)
+            .Where(w => !adminUserIds.Contains(w.UserId) && w.AddedAt >= start && w.AddedAt < endExclusive)
             .Select(w => new { w.GameId, w.UserId })
             .ToListAsync(ct);
 
-        var netPaidOrders = periodOrders.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending).ToList();
+        var netPaidOrders = periodOrders
+            .Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved)
+            .ToList();
+
+        var vnStartDate = (start + VnOffset).Date;
+        var vnEndInclusiveDate = (endExclusive.AddTicks(-1) + VnOffset).Date;
+        if (vnEndInclusiveDate < vnStartDate) vnEndInclusiveDate = vnStartDate;
 
         var dailyTrend = new List<AnalyticsTrendPointDto>();
         var weeklyTrend = new List<AnalyticsTrendPointDto>();
@@ -268,16 +271,13 @@ public partial class AdminService
 
         if (duration.TotalDays <= 31)
         {
-            var daysCount = Math.Max(1, (int)Math.Ceiling(duration.TotalDays));
-            for (int i = daysCount; i >= 0; i--)
+            for (var date = vnStartDate; date <= vnEndInclusiveDate; date = date.AddDays(1))
             {
-                var date = end.Date.AddDays(-i);
-                if (date < start.Date) continue;
-                var rev = netPaidOrders.Where(o => o.Date == date && o.TotalAmount > 0).Sum(o => o.TotalAmount);
-                var purchases = netPaidOrders.Where(o => o.Date == date).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
-                var dls = periodDownloads.Count(d => d.Date == date);
+                var rev = netPaidOrders.Where(o => o.VnDate == date && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+                var purchases = netPaidOrders.Where(o => o.VnDate == date).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
+                var dls = periodDownloads.Count(d => d.VnDate == date);
                 var regs = periodNewUsers.Count(d => d == date);
-                var plays = periodDemos.Count(d => d.Date == date);
+                var plays = periodQualifiedDemos.Count(d => d.VnDate == date);
                 dailyTrend.Add(new AnalyticsTrendPointDto(date.ToString("yyyy-MM-dd"), rev, dls, regs, plays, purchases));
             }
         }
@@ -286,51 +286,58 @@ public partial class AdminService
             var weeksCount = (int)Math.Ceiling(duration.TotalDays / 7.0);
             for (int i = weeksCount; i >= 0; i--)
             {
-                var monday = end.Date.AddDays(-((int)end.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7).AddDays(-i * 7);
-                if (monday < start.Date.AddDays(-6)) continue;
+                var monday = vnEndInclusiveDate.AddDays(-((int)vnEndInclusiveDate.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7).AddDays(-i * 7);
+                if (monday < vnStartDate.AddDays(-6)) continue;
                 var nextMonday = monday.AddDays(7);
                 var label = $"{monday:MM-dd} to {monday.AddDays(6):MM-dd}";
 
-                var rev = netPaidOrders.Where(o => o.Date >= monday && o.Date < nextMonday && o.TotalAmount > 0).Sum(o => o.TotalAmount);
-                var purchases = netPaidOrders.Where(o => o.Date >= monday && o.Date < nextMonday).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
-                var dls = periodDownloads.Count(d => d.Date >= monday && d.Date < nextMonday);
+                var rev = netPaidOrders.Where(o => o.VnDate >= monday && o.VnDate < nextMonday && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+                var purchases = netPaidOrders.Where(o => o.VnDate >= monday && o.VnDate < nextMonday).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
+                var dls = periodDownloads.Count(d => d.VnDate >= monday && d.VnDate < nextMonday);
                 var regs = periodNewUsers.Count(d => d >= monday && d < nextMonday);
-                var plays = periodDemos.Count(d => d.Date >= monday && d.Date < nextMonday);
+                var plays = periodQualifiedDemos.Count(d => d.VnDate >= monday && d.VnDate < nextMonday);
                 weeklyTrend.Add(new AnalyticsTrendPointDto(label, rev, dls, regs, plays, purchases));
             }
         }
         else
         {
-            var monthsCount = (end.Year - start.Year) * 12 + end.Month - start.Month;
+            var monthsCount = (vnEndInclusiveDate.Year - vnStartDate.Year) * 12 + vnEndInclusiveDate.Month - vnStartDate.Month;
             for (int i = monthsCount; i >= 0; i--)
             {
-                var firstOfMonth = new DateTime(end.Year, end.Month, 1).AddMonths(-i);
-                if (firstOfMonth < new DateTime(start.Year, start.Month, 1)) continue;
+                var firstOfMonth = new DateTime(vnEndInclusiveDate.Year, vnEndInclusiveDate.Month, 1).AddMonths(-i);
+                if (firstOfMonth < new DateTime(vnStartDate.Year, vnStartDate.Month, 1)) continue;
                 var firstOfNextMonth = firstOfMonth.AddMonths(1);
                 var label = firstOfMonth.ToString("yyyy-MM");
 
-                var rev = netPaidOrders.Where(o => o.Date >= firstOfMonth && o.Date < firstOfNextMonth && o.TotalAmount > 0).Sum(o => o.TotalAmount);
-                var purchases = netPaidOrders.Where(o => o.Date >= firstOfMonth && o.Date < firstOfNextMonth).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
-                var dlsCount = periodDownloads.Count(d => d.Date >= firstOfMonth && d.Date < firstOfNextMonth);
+                var rev = netPaidOrders.Where(o => o.VnDate >= firstOfMonth && o.VnDate < firstOfNextMonth && o.TotalAmount > 0).Sum(o => o.TotalAmount);
+                var purchases = netPaidOrders.Where(o => o.VnDate >= firstOfMonth && o.VnDate < firstOfNextMonth).SelectMany(o => o.Items).Count(x => x.LineTotal > 0);
+                var dlsCount = periodDownloads.Count(d => d.VnDate >= firstOfMonth && d.VnDate < firstOfNextMonth);
                 var regs = periodNewUsers.Count(d => d >= firstOfMonth && d < firstOfNextMonth);
-                var plays = periodDemos.Count(d => d.Date >= firstOfMonth && d.Date < firstOfNextMonth);
+                var plays = periodQualifiedDemos.Count(d => d.VnDate >= firstOfMonth && d.VnDate < firstOfNextMonth);
                 monthlyTrend.Add(new AnalyticsTrendPointDto(label, rev, dlsCount, regs, plays, purchases));
             }
         }
 
-        // User Stats (batched in-memory aggregation)
+        // User Stats (batched in-memory aggregation; GamesPurchased counts paid items only)
         var nonAdminUsers = await db.Users.AsNoTracking()
             .Where(u => !adminUserIds.Contains(u.Id))
             .Select(u => new { u.Id, u.Email, u.FullName, u.CreatedAt })
             .ToListAsync(ct);
 
-        var ownershipCountByUser = periodUserGames.GroupBy(ug => ug.UserId).ToDictionary(g => g.Key, g => g.Count());
-        var spentByUser = netPaidOrders.GroupBy(o => o.UserId).ToDictionary(g => g.Key, g => g.Sum(x => x.TotalAmount));
-        var demoCountByUser = periodDemos.Where(d => d.UserId.HasValue).GroupBy(d => d.UserId!.Value).ToDictionary(g => g.Key, g => g.Count());
+        var paidItemsCountByUser = netPaidOrders
+            .GroupBy(o => o.UserId)
+            .ToDictionary(g => g.Key, g => g.SelectMany(o => o.Items).Count(i => i.LineTotal > 0));
+        var spentByUser = netPaidOrders
+            .GroupBy(o => o.UserId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.TotalAmount));
+        var demoCountByUser = periodQualifiedDemos
+            .Where(d => d.UserId.HasValue)
+            .GroupBy(d => d.UserId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
 
         var userStatsList = nonAdminUsers.Select(u =>
         {
-            var purchasedCount = ownershipCountByUser.GetValueOrDefault(u.Id, 0);
+            var purchasedCount = paidItemsCountByUser.GetValueOrDefault(u.Id, 0);
             var spent = spentByUser.GetValueOrDefault(u.Id, 0m);
             var demoPlaysCount = demoCountByUser.GetValueOrDefault(u.Id, 0);
 
@@ -345,13 +352,18 @@ public partial class AdminService
         .ThenByDescending(us => us.GamesPurchased)
         .ToList();
 
-        // Game Stats (batched in-memory aggregation)
+        // Game Stats (batched in-memory aggregation + Single-Unit Conversion Rule)
         var allGames = await db.Games.AsNoTracking().ToListAsync(ct);
         var totalOwnershipByGame = await db.UserGames.AsNoTracking()
             .Where(ug => !adminUserIds.Contains(ug.UserId))
             .GroupBy(ug => ug.GameId)
             .Select(g => new { GameId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.GameId, x => x.Count, ct);
+
+        var paidBuyersByGame = netPaidOrders
+            .SelectMany(o => o.Items.Where(i => i.LineTotal > 0).Select(i => new { i.GameId, o.UserId }))
+            .GroupBy(x => x.GameId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.UserId).ToHashSet());
 
         var periodOrderItemsFlat = periodOrders.SelectMany(o => o.Items.Select(i => new { o.Status, i.GameId, i.LineTotal })).ToList();
         var gameStatsList = new List<DetailedGameStatDto>();
@@ -362,23 +374,27 @@ public partial class AdminService
             var wishlistCount = periodWishlists.Count(w => w.GameId == g.Id);
             var gItems = periodOrderItemsFlat.Where(i => i.GameId == g.Id).ToList();
             var grossPurchases = gItems.Count(i => i.LineTotal > 0);
-            var netPurchases = gItems.Count(i => i.LineTotal > 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending));
-            var freeClaims = gItems.Count(i => i.LineTotal == 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending));
-            var totalRev = gItems.Where(i => i.LineTotal > 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending)).Sum(i => i.LineTotal);
+            var netPurchases = gItems.Count(i => i.LineTotal > 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending || i.Status == OrderStatus.CancellationApproved));
+            var freeClaims = gItems.Count(i => i.LineTotal == 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending || i.Status == OrderStatus.CancellationApproved));
+            var totalRev = gItems.Where(i => i.LineTotal > 0 && (i.Status == OrderStatus.Paid || i.Status == OrderStatus.CancellationPending || i.Status == OrderStatus.CancellationApproved)).Sum(i => i.LineTotal);
             var downloadsCount = periodDownloads.Count(d => d.GameId == g.Id);
-            var gameDemos = periodDemos.Where(d => d.GameId == g.Id).ToList();
+            var rawDemoPlays = periodAllDemos.Count(d => d.GameId == g.Id);
+            var gameDemos = periodQualifiedDemos.Where(d => d.GameId == g.Id).ToList();
             var demoPlaysCount = gameDemos.Count;
             var ownershipCount = totalOwnershipByGame.GetValueOrDefault(g.Id, 0);
 
+            var paidBuyersSet = paidBuyersByGame.GetValueOrDefault(g.Id) ?? [];
+
             var demoUserSet = gameDemos.Where(d => d.UserId.HasValue).Select(d => d.UserId!.Value).ToHashSet();
-            var gameOwnersSet = periodUserGames.Where(ug => ug.GameId == g.Id).Select(ug => ug.UserId).ToHashSet();
+            var demoConvertedUsers = demoUserSet.Count(uid => paidBuyersSet.Contains(uid));
             double playToPurchaseRate = demoUserSet.Count > 0
-                ? Math.Round((double)demoUserSet.Count(uid => gameOwnersSet.Contains(uid)) / demoUserSet.Count * 100, 2)
+                ? Math.Round(demoConvertedUsers * 100.0 / demoUserSet.Count, 1)
                 : 0;
 
             var wishlistUserSet = periodWishlists.Where(w => w.GameId == g.Id).Select(w => w.UserId).ToHashSet();
+            var wishlistConvertedUsers = wishlistUserSet.Count(uid => paidBuyersSet.Contains(uid));
             double wishlistToPurchaseRate = wishlistUserSet.Count > 0
-                ? Math.Round((double)wishlistUserSet.Count(uid => gameOwnersSet.Contains(uid)) / wishlistUserSet.Count * 100, 2)
+                ? Math.Round(wishlistConvertedUsers * 100.0 / wishlistUserSet.Count, 1)
                 : 0;
 
             gameStatsList.Add(new DetailedGameStatDto(
@@ -394,24 +410,41 @@ public partial class AdminService
                 grossPurchases,
                 netPurchases,
                 freeClaims,
-                ownershipCount));
+                ownershipCount,
+                rawDemoPlays,
+                demoUserSet.Count,
+                demoConvertedUsers,
+                wishlistUserSet.Count,
+                wishlistConvertedUsers,
+                wishlistToPurchaseRate));
 
-            gameConversions.Add(new GameConversionDto(g.Id, g.Title, playToPurchaseRate, wishlistToPurchaseRate));
+            gameConversions.Add(new GameConversionDto(
+                g.Id,
+                g.Title,
+                playToPurchaseRate,
+                wishlistToPurchaseRate,
+                demoUserSet.Count,
+                demoConvertedUsers,
+                wishlistUserSet.Count,
+                wishlistConvertedUsers,
+                demoPlaysCount));
         }
 
         gameStatsList = gameStatsList.OrderByDescending(gs => gs.TotalRevenue).ThenByDescending(gs => gs.Downloads).ToList();
         var topDownloadedGames = gameStatsList
+            .Where(g => g.Downloads > 0)
             .OrderByDescending(g => g.Downloads)
             .Take(10)
             .Select(g => new GameDownloadStatDto(g.Id, g.Title, g.Downloads))
             .ToList();
 
         var topDemoPlayedGames = gameStatsList
+            .Where(g => g.DemoPlays > 0)
             .OrderByDescending(g => g.DemoPlays)
             .Take(10)
             .Select(g =>
             {
-                var durations = periodDemos.Where(d => d.GameId == g.Id && d.PlayDurationSeconds.HasValue).Select(d => d.PlayDurationSeconds!.Value).ToList();
+                var durations = periodQualifiedDemos.Where(d => d.GameId == g.Id && d.PlayDurationSeconds.HasValue).Select(d => d.PlayDurationSeconds!.Value).ToList();
                 var avgSec = durations.Count > 0 ? (int)durations.Average() : 0;
                 return new GameDemoStatDto(g.Id, g.Title, g.DemoPlays, avgSec);
             })
@@ -436,31 +469,40 @@ public partial class AdminService
             gameStatsList);
     }
 
-    private async Task<AnalyticsTimeSummaryDto> GetSummaryForRangeAsync(DateTime start, DateTime end, HashSet<Guid> adminUserIds, CancellationToken ct)
+    private async Task<AnalyticsTimeSummaryDto> GetSummaryForRangeAsync(DateTime start, DateTime endExclusive, HashSet<Guid> adminUserIds, CancellationToken ct)
     {
         var periodOrders = await db.Orders.AsNoTracking()
             .Include(o => o.Items)
             .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded)
-                && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) <= end)
+                && (o.CompletedAt ?? o.CreatedAt) >= start && (o.CompletedAt ?? o.CreatedAt) < endExclusive)
             .Select(o => new { o.Status, o.TotalAmount, Items = o.Items.Select(i => i.LineTotal).ToList() })
             .ToListAsync(ct);
 
-        var revenue = periodOrders.Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending) && o.TotalAmount > 0).Sum(o => o.TotalAmount);
-        var ordersCount = periodOrders.Count(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending);
+        var revenue = periodOrders
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved) && o.TotalAmount > 0)
+            .Sum(o => o.TotalAmount);
+        var ordersCount = periodOrders
+            .Count(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved) && o.TotalAmount > 0);
         var grossPurchases = periodOrders.SelectMany(o => o.Items).Count(lt => lt > 0);
-        var netPurchases = periodOrders.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending).SelectMany(o => o.Items).Count(lt => lt > 0);
-        var freeClaims = periodOrders.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending).SelectMany(o => o.Items).Count(lt => lt == 0);
+        var netPurchases = periodOrders
+            .Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved)
+            .SelectMany(o => o.Items).Count(lt => lt > 0);
+        var freeClaims = periodOrders
+            .Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved)
+            .SelectMany(o => o.Items).Count(lt => lt == 0);
 
         var downloads = await db.DownloadHistories.CountAsync(
-            d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt <= end,
+            d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled && d.DownloadedAt >= start && d.DownloadedAt < endExclusive,
             ct);
 
         var registrations = await db.Users.CountAsync(
-            u => !adminUserIds.Contains(u.Id) && u.CreatedAt >= start && u.CreatedAt <= end,
+            u => !adminUserIds.Contains(u.Id) && u.CreatedAt >= start && u.CreatedAt < endExclusive,
             ct);
 
         var demoPlays = await db.DemoPlayHistories.CountAsync(
-            d => (d.UserId == null || !adminUserIds.Contains(d.UserId.Value)) && d.PlayedAt >= start && d.PlayedAt <= end,
+            d => (d.UserId == null || !adminUserIds.Contains(d.UserId.Value))
+                && (!d.PlayDurationSeconds.HasValue || d.PlayDurationSeconds.Value >= 10)
+                && d.PlayedAt >= start && d.PlayedAt < endExclusive,
             ct);
 
         return new AnalyticsTimeSummaryDto(revenue, ordersCount, downloads, registrations, demoPlays, grossPurchases, netPurchases, freeClaims);

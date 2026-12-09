@@ -81,8 +81,6 @@ public interface ILibraryService
 public interface IAiService
 {
     Task<AiChatResponse> ChatAsync(Guid? userId, AiChatRequest request, CancellationToken ct = default);
-    Task<IReadOnlyList<object>> GetHistoryAsync(Guid? userId, Guid? sessionId, CancellationToken ct = default);
-    Task DeleteSessionAsync(Guid? userId, Guid sessionId, CancellationToken ct = default);
 }
 
 public interface IAdminService
@@ -91,17 +89,15 @@ public interface IAdminService
     Task<GameDetailDto> UpdateGameAsync(Guid id, UpdateGameRequest request, CancellationToken ct = default);
     Task DeleteGameAsync(Guid id, CancellationToken ct = default);
     Task PublishGameAsync(Guid id, CancellationToken ct = default);
-    Task<RevokeImpactPreviewDto> GetRevokeImpactPreviewAsync(Guid id, CancellationToken ct = default);
-    Task<RevokeGameResultDto> SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default);
     Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default);
-    Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, string? source = null, CancellationToken ct = default);
+    Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, string? source = null, string? from = null, string? to = null, Guid? gameId = null, CancellationToken ct = default);
     Task<IReadOnlyList<AdminUserDto>> GetAdminUsersAsync(CancellationToken ct = default);
     Task<(IReadOnlyList<AdminUserDto> Items, int Total)> GetAdminUsersPagedAsync(int? page, int? pageSize, string? q = null, CancellationToken ct = default);
     Task ToggleUserActiveAsync(Guid userId, string? reason = null, CancellationToken ct = default);
     Task<AdminRevenueDto> GetRevenueDetailsAsync(DateTime? from = null, DateTime? to = null, CancellationToken ct = default);
     Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default);
-    Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);
+    Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, bool? missing = null, Guid? gameId = null, CancellationToken ct = default);
     Task CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct = default);
     Task<AdminAnalyticsDto> GetAnalyticsAsync(string? range, DateTime? startDate, DateTime? endDate, CancellationToken ct = default);
     Task ApproveCancellationAsync(Guid orderId, ApproveCancellationRequest request, CancellationToken ct = default);
@@ -109,13 +105,7 @@ public interface IAdminService
     Task CompleteRefundAsync(Guid orderId, CompleteRefundRequest request, CancellationToken ct = default);
     Task<IReadOnlyList<LatePaymentDto>> GetLatePaymentsAsync(CancellationToken ct = default);
     Task ReconcileLatePaymentAsync(Guid latePaymentId, ReconcileLatePaymentRequest request, CancellationToken ct = default);
-    Task<IReadOnlyList<AdminAuditLogDto>> GetAuditLogsAsync(int limit = 100, CancellationToken ct = default);
     Task<TranslateGameTextResponse> TranslateGameTextAsync(TranslateGameTextRequest request, CancellationToken ct = default);
-}
-
-public interface IAuditLogService
-{
-    Task LogAsync(Guid? adminUserId, string adminEmail, string action, string targetEntityType, string? targetEntityId = null, string? details = null, string? ipAddress = null, CancellationToken ct = default);
 }
 
 public interface ICurrentUserContext

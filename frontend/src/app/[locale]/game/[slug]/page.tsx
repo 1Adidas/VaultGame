@@ -77,8 +77,6 @@ interface GameDetailData {
   status?: string;
   purchaseCount?: number;
   freeClaimCount?: number;
-  isDistributionRevoked?: boolean;
-  revokeReason?: string | null;
 }
 
 interface ReviewItem {
@@ -465,8 +463,12 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
         <p className="text-xs text-zinc-400">
           {isVi ? "Tựa game bạn đang tìm kiếm có thể đã bị gỡ hoặc không tồn tại." : "The game you are looking for may have been removed or does not exist."}
         </p>
-        <Link href={`/${locale}/games`}>
-          <button className="btn-primary mt-2">{isVi ? "Quay lại Cửa Hàng" : "Return to Store"}</button>
+        <Link href={isAdmin ? `/${locale}/admin` : `/${locale}/games`}>
+          <button className="btn-primary mt-2">
+            {isAdmin
+              ? (isVi ? "Quay lại Bảng quản trị" : "Return to Admin")
+              : (isVi ? "Quay lại Cửa Hàng" : "Return to Store")}
+          </button>
         </Link>
       </div>
     );
@@ -658,26 +660,44 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
       {/* ─── Breadcrumb Navigation ─── */}
       <div className="w-full">
         <nav className="flex items-center gap-2 text-xs text-zinc-400">
-          <Link href={`/${locale}`} className="hover:text-white transition-colors">
-            {isVi ? "Trang chủ" : isZh ? "首页" : "Home"}
-          </Link>
-          <ChevronRight className="size-3 text-zinc-600" />
-          <Link href={`/${locale}/games`} className="hover:text-white transition-colors">
-            {isVi ? "Tất cả trò chơi" : isZh ? "所有游戏" : "Store"}
-          </Link>
-          {g.categoryName && (
+          {isAdmin ? (
             <>
-              <ChevronRight className="size-3 text-zinc-600" />
-              <Link
-                href={resolvedCategoryId ? `/${locale}/games?categoryId=${resolvedCategoryId}` : `/${locale}/games`}
-                className="hover:text-white transition-colors"
-              >
-                {g.categoryName as string}
+              <Link href={`/${locale}/admin`} className="hover:text-white transition-colors">
+                {isVi ? "Bảng quản trị" : isZh ? "管理后台" : "Admin Console"}
               </Link>
+              {g.categoryName && (
+                <>
+                  <ChevronRight className="size-3 text-zinc-600" />
+                  <span>{g.categoryName as string}</span>
+                </>
+              )}
+              <ChevronRight className="size-3 text-zinc-600" />
+              <span className="text-zinc-200 truncate font-medium">{localizedTitle}</span>
+            </>
+          ) : (
+            <>
+              <Link href={`/${locale}`} className="hover:text-white transition-colors">
+                {isVi ? "Trang chủ" : isZh ? "首页" : "Home"}
+              </Link>
+              <ChevronRight className="size-3 text-zinc-600" />
+              <Link href={`/${locale}/games`} className="hover:text-white transition-colors">
+                {isVi ? "Tất cả trò chơi" : isZh ? "所有游戏" : "Store"}
+              </Link>
+              {g.categoryName && (
+                <>
+                  <ChevronRight className="size-3 text-zinc-600" />
+                  <Link
+                    href={resolvedCategoryId ? `/${locale}/games?categoryId=${resolvedCategoryId}` : `/${locale}/games`}
+                    className="hover:text-white transition-colors"
+                  >
+                    {g.categoryName as string}
+                  </Link>
+                </>
+              )}
+              <ChevronRight className="size-3 text-zinc-600" />
+              <span className="text-zinc-200 truncate font-medium">{localizedTitle}</span>
             </>
           )}
-          <ChevronRight className="size-3 text-zinc-600" />
-          <span className="text-zinc-200 truncate font-medium">{localizedTitle}</span>
         </nav>
       </div>
 
@@ -1328,17 +1348,25 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex items-center gap-3">
-                              <Link href={`${prefix}/profile?id=${review.userId}`}>
+                              {isAdmin ? (
                                 <CommentAvatar url={review.userAvatarUrl} name={review.userName} size="md" />
-                              </Link>
+                              ) : (
+                                <Link href={`${prefix}/profile?id=${review.userId}`}>
+                                  <CommentAvatar url={review.userAvatarUrl} name={review.userName} size="md" />
+                                </Link>
+                              )}
                               <div>
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <Link
-                                    href={`${prefix}/profile?id=${review.userId}`}
-                                    className="text-xs font-bold text-white hover:underline"
-                                  >
-                                    {review.userName}
-                                  </Link>
+                                  {isAdmin ? (
+                                    <span className="text-xs font-bold text-white">{review.userName}</span>
+                                  ) : (
+                                    <Link
+                                      href={`${prefix}/profile?id=${review.userId}`}
+                                      className="text-xs font-bold text-white hover:underline"
+                                    >
+                                      {review.userName}
+                                    </Link>
+                                  )}
                                   {isReviewAdmin && (
                                     <span className="rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider">
                                       {isVi ? "Ban Quản Trị" : isZh ? "官方管理" : "Staff"}
@@ -1453,9 +1481,13 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                                   >
                                     <div className="flex items-center justify-between">
                                       <div className="flex items-center gap-2">
-                                        <Link href={`${prefix}/profile?id=${reply.userId}`}>
+                                        {isAdmin ? (
                                           <CommentAvatar url={reply.userAvatarUrl} name={reply.userName} size="sm" />
-                                        </Link>
+                                        ) : (
+                                          <Link href={`${prefix}/profile?id=${reply.userId}`}>
+                                            <CommentAvatar url={reply.userAvatarUrl} name={reply.userName} size="sm" />
+                                          </Link>
+                                        )}
                                         <span className="text-xs font-bold text-white">{reply.userName}</span>
                                         {isReplyAdmin && (
                                           <span className="rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 px-1.5 py-0.2 text-[9px] font-mono font-bold uppercase tracking-wider">
@@ -1632,16 +1664,6 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                 {!isAdmin && (
                   <>
                     {g.isOwned ? (
-                      g.isDistributionRevoked ? (
-                        <div className="rounded-lg border border-rose-500/30 bg-rose-950/20 p-3 space-y-1.5">
-                          <div className="text-xs font-semibold text-rose-300">
-                            {isVi ? "Đã thu hồi quyền phân phối" : "Distribution Revoked"}
-                          </div>
-                          <p className="text-[11px] text-rose-200/80">
-                            {(g.revokeReason as string) || (isVi ? "Trò chơi đã ngừng hỗ trợ khởi chạy và tải xuống." : "This game can no longer be launched or downloaded.")}
-                          </p>
-                        </div>
-                      ) : (
                         <div className="space-y-2.5">
                           <button
                             type="button"
@@ -1660,7 +1682,6 @@ export default function GameDetailPage({ params }: { params: Promise<{ locale: s
                             {isVi ? "Đã sở hữu · Xem trong thư viện" : isZh ? "已拥有 · 查看游戏库" : "Owned · View in library"}
                           </Link>
                         </div>
-                      )
                     ) : g.status === "Archived" ? (
                       <div className="rounded-lg border border-zinc-800 bg-[#080B11] py-2.5 px-3 text-center text-xs text-zinc-400">
                         {isVi ? "Không hỗ trợ mua mới" : isZh ? "不支持购买" : "Unavailable for purchase"}

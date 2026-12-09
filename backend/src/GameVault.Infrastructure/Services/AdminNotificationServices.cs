@@ -17,11 +17,29 @@ public partial class AdminService(
     GroqClient groq,
     ICacheService cache,
     INotificationService notifications,
-    IAuditLogService auditLog,
     ICurrentUserContext currentUser) : IAdminService
 {
     private Guid? CurrentAdminId => currentUser.UserId;
-    private string CurrentAdminEmail => currentUser.Email ?? "admin";
+
+    internal static readonly TimeSpan VnOffset = TimeSpan.FromHours(7);
+
+    internal static DateTime VnDayStartToUtc(DateTime vnDate)
+        => DateTime.SpecifyKind(vnDate.Date.AddHours(-7), DateTimeKind.Utc);
+
+    internal static DateTime VnDayEndExclusiveUtc(DateTime vnDate)
+        => DateTime.SpecifyKind(vnDate.Date.AddDays(1).AddHours(-7), DateTimeKind.Utc);
+
+    internal static bool TryParseVnDate(string? value, out DateTime vnDate)
+    {
+        vnDate = default;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        return DateTime.TryParseExact(
+            value.Trim(),
+            "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None,
+            out vnDate);
+    }
 
     private async Task ValidateGameFieldsAsync(
         string title,
@@ -134,8 +152,6 @@ public partial class AdminService(
                 game.GameTags.Add(new GameTag { TagId = tagId });
         db.Games.Add(game);
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Create", "Game", game.Id.ToString(),
-            $"Created '{game.Title}' (Slug={game.Slug}, Price={game.Price:N0}, Status={game.Status})", ct: ct);
         cache.InvalidateGames();
         var loaded = await db.Games.Include(g => g.GameCategories).ThenInclude(gc => gc.Category).Include(g => g.Images).Include(g => g.Videos).Include(g => g.Files)
             .Include(g => g.UnityDemo).Include(g => g.GameTags).ThenInclude(gt => gt.Tag)
@@ -151,9 +167,6 @@ public partial class AdminService(
         var targetStatus = string.IsNullOrWhiteSpace(request.Status) ? game.Status : request.Status.Trim();
         await ValidateGameFieldsAsync(request.Title, request.Price, request.DiscountPrice, request.MinAge, targetStatus, request.CategoryIds, request.TagIds, null, ct);
 
-        if (game.IsDistributionRevoked && targetStatus == GameStatus.Published)
-            throw new AppException("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối, cần gỡ thu hồi trước khi chuyển sang Published.", 400);
-
         if (targetStatus == GameStatus.Draft && game.Status != GameStatus.Draft)
         {
             var hasHistory = await db.OrderItems.AnyAsync(oi => oi.GameId == id, ct)
@@ -166,7 +179,7 @@ public partial class AdminService(
 
         var oldActivePrice = game.DiscountPrice ?? game.Price;
         var newActivePrice = request.DiscountPrice ?? request.Price;
-        bool isDiscounted = targetStatus == GameStatus.Published && !game.IsDistributionRevoked && newActivePrice < oldActivePrice;
+        bool isDiscounted = targetStatus == GameStatus.Published && newActivePrice < oldActivePrice;
 
         var titleEn = string.IsNullOrWhiteSpace(request.TitleEn) ? request.Title : request.TitleEn;
         var titleZh = string.IsNullOrWhiteSpace(request.TitleZh) ? request.Title : request.TitleZh;
@@ -249,8 +262,6 @@ public partial class AdminService(
         }
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Update", "Game", id.ToString(),
-            $"Updated '{game.Title}' (Price={game.Price:N0}, Discount={game.DiscountPrice}, Status={game.Status})", ct: ct);
         cache.InvalidateGames();
         var loaded = await db.Games.Include(g => g.GameCategories).ThenInclude(gc => gc.Category).Include(g => g.Images).Include(g => g.Videos).Include(g => g.Files)
             .Include(g => g.UnityDemo).Include(g => g.GameTags).ThenInclude(gt => gt.Tag)
@@ -315,9 +326,6 @@ public partial class AdminService(
         var downloadHistories = await db.DownloadHistories.Where(d => d.GameId == id).ToListAsync(ct);
         if (downloadHistories.Count > 0) db.DownloadHistories.RemoveRange(downloadHistories);
 
-        var aiChatHistories = await db.AIChatHistories.Where(a => a.GameContextId == id).ToListAsync(ct);
-        foreach (var chat in aiChatHistories) chat.GameContextId = null;
-
         if (game.Reviews.Count > 0)
         {
             var childReviews = game.Reviews.Where(r => r.ParentId != null).ToList();
@@ -348,8 +356,6 @@ public partial class AdminService(
         var deletedSlug = game.Slug;
         db.Games.Remove(game);
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Delete", "Game", id.ToString(),
-            $"Deleted game '{deletedTitle}' (Slug={deletedSlug})", ct: ct);
         cache.InvalidateGames();
 
         var uploadsRoot = GoogleDriveService.ResolveLocalUploadsRoot();
@@ -377,282 +383,12 @@ public partial class AdminService(
     public async Task PublishGameAsync(Guid id, CancellationToken ct = default)
     {
         var game = await db.Games.FindAsync([id], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
-        if (game.IsDistributionRevoked)
-            throw new AppException("GAME_DISTRIBUTION_REVOKED", "Trò chơi đã bị thu hồi quyền phân phối nên không thể công khai.", 400);
 
         game.Status = GameStatus.Published;
         game.PublishedAt = DateTime.UtcNow;
         game.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Game.Publish", "Game", id.ToString(),
-            $"Published '{game.Title}'", ct: ct);
         cache.InvalidateGames();
-    }
-
-    public async Task<RevokeImpactPreviewDto> GetRevokeImpactPreviewAsync(Guid id, CancellationToken ct = default)
-    {
-        var exists = await db.Games.AsNoTracking().AnyAsync(g => g.Id == id, ct);
-        if (!exists) throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
-
-        var ownerCount = await db.UserGames.AsNoTracking().CountAsync(ug => ug.GameId == id, ct);
-
-        var paidItems = await db.OrderItems.AsNoTracking()
-            .Where(oi => oi.GameId == id
-                && oi.LineTotal > 0
-                && (oi.Order.Status == OrderStatus.Paid || oi.Order.Status == OrderStatus.CancellationPending))
-            .Select(oi => new { oi.OrderId, oi.LineTotal })
-            .ToListAsync(ct);
-
-        var paidOrderCount = paidItems.Select(x => x.OrderId).Distinct().Count();
-        var totalRefundAmount = paidItems.Sum(x => x.LineTotal);
-
-        var freeOrGiftCount = await db.UserGames.AsNoTracking()
-            .Where(ug => ug.GameId == id && (ug.OrderId == null || db.OrderItems.Any(oi => oi.OrderId == ug.OrderId && oi.GameId == id && oi.LineTotal == 0)))
-            .CountAsync(ct);
-
-        var pendingOrderCount = await db.Orders.AsNoTracking()
-            .CountAsync(o => o.Status == OrderStatus.Pending && o.Items.Any(i => i.GameId == id), ct);
-
-        return new RevokeImpactPreviewDto(ownerCount, paidOrderCount, totalRefundAmount, freeOrGiftCount, pendingOrderCount);
-    }
-
-    public async Task<RevokeGameResultDto> SetGameDistributionRevokedAsync(Guid id, RevokeGameDistributionRequest request, CancellationToken ct = default)
-    {
-        var game = await db.Games.FindAsync([id], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
-        var reason = request.Reason?.Trim();
-        if (request.Revoke && string.IsNullOrWhiteSpace(reason))
-            throw new AppException("REVOKE_REASON_REQUIRED", "Vui lòng nhập lý do thu hồi quyền phân phối.", 400);
-
-        var now = DateTime.UtcNow;
-        var emailTasks = new List<(string Email, string FullName, string OrderCode, decimal Amount, string Currency, bool NeedsBankInfo)>();
-        int revokedOwnersCount = 0;
-        int refundsCreatedCount = 0;
-        int refundsUpdatedCount = 0;
-        int pendingCancelledCount = 0;
-        decimal totalRefundAmount = 0m;
-
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        try
-        {
-            game.IsDistributionRevoked = request.Revoke;
-            game.RevokeReason = request.Revoke ? reason : null;
-            if (request.Revoke && game.Status == GameStatus.Published)
-            {
-                game.Status = GameStatus.Archived;
-            }
-            game.UpdatedAt = now;
-
-            if (request.Revoke)
-            {
-                // 1. Cancel any Pending orders containing this game (no refund needed)
-                var pendingOrders = await db.Orders
-                    .Where(o => o.Status == OrderStatus.Pending && o.Items.Any(i => i.GameId == id))
-                    .ToListAsync(ct);
-                foreach (var po in pendingOrders)
-                {
-                    po.Status = OrderStatus.Cancelled;
-                    po.CancelReason = $"Trò chơi '{game.Title}' đã bị thu hồi quyền phân phối";
-                    po.UpdatedAt = now;
-                    pendingCancelledCount++;
-                }
-
-                // 2. Revoke ownership (UserGames) for all owners of this game
-                var userGames = await db.UserGames.Where(ug => ug.GameId == id).ToListAsync(ct);
-                revokedOwnersCount = userGames.Count;
-                var ownerUserIds = userGames.Select(ug => ug.UserId).Distinct().ToList();
-                var freeOrGiftOwnerIds = userGames.Where(ug => ug.OrderId == null).Select(ug => ug.UserId).ToHashSet();
-
-                if (userGames.Count > 0)
-                {
-                    db.UserGames.RemoveRange(userGames);
-                }
-
-                // 3. Convert Paid / CancellationPending orders containing this game directly into Refund Queue
-                var eligibleOrders = await db.Orders
-                    .Include(o => o.User)
-                    .Include(o => o.Items)
-                    .Include(o => o.CancellationRequests)
-                    .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending)
-                                && o.Items.Any(i => i.GameId == id))
-                    .ToListAsync(ct);
-
-                var orderUserIds = eligibleOrders.Select(o => o.UserId).Distinct().ToList();
-                var latestSavedBanks = orderUserIds.Count > 0
-                    ? await db.OrderCancellationRequests.AsNoTracking()
-                        .Where(r => orderUserIds.Contains(r.UserId) && !string.IsNullOrEmpty(r.RefundAccountNumber))
-                        .OrderByDescending(r => r.CreatedAt)
-                        .ToListAsync(ct)
-                    : new List<OrderCancellationRequest>();
-
-                var notifiedOrderUsers = new HashSet<Guid>();
-                foreach (var order in eligibleOrders)
-                {
-                    var itemRefund = order.Items.Where(i => i.GameId == id).Sum(i => i.LineTotal);
-                    if (itemRefund <= 0)
-                    {
-                        if (game.FreeClaimCount > 0) game.FreeClaimCount--;
-                        if (notifiedOrderUsers.Add(order.UserId))
-                        {
-                            db.Notifications.Add(new Notification
-                            {
-                                UserId = order.UserId,
-                                Type = NotificationType.System,
-                                Title = $"Trò chơi {game.Title} đã bị gỡ",
-                                Message = $"Trò chơi '{game.Title}' (nhận miễn phí/tặng) đã bị thu hồi khỏi thư viện do vi phạm chính sách ({reason}).",
-                                RelatedEntityId = id,
-                                RelatedEntityType = "Game"
-                            });
-                        }
-                        continue;
-                    }
-
-                    // Skip if already refunded for this game/order
-                    var alreadyRefunded = order.CancellationRequests.Any(r =>
-                        r.Status == CancellationRequestStatus.Refunded && (r.GameId == id || r.GameId == null));
-                    if (alreadyRefunded) continue;
-
-                    var activeReq = order.CancellationRequests
-                        .Where(r => r.Status == CancellationRequestStatus.Pending
-                                 || r.Status == CancellationRequestStatus.Approved
-                                 || r.Status == CancellationRequestStatus.AwaitingBankInfo)
-                        .OrderByDescending(r => r.CreatedAt)
-                        .FirstOrDefault(r => r.GameId == id || r.GameId == null);
-
-                    var savedBank = latestSavedBanks.FirstOrDefault(b => b.UserId == order.UserId);
-                    var bankName = activeReq?.RefundBankName ?? savedBank?.RefundBankName;
-                    var bankAcc = activeReq?.RefundAccountNumber ?? savedBank?.RefundAccountNumber;
-                    var bankHolder = activeReq?.RefundAccountHolder ?? savedBank?.RefundAccountHolder;
-                    var hasBank = !string.IsNullOrWhiteSpace(bankAcc);
-                    var targetReqStatus = hasBank ? CancellationRequestStatus.Approved : CancellationRequestStatus.AwaitingBankInfo;
-
-                    if (activeReq != null)
-                    {
-                        activeReq.Source = RefundSource.GameRevoked;
-                        activeReq.GameId ??= id;
-                        activeReq.RefundAmount = itemRefund;
-                        activeReq.Status = targetReqStatus;
-                        activeReq.RefundBankName = bankName;
-                        activeReq.RefundAccountNumber = bankAcc;
-                        activeReq.RefundAccountHolder = bankHolder;
-                        activeReq.AdminNote = $"[Thu hồi game] {reason}";
-                        activeReq.ReviewedByAdminId = CurrentAdminId;
-                        activeReq.ReviewedAt = now;
-                        refundsUpdatedCount++;
-                    }
-                    else
-                    {
-                        db.OrderCancellationRequests.Add(new OrderCancellationRequest
-                        {
-                            OrderId = order.Id,
-                            UserId = order.UserId,
-                            Source = RefundSource.GameRevoked,
-                            GameId = id,
-                            RefundAmount = itemRefund,
-                            Reason = $"Thu hồi game '{game.Title}': {reason}",
-                            Status = targetReqStatus,
-                            AdminNote = $"Chuyển thẳng chờ hoàn tiền do thu hồi phân phối.",
-                            RefundBankName = bankName,
-                            RefundAccountNumber = bankAcc,
-                            RefundAccountHolder = bankHolder,
-                            ReviewedByAdminId = CurrentAdminId,
-                            ReviewedAt = now,
-                            CreatedAt = now
-                        });
-                        refundsCreatedCount++;
-                    }
-
-                    order.Status = OrderStatus.CancellationApproved;
-                    order.AdminNote = $"Hoàn tiền do thu hồi game '{game.Title}': {reason}";
-                    order.UpdatedAt = now;
-                    totalRefundAmount += itemRefund;
-                    if (game.PurchaseCount > 0) game.PurchaseCount--;
-                    notifiedOrderUsers.Add(order.UserId);
-
-                    var bankGuide = hasBank
-                        ? "Khoản hoàn tiền đang chờ Admin chuyển khoản tới tài khoản ngân hàng bạn đã lưu."
-                        : "Vui lòng vào mục Lịch sử đơn hàng để nhập tài khoản ngân hàng nhận hoàn tiền.";
-
-                    db.Notifications.Add(new Notification
-                    {
-                        UserId = order.UserId,
-                        Type = NotificationType.CancellationApproved,
-                        Title = $"Hoàn tiền do thu hồi game {game.Title} (#{order.OrderCode})",
-                        Message = $"Trò chơi '{game.Title}' đã bị gỡ khỏi cửa hàng ({reason}). Bạn sẽ được hoàn {itemRefund:N0} {order.Currency}. {bankGuide}",
-                        RelatedEntityId = order.Id,
-                        RelatedEntityType = "Order"
-                    });
-
-                    emailTasks.Add((order.User.Email, order.User.FullName, order.OrderCode, itemRefund, order.Currency, !hasBank));
-                }
-
-                // 4. Notify any remaining gift/free owners without an order row
-                foreach (var freeOwnerId in freeOrGiftOwnerIds.Where(uid => !notifiedOrderUsers.Contains(uid)))
-                {
-                    db.Notifications.Add(new Notification
-                    {
-                        UserId = freeOwnerId,
-                        Type = NotificationType.System,
-                        Title = $"Trò chơi {game.Title} đã bị gỡ",
-                        Message = $"Trò chơi '{game.Title}' đã bị thu hồi khỏi thư viện do vi phạm chính sách ({reason}).",
-                        RelatedEntityId = id,
-                        RelatedEntityType = "Game"
-                    });
-                }
-            }
-
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-        }
-        catch
-        {
-            await tx.RollbackAsync(ct);
-            throw;
-        }
-
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail,
-            request.Revoke ? "Game.RevokeDistribution" : "Game.RestoreDistribution",
-            "Game", id.ToString(),
-            $"{(request.Revoke ? "Revoked" : "Restored")} distribution for '{game.Title}'. Reason: {reason ?? "-"}. Owners={revokedOwnersCount}, RefundsCreated={refundsCreatedCount}, RefundsUpdated={refundsUpdatedCount}, TotalRefund={totalRefundAmount:N0}",
-            ct: ct);
-        cache.InvalidateGames();
-
-        // Send emails outside transaction
-        foreach (var item in emailTasks)
-        {
-            try
-            {
-                var guide = item.NeedsBankInfo
-                    ? "Vui lòng đăng nhập GameVault và mở trang Lịch sử đơn hàng để cung cấp thông tin tài khoản ngân hàng nhận hoàn tiền."
-                    : "Hệ thống đã ghi nhận thông tin tài khoản nhận hoàn tiền của bạn. Quản trị viên sẽ tiến hành chuyển khoản và gửi xác nhận sớm nhất.";
-
-                var body = EmailTemplateBuilder.BuildStatusNoticeEmail(
-                    categoryLabel: "THU HỒI GAME & HOÀN TIỀN",
-                    fullName: item.FullName,
-                    introParagraph: $"Trò chơi '{game.Title}' trong đơn hàng #{item.OrderCode} đã bị gỡ khỏi nền tảng do vi phạm chính sách/bản quyền.",
-                    details:
-                    [
-                        ("Mã đơn hàng", $"#{item.OrderCode}"),
-                        ("Số tiền sẽ hoàn", $"{item.Amount:N0} {item.Currency}"),
-                        ("Trạng thái", item.NeedsBankInfo ? "Chờ thông tin tài khoản ngân hàng" : "Chờ chuyển khoản hoàn tiền"),
-                    ],
-                    closingParagraph: guide);
-
-                await email.TrySendAsync(item.Email, $"GameVault - Thông báo hoàn tiền đơn hàng #{item.OrderCode}", body, ct);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[RevokeEmail Error] {item.OrderCode}: {ex.Message}");
-            }
-        }
-
-        return new RevokeGameResultDto(
-            true,
-            revokedOwnersCount,
-            refundsCreatedCount,
-            refundsUpdatedCount,
-            pendingCancelledCount,
-            totalRefundAmount,
-            []);
     }
 
     public async Task<AdminStatsDto> GetStatsAsync(CancellationToken ct = default)
@@ -663,11 +399,36 @@ public partial class AdminService(
             .ToHashSetAsync(ct);
 
         var revenue = await db.Orders
-            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending) && o.TotalAmount > 0)
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved) && o.TotalAmount > 0)
             .SumAsync(o => o.TotalAmount, ct);
-        var paidOrdersCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending, ct);
+        var paidOrdersCount = await db.Orders.CountAsync(
+            o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved) && o.TotalAmount > 0, ct);
         var usersCount = await db.Users.CountAsync(u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin), ct);
-        var gamesCount = await db.Games.CountAsync(g => g.Status == GameStatus.Published && !g.IsDistributionRevoked, ct);
+        var gamesCount = await db.Games.CountAsync(g => g.Status == GameStatus.Published, ct);
+        var totalCatalogGames = await db.Games.CountAsync(ct);
+        var missingInfoGamesCount = await db.Games.CountAsync(
+            g => !g.GameCategories.Any() || !g.Images.Any() || !g.Files.Any(f => f.IsActive), ct);
+
+        var vnNow = DateTime.UtcNow + VnOffset;
+        var vnTodayStartUtc = VnDayStartToUtc(vnNow.Date);
+        var vnTomorrowStartUtc = VnDayEndExclusiveUtc(vnNow.Date);
+
+        var todayRevenue = await db.Orders
+            .Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved)
+                && o.TotalAmount > 0
+                && (o.CompletedAt ?? o.CreatedAt) >= vnTodayStartUtc
+                && (o.CompletedAt ?? o.CreatedAt) < vnTomorrowStartUtc)
+            .SumAsync(o => o.TotalAmount, ct);
+        var todayPaidOrders = await db.Orders.CountAsync(
+            o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved)
+                && o.TotalAmount > 0
+                && (o.CompletedAt ?? o.CreatedAt) >= vnTodayStartUtc
+                && (o.CompletedAt ?? o.CreatedAt) < vnTomorrowStartUtc, ct);
+        var todayNewUsers = await db.Users.CountAsync(
+            u => !u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin)
+                && u.CreatedAt >= vnTodayStartUtc
+                && u.CreatedAt < vnTomorrowStartUtc, ct);
+        var pendingPaymentOrdersCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.Pending, ct);
 
         var totalDownloadsFromHistory = await db.DownloadHistories.CountAsync(d => !adminUserIds.Contains(d.UserId) && d.DownloadStatus != DownloadHistoryStatus.Cancelled, ct);
         var totalDownloadsFromGames = await db.Games.SumAsync(g => g.DownloadCount, ct);
@@ -682,7 +443,7 @@ public partial class AdminService(
         var overdueRefundsCount = await db.Orders.CountAsync(o => o.Status == OrderStatus.CancellationApproved && o.UpdatedAt < overdueCutoff, ct);
 
         var revenueByGameId = await db.OrderItems.AsNoTracking()
-            .Where(oi => (oi.Order.Status == OrderStatus.Paid || oi.Order.Status == OrderStatus.CancellationPending) && oi.LineTotal > 0)
+            .Where(oi => (oi.Order.Status == OrderStatus.Paid || oi.Order.Status == OrderStatus.CancellationPending || oi.Order.Status == OrderStatus.CancellationApproved) && oi.LineTotal > 0)
             .GroupBy(oi => oi.GameId)
             .Select(g => new { GameId = g.Key, Revenue = g.Sum(oi => oi.LineTotal) })
             .ToDictionaryAsync(x => x.GameId, x => x.Revenue, ct);
@@ -722,14 +483,16 @@ public partial class AdminService(
         return new AdminStatsDto(
             revenue, paidOrdersCount, usersCount, gamesCount, downloadsCount, demosCount,
             top, recentDemos, totalPurchases, totalFreeClaims, pendingLatePayments, pendingRefunds,
-            overdueRefundsCount);
+            overdueRefundsCount, todayRevenue, todayPaidOrders, todayNewUsers,
+            pendingPaymentOrdersCount, missingInfoGamesCount, totalCatalogGames);
     }
 
     public async Task<IReadOnlyList<AdminOrderDto>> GetAdminOrdersAsync(CancellationToken ct = default)
-        => (await GetAdminOrdersPagedAsync(null, null, null, null, null, ct)).Items;
+        => (await GetAdminOrdersPagedAsync(null, null, null, null, null, null, null, null, ct)).Items;
 
     public async Task<(IReadOnlyList<AdminOrderDto> Items, int Total)> GetAdminOrdersPagedAsync(
-        int? page, int? pageSize, string? q = null, string? status = null, string? source = null, CancellationToken ct = default)
+        int? page, int? pageSize, string? q = null, string? status = null, string? source = null,
+        string? from = null, string? to = null, Guid? gameId = null, CancellationToken ct = default)
     {
         var query = db.Orders.AsNoTracking()
             .Include(o => o.User)
@@ -747,16 +510,47 @@ public partial class AdminService(
                 o.Items.Any(i => i.Game.Title.Contains(term)));
         }
 
-        if (!string.IsNullOrWhiteSpace(status) && !string.Equals(status, "all", StringComparison.OrdinalIgnoreCase))
+        if (gameId.HasValue)
         {
-            var norm = status.Trim().ToLowerInvariant();
-            query = norm switch
+            var gid = gameId.Value;
+            query = query.Where(o => o.Items.Any(i => i.GameId == gid));
+        }
+
+        var normStatus = status?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(normStatus) && normStatus != "all")
+        {
+            query = normStatus switch
             {
                 "normal" => query.Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.Pending || o.Status == OrderStatus.Expired),
                 "cancelled" => query.Where(o => o.Status == OrderStatus.Cancelled || o.Status == OrderStatus.Failed),
                 "refund" => query.Where(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved || o.Status == OrderStatus.Refunded),
+                "pending" => query.Where(o => o.Status == OrderStatus.Pending),
+                "net_paid" => query.Where(o => (o.Status == OrderStatus.Paid || o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved) && o.TotalAmount > 0),
+                "pending_refund" => query.Where(o => o.Status == OrderStatus.CancellationPending || o.Status == OrderStatus.CancellationApproved),
+                "refunded" => query.Where(o => o.Status == OrderStatus.Refunded && o.TotalAmount > 0),
                 _ => query.Where(o => o.Status == status)
             };
+        }
+
+        DateTime? fromUtc = TryParseVnDate(from, out var fromVn) ? VnDayStartToUtc(fromVn) : null;
+        DateTime? toExclusiveUtc = TryParseVnDate(to, out var toVn) ? VnDayEndExclusiveUtc(toVn) : null;
+        if (fromUtc.HasValue || toExclusiveUtc.HasValue)
+        {
+            bool useCompletionTime = normStatus is "net_paid" or "refunded" or "pending_refund" or "refund";
+            if (fromUtc.HasValue)
+            {
+                var fUtc = fromUtc.Value;
+                query = useCompletionTime
+                    ? query.Where(o => (o.CompletedAt ?? o.CreatedAt) >= fUtc)
+                    : query.Where(o => o.CreatedAt >= fUtc);
+            }
+            if (toExclusiveUtc.HasValue)
+            {
+                var tUtc = toExclusiveUtc.Value;
+                query = useCompletionTime
+                    ? query.Where(o => (o.CompletedAt ?? o.CreatedAt) < tUtc)
+                    : query.Where(o => o.CreatedAt < tUtc);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(source) && !string.Equals(source, "all", StringComparison.OrdinalIgnoreCase))
@@ -919,12 +713,6 @@ public partial class AdminService(
 
         await db.SaveChangesAsync(ct);
         cache.Remove($"auth:user:{user.Id}");
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail,
-            user.IsActive ? "User.Unlock" : "User.Lock",
-            "User", userId.ToString(),
-            user.IsActive
-                ? $"Unlocked user {user.Email}"
-                : $"Locked user {user.Email}. Reason={cleanReason}", ct: ct);
 
         try
         {
@@ -960,10 +748,10 @@ public partial class AdminService(
     }
 
     public async Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default)
-        => (await GetAdminGamesPagedAsync(null, null, null, null, ct)).Items;
+        => (await GetAdminGamesPagedAsync(null, null, null, null, null, null, ct)).Items;
 
     public async Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(
-        int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default)
+        int? page, int? pageSize, string? q = null, string? status = null, bool? missing = null, Guid? gameId = null, CancellationToken ct = default)
     {
         var query = db.Games.AsNoTracking()
             .Include(g => g.GameCategories).ThenInclude(gc => gc.Category)
@@ -973,6 +761,12 @@ public partial class AdminService(
             .Include(g => g.Videos)
             .Include(g => g.UnityDemo)
             .AsQueryable();
+
+        if (gameId.HasValue)
+        {
+            var gid = gameId.Value;
+            query = query.Where(g => g.Id == gid);
+        }
 
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -984,6 +778,11 @@ public partial class AdminService(
         {
             var st = status.Trim();
             query = query.Where(g => g.Status == st);
+        }
+
+        if (missing == true)
+        {
+            query = query.Where(g => !g.GameCategories.Any() || !g.Images.Any() || !g.Files.Any(f => f.IsActive));
         }
 
         query = query.OrderByDescending(g => g.CreatedAt);
@@ -1039,8 +838,7 @@ public partial class AdminService(
             g.UnityDemo != null && g.UnityDemo.IsActive,
             g.PurchaseCount,
             g.FreeClaimCount,
-            gameIdsWithOrders.Contains(g.Id) || gameIdsWithOwners.Contains(g.Id),
-            g.IsDistributionRevoked
+            gameIdsWithOrders.Contains(g.Id) || gameIdsWithOwners.Contains(g.Id)
         )).ToList();
 
         return (mapped, total);
@@ -1083,8 +881,6 @@ public partial class AdminService(
         });
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.Cancel", "Order", orderId.ToString(),
-            $"Cancelled order {order.OrderCode}. Reason: {reason ?? "-"}", ct: ct);
         }
         finally
         {
@@ -1185,8 +981,6 @@ public partial class AdminService(
         });
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.ApproveCancellation", "Order", orderId.ToString(),
-            $"Approved cancellation for {order.OrderCode}. Method={method ?? "-"}, Note={note}", ct: ct);
 
         try
         {
@@ -1314,8 +1108,6 @@ public partial class AdminService(
         });
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.RejectCancellation", "Order", orderId.ToString(),
-            $"Rejected cancellation for {order.OrderCode}. Note={note}", ct: ct);
 
         try
         {
@@ -1418,8 +1210,6 @@ public partial class AdminService(
         });
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "Order.CompleteRefund", "Order", orderId.ToString(),
-            $"Completed refund for {order.OrderCode}. Method={method}, Ref={reference}", ct: ct);
 
         try
         {
@@ -1581,8 +1371,6 @@ public partial class AdminService(
         late.ReviewedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct);
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "LatePayment.Reconcile", "LatePaymentTransaction",
-            latePaymentId.ToString(), $"Action={action}, Order={order.OrderCode}, Tx={late.TransactionId}, Note={note}", ct: ct);
 
         try
         {
@@ -1647,18 +1435,6 @@ public partial class AdminService(
         {
             orderLock.Release();
         }
-    }
-
-    public async Task<IReadOnlyList<AdminAuditLogDto>> GetAuditLogsAsync(int limit = 100, CancellationToken ct = default)
-    {
-        var clampedLimit = Math.Clamp(limit, 1, 500);
-        return await db.AdminAuditLogs.AsNoTracking()
-            .OrderByDescending(l => l.CreatedAt)
-            .Take(clampedLimit)
-            .Select(l => new AdminAuditLogDto(
-                l.Id, l.AdminEmail, l.Action, l.TargetEntityType, l.TargetEntityId,
-                l.Details, l.IpAddress, l.CreatedAt))
-            .ToListAsync(ct);
     }
 
     public async Task<TranslateGameTextResponse> TranslateGameTextAsync(TranslateGameTextRequest request, CancellationToken ct = default)

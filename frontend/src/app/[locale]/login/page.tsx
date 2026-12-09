@@ -86,6 +86,10 @@ function LoginContent() {
     if (isLauncher) return;
 
     if (user) {
+      if (user.roles?.includes("Admin")) {
+        router.replace(`/${locale}/admin`);
+        return;
+      }
       const destination = redirectUrl ? decodeURIComponent(redirectUrl) : `/${locale}`;
       const safeDestination = destination.startsWith("/") && !destination.startsWith("//") ? destination : `/${locale}`;
       router.replace(safeDestination);

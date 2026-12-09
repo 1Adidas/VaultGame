@@ -25,7 +25,6 @@ public class User
     public ICollection<Review> Reviews { get; set; } = [];
     public ICollection<Wishlist> Wishlists { get; set; } = [];
     public ICollection<UserGame> UserGames { get; set; } = [];
-    public ICollection<AIChatHistory> AIChatHistories { get; set; } = [];
     public ICollection<Notification> Notifications { get; set; } = [];
     public ICollection<UserSession> Sessions { get; set; } = [];
 }
@@ -104,8 +103,6 @@ public class Game
     public int DownloadCount { get; set; }
     public int PurchaseCount { get; set; }
     public int FreeClaimCount { get; set; }
-    public bool IsDistributionRevoked { get; set; }
-    public string? RevokeReason { get; set; }
     public string? SystemRequirements { get; set; }
     public DateTime? PublishedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -301,23 +298,6 @@ public class UserGame
     public int PlayTimeMinutes { get; set; }
 }
 
-public class AIChatHistory
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid SessionId { get; set; }
-    public Guid? UserId { get; set; }
-    public User? User { get; set; }
-    public string Role { get; set; } = "user";
-    public string? Question { get; set; }
-    public string? GeneratedSql { get; set; }
-    public string? QueryResult { get; set; }
-    public string? Answer { get; set; }
-    public int? TokensUsed { get; set; }
-    public Guid? GameContextId { get; set; }
-    public Game? GameContext { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-}
-
 public class Notification
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -417,19 +397,6 @@ public class DownloadHistory
     public DateTime DownloadedAt { get; set; } = DateTime.UtcNow;
     public DateTime? CompletedAt { get; set; }
     public string DownloadStatus { get; set; } = DownloadHistoryStatus.Initiated;
-}
-
-public class AdminAuditLog
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid? AdminUserId { get; set; }
-    public string AdminEmail { get; set; } = string.Empty;
-    public string Action { get; set; } = string.Empty;
-    public string TargetEntityType { get; set; } = string.Empty;
-    public string? TargetEntityId { get; set; }
-    public string? Details { get; set; }
-    public string? IpAddress { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public class UserSession

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api, type ApiResponse, getApiErrorMessage } from "@/lib/api/client";
 import { formatPrice, formatDateTime, resolveImageUrl } from "@/lib/utils";
 import { Button, Card } from "@/components/ui/button";
@@ -23,10 +23,29 @@ import { matchesOrderTab, type OrderFilterTab } from "@/lib/storeRules";
 
 type OrderFilter = OrderFilterTab;
 
-const VALID_FILTERS: OrderFilter[] = ["all", "normal", "cancelled", "refund", "late"];
+const VALID_FILTERS: OrderFilter[] = [
+  "all",
+  "normal",
+  "cancelled",
+  "refund",
+  "late",
+  "pending",
+  "net_paid",
+  "pending_refund",
+  "refunded",
+];
+
+const EVIDENCE_FILTER_LABELS: Record<string, string> = {
+  pending: "Đơn chờ thanh toán",
+  net_paid: "Đơn tính doanh thu (Net Paid)",
+  pending_refund: "Đơn chờ hoàn tiền",
+  refunded: "Đơn đã hoàn tiền",
+  late: "Giao dịch QR trễ",
+};
 
 export default function OrdersTab() {
   const locale = useLocale();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const isVi = locale === "vi";
   const isZh = locale === "zh";
@@ -34,13 +53,21 @@ export default function OrdersTab() {
   const initialFilterParam = searchParams.get("filter") as OrderFilter | null;
   const initialSourceParam = searchParams.get("source") ?? "all";
   const initialQueryParam = searchParams.get("q")?.trim() ?? "";
+  const initialFromParam = searchParams.get("from")?.trim() ?? "";
+  const initialToParam = searchParams.get("to")?.trim() ?? "";
+  const initialGameIdParam = searchParams.get("gameId")?.trim() ?? "";
+  const initialGameTitleParam = searchParams.get("gameTitle")?.trim() ?? "";
 
   const [statusFilter, setStatusFilter] = useState<OrderFilter>(
     initialFilterParam && VALID_FILTERS.includes(initialFilterParam) ? initialFilterParam : "all"
   );
   const [sourceFilter, setSourceFilter] = useState<string>(
-    initialSourceParam === "Customer" || initialSourceParam === "GameRevoked" ? initialSourceParam : "all"
+    initialSourceParam === "Customer" ? initialSourceParam : "all"
   );
+  const [fromFilter, setFromFilter] = useState<string>(initialFromParam);
+  const [toFilter, setToFilter] = useState<string>(initialToParam);
+  const [gameIdFilter, setGameIdFilter] = useState<string>(initialGameIdParam);
+  const [gameTitleFilter, setGameTitleFilter] = useState<string>(initialGameTitleParam);
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState(initialQueryParam);
   const [searchQuery, setSearchQuery] = useState(initialQueryParam);
@@ -48,27 +75,45 @@ export default function OrdersTab() {
 
   useEffect(() => {
     const filterParam = searchParams.get("filter") as OrderFilter | null;
-    if (filterParam && VALID_FILTERS.includes(filterParam)) {
-      setStatusFilter(filterParam);
-      setPage(1);
-    }
+    setStatusFilter(filterParam && VALID_FILTERS.includes(filterParam) ? filterParam : "all");
+
     const srcParam = searchParams.get("source");
-    if (srcParam === "Customer" || srcParam === "GameRevoked" || srcParam === "all") {
-      setSourceFilter(srcParam);
-      setPage(1);
-    }
-    const qParam = searchParams.get("q")?.trim();
-    if (typeof qParam === "string" && qParam.length > 0) {
-      setSearchInput(qParam);
-      setSearchQuery(qParam);
-      setPage(1);
-    }
+    setSourceFilter(srcParam === "Customer" ? srcParam : "all");
+
+    const qParam = searchParams.get("q")?.trim() ?? "";
+    setSearchInput(qParam);
+    setSearchQuery(qParam);
+
+    setFromFilter(searchParams.get("from")?.trim() ?? "");
+    setToFilter(searchParams.get("to")?.trim() ?? "");
+    setGameIdFilter(searchParams.get("gameId")?.trim() ?? "");
+    setGameTitleFilter(searchParams.get("gameTitle")?.trim() ?? "");
+    setPage(1);
   }, [searchParams]);
+
+  const selectMainTab = (nextFilter: OrderFilter) => {
+    setStatusFilter(nextFilter);
+    setSourceFilter("all");
+    setFromFilter("");
+    setToFilter("");
+    setGameIdFilter("");
+    setGameTitleFilter("");
+    setSearchInput("");
+    setSearchQuery("");
+    setPage(1);
+    const qs = new URLSearchParams({ tab: "orders" });
+    if (nextFilter !== "all") qs.set("filter", nextFilter);
+    router.replace(`/${locale}/admin?${qs.toString()}`, { scroll: false });
+  };
+
+  const clearAllFilters = () => {
+    selectMainTab("all");
+  };
 
   const { data: adminStats, refetch: refetchAdminStats } = useAdminStats();
 
   const { data: ordersResponse, isLoading, refetch: refetchOrders } = useQuery({
-    queryKey: ["admin-orders-list", page, searchQuery, statusFilter, sourceFilter],
+    queryKey: ["admin-orders-list", page, searchQuery, statusFilter, sourceFilter, fromFilter, toFilter, gameIdFilter],
     queryFn: async () => {
       const { data } = await api.get<ApiResponse<AdminOrder[]>>("/admin/orders", {
         params: {
@@ -77,6 +122,9 @@ export default function OrdersTab() {
           q: searchQuery || undefined,
           status: statusFilter !== "late" && statusFilter !== "all" ? statusFilter : undefined,
           source: sourceFilter !== "all" ? sourceFilter : undefined,
+          from: fromFilter || undefined,
+          to: toFilter || undefined,
+          gameId: gameIdFilter || undefined,
         },
       });
       return { items: data.data ?? [], meta: data.meta };
@@ -410,7 +458,7 @@ export default function OrdersTab() {
             )}
           </form>
           <button
-            onClick={() => { setStatusFilter("all"); setPage(1); }}
+            onClick={() => selectMainTab("all")}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition cursor-pointer ${statusFilter === "all"
               ? "bg-zinc-100 border-zinc-100 text-zinc-950"
               : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20"
@@ -419,7 +467,7 @@ export default function OrdersTab() {
             {isVi ? "Tất cả" : isZh ? "全部" : "All"}{statusFilter === "all" ? ` (${totalFilteredOrders})` : ""}
           </button>
           <button
-            onClick={() => { setStatusFilter("normal"); setPage(1); }}
+            onClick={() => selectMainTab("normal")}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition cursor-pointer ${statusFilter === "normal"
               ? "bg-zinc-100 border-zinc-100 text-zinc-950"
               : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20"
@@ -428,7 +476,7 @@ export default function OrdersTab() {
             {isVi ? "Đơn thường" : isZh ? "普通订单" : "Standard"}{statusFilter === "normal" ? ` (${totalFilteredOrders})` : ""}
           </button>
           <button
-            onClick={() => { setStatusFilter("cancelled"); setPage(1); }}
+            onClick={() => selectMainTab("cancelled")}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${statusFilter === "cancelled"
               ? "bg-zinc-100 border-zinc-100 text-zinc-950"
               : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20"
@@ -437,7 +485,7 @@ export default function OrdersTab() {
             {isVi ? "Đã hủy / Lỗi" : isZh ? "已取消/失败" : "Cancelled"}{statusFilter === "cancelled" ? ` (${totalFilteredOrders})` : ""}
           </button>
           <button
-            onClick={() => { setStatusFilter("refund"); setPage(1); }}
+            onClick={() => selectMainTab("refund")}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${statusFilter === "refund"
               ? "bg-zinc-100 border-zinc-100 text-zinc-950"
               : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20"
@@ -451,7 +499,7 @@ export default function OrdersTab() {
             )}
           </button>
           <button
-            onClick={() => { setStatusFilter("late"); setPage(1); }}
+            onClick={() => selectMainTab("late")}
             className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition flex items-center gap-2 cursor-pointer ${statusFilter === "late"
               ? "bg-zinc-100 border-zinc-100 text-zinc-950"
               : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20"
@@ -467,6 +515,53 @@ export default function OrdersTab() {
         </div>
       </div>
 
+      {/* Active Evidence Filter Bar */}
+      {(Boolean(EVIDENCE_FILTER_LABELS[statusFilter]) ||
+        Boolean(fromFilter) ||
+        Boolean(toFilter) ||
+        Boolean(gameIdFilter) ||
+        sourceFilter !== "all" ||
+        Boolean(searchQuery)) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#6D4AE0]/35 bg-[#6D4AE0]/10 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#B7A4FF]">Bộ lọc bằng chứng đang bật:</span>
+            {EVIDENCE_FILTER_LABELS[statusFilter] && (
+              <span className="px-2.5 py-0.5 rounded-full bg-[#6D4AE0]/25 text-white border border-[#6D4AE0]/40 font-medium">
+                {EVIDENCE_FILTER_LABELS[statusFilter]}
+              </span>
+            )}
+            {(fromFilter || toFilter) && (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-zinc-100 border border-white/[0.12] font-mono">
+                Ngày: {fromFilter || "..."} → {toFilter || "..."}
+              </span>
+            )}
+            {gameIdFilter && (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-zinc-100 border border-white/[0.12]">
+                Game: {gameTitleFilter || gameIdFilter}
+              </span>
+            )}
+            {sourceFilter !== "all" && (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-zinc-100 border border-white/[0.12]">
+                Nguồn: {sourceFilter}
+              </span>
+            )}
+            {searchQuery && (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-zinc-100 border border-white/[0.12]">
+                Từ khóa: {searchQuery}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-zinc-200 hover:text-white font-medium transition cursor-pointer"
+          >
+            <X className="size-3.5" />
+            <span>Xóa bộ lọc</span>
+          </button>
+        </div>
+      )}
+
       {/* Refund Source Filter Bar */}
       {(statusFilter === "refund" || sourceFilter !== "all") && statusFilter !== "late" && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -474,7 +569,6 @@ export default function OrdersTab() {
           {[
             { id: "all", label: "Tất cả nguồn" },
             { id: "Customer", label: "Khách yêu cầu" },
-            { id: "GameRevoked", label: "Thu hồi game" },
           ].map((src) => (
             <button
               key={src.id}
@@ -485,9 +579,7 @@ export default function OrdersTab() {
               }}
               className={`px-3 py-1 rounded-lg border font-medium transition cursor-pointer ${
                 sourceFilter === src.id
-                  ? src.id === "GameRevoked"
-                    ? "bg-rose-500/15 border-rose-500/35 text-rose-300"
-                    : "bg-white/[0.1] border-white/[0.2] text-white"
+                  ? "bg-white/[0.1] border-white/[0.2] text-white"
                   : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white"
               }`}
             >
@@ -667,11 +759,6 @@ export default function OrdersTab() {
                           <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getStatusStyle(o.status)}`}>
                             {getStatusLabel(o.status)}
                           </span>
-                          {o.cancellationRequests?.[0]?.source === "GameRevoked" && (
-                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold border bg-rose-500/15 text-rose-300 border-rose-500/30">
-                              Thu hồi game
-                            </span>
-                          )}
                           {o.cancellationRequests?.[0]?.status === "AwaitingBankInfo" && (
                             <span className="px-2 py-0.5 rounded-full text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30">
                               Chờ thông tin TK
@@ -1333,18 +1420,14 @@ export default function OrdersTab() {
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <h3 className="text-base font-semibold text-white">
-                    {completingRefundOrder.source === "GameRevoked"
-                      ? "Hoàn tiền do thu hồi game"
-                      : "Hoàn tất hoàn tiền"}
+                    Hoàn tất hoàn tiền
                   </h3>
                   <span className="font-mono tabular-nums text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white/[0.07] text-zinc-200">
                     {completingRefundOrder.code}
                   </span>
-                  {completingRefundOrder.source !== "GameRevoked" && (
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
-                      Bước 2/2
-                    </span>
-                  )}
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
+                    Bước 2/2
+                  </span>
                 </div>
                 <button
                   type="button"

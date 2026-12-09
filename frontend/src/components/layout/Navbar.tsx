@@ -24,9 +24,10 @@ interface NotificationItem {
 
 interface NavbarProps {
   onToggleSidebar?: () => void;
+  hideSidebarToggle?: boolean;
 }
 
-export function Navbar({ onToggleSidebar }: NavbarProps) {
+export function Navbar({ onToggleSidebar, hideSidebarToggle = false }: NavbarProps) {
   const t = useTranslations("nav");
   const { locale, setLocale } = useAppLocale();
   const { user, logout } = useAuthStore();
@@ -166,14 +167,16 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
         
         {/* Left Side: Mobile Menu Button & Quick Context */}
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            className="lg:hidden p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition"
-            title="Menu"
-          >
-            <Menu className="size-5" />
-          </button>
+          {!hideSidebarToggle && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              className="lg:hidden p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition"
+              title="Menu"
+            >
+              <Menu className="size-5" />
+            </button>
+          )}
 
           {/* Quick Breadcrumb Indicator */}
           <div className="hidden sm:flex items-center gap-2 text-xs">
@@ -202,6 +205,14 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
 
         {/* Right Tools: Language, Notifications, User Capsule */}
         <div className="flex items-center gap-3">
+          {effectiveUser?.roles?.includes("Admin") && !isAdminPage && (
+            <Link
+              href={`${prefix}/admin`}
+              className="rounded-full border border-[#6D4AE0]/40 bg-[#6D4AE0]/15 hover:bg-[#6D4AE0]/25 px-3 py-1.5 text-xs font-semibold text-[#B7A4FF] transition"
+            >
+              {isVi ? "← Quay lại Quản trị" : isZh ? "← 返回管理后台" : "← Back to Admin"}
+            </Link>
+          )}
           
           {/* Apple Language Selector (Hidden in Admin) */}
           {!isAdminPage && (
@@ -356,7 +367,7 @@ export function Navbar({ onToggleSidebar }: NavbarProps) {
                   <UserCircle className="size-6 text-zinc-400" />
                 )}
                 <span className="text-xs font-semibold text-zinc-200 hidden sm:inline truncate max-w-[110px]">
-                  {effectiveUser.fullName || "Gamer"}
+                  {effectiveUser.fullName || (effectiveUser.roles?.includes("Admin") ? "Admin" : "Gamer")}
                 </span>
               </Link>
               <button

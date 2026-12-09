@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "@/lib/api/client";
@@ -9,7 +9,8 @@ import { formatPrice, formatDateTime, formatAnalyticsTime } from "@/lib/utils";
 import { Card } from "@/components/ui/button";
 import { RefreshCw, ArrowUpRight } from "lucide-react";
 
-type PeriodPreset = "7d" | "30d" | "month" | "all" | "custom";
+type PeriodPreset = "today" | "7d" | "30d" | "month" | "all" | "custom";
+const VALID_PRESETS: PeriodPreset[] = ["today", "7d", "30d", "month", "all", "custom"];
 
 interface RevenuePoint {
   time: string;
@@ -18,6 +19,7 @@ interface RevenuePoint {
 }
 
 interface GameRevenuePoint {
+  gameId?: string | null;
   gameTitle: string;
   amount: number;
   orderCount: number;
@@ -50,29 +52,34 @@ interface AdminRevenueData {
   generatedAtUtc: string | null;
 }
 
-function toIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+function getVnTodayDate(): Date {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()));
+}
+
+function toIsoDateUtc(d: Date): string {
+  return d.toISOString().slice(0, 10);
 }
 
 function getPresetRange(preset: PeriodPreset): { from?: string; to?: string; label: string } {
-  const now = new Date();
-  const today = toIsoDate(now);
+  const todayDate = getVnTodayDate();
+  const today = toIsoDateUtc(todayDate);
+  if (preset === "today") {
+    return { from: today, to: today, label: "Hôm nay" };
+  }
   if (preset === "7d") {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 6);
-    return { from: toIsoDate(start), to: today, label: "7 ngày qua" };
+    const start = new Date(todayDate);
+    start.setUTCDate(start.getUTCDate() - 6);
+    return { from: toIsoDateUtc(start), to: today, label: "7 ngày qua" };
   }
   if (preset === "30d") {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 29);
-    return { from: toIsoDate(start), to: today, label: "30 ngày qua" };
+    const start = new Date(todayDate);
+    start.setUTCDate(start.getUTCDate() - 29);
+    return { from: toIsoDateUtc(start), to: today, label: "30 ngày qua" };
   }
   if (preset === "month") {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    return { from: toIsoDate(start), to: today, label: "Tháng này" };
+    const start = new Date(Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), 1));
+    return { from: toIsoDateUtc(start), to: today, label: "Tháng này" };
   }
   return { label: "Toàn thời gian" };
 }
@@ -80,12 +87,41 @@ function getPresetRange(preset: PeriodPreset): { from?: string; to?: string; lab
 export default function RevenueTab() {
   const locale = useLocale();
   const router = useRouter();
+  const searchParams = useSearchParams();
 
-  const [preset, setPreset] = useState<PeriodPreset>("30d");
-  const [customFrom, setCustomFrom] = useState(() => getPresetRange("30d").from ?? "");
-  const [customTo, setCustomTo] = useState(() => getPresetRange("30d").to ?? "");
+  const urlPreset = searchParams.get("preset") as PeriodPreset | null;
+  const urlFrom = searchParams.get("from") ?? "";
+  const urlTo = searchParams.get("to") ?? "";
+
+  const [preset, setPreset] = useState<PeriodPreset>(
+    urlPreset && VALID_PRESETS.includes(urlPreset) ? urlPreset : "30d"
+  );
+  const [customFrom, setCustomFrom] = useState(() => urlFrom || getPresetRange("30d").from || "");
+  const [customTo, setCustomTo] = useState(() => urlTo || getPresetRange("30d").to || "");
   const [granularity, setGranularity] = useState<"daily" | "monthly">("daily");
   const [gameSort, setGameSort] = useState<"amount" | "orders">("amount");
+
+  useEffect(() => {
+    const p = searchParams.get("preset") as PeriodPreset | null;
+    if (p && VALID_PRESETS.includes(p)) {
+      setPreset(p);
+    }
+    const f = searchParams.get("from");
+    const t = searchParams.get("to");
+    if (f) setCustomFrom(f);
+    if (t) setCustomTo(t);
+  }, [searchParams]);
+
+  const syncUrl = (nextPreset: PeriodPreset, nextFrom?: string, nextTo?: string) => {
+    const qs = new URLSearchParams();
+    qs.set("tab", "revenue");
+    qs.set("preset", nextPreset);
+    if (nextPreset === "custom") {
+      if (nextFrom) qs.set("from", nextFrom);
+      if (nextTo) qs.set("to", nextTo);
+    }
+    router.replace(`/${locale}/admin?${qs.toString()}`, { scroll: false });
+  };
 
   const activeRange = useMemo(() => {
     if (preset === "custom") {
@@ -154,8 +190,40 @@ export default function RevenueTab() {
     return `So với kỳ trước (${formatPrice(r.previousNetRevenue)}): ${sign}${pct.toFixed(1)}%`;
   }, [r.previousNetRevenue, r.totalRevenue]);
 
-  const goToOrders = (params: string) => {
-    router.push(`/${locale}/admin?tab=orders${params}`);
+  const goToOrders = (filter: string, extra?: Record<string, string | undefined>, includeRange = true) => {
+    const qs = new URLSearchParams();
+    qs.set("tab", "orders");
+    if (filter) qs.set("filter", filter);
+    if (includeRange && preset !== "all") {
+      if (activeRange.from) qs.set("from", activeRange.from);
+      if (activeRange.to) qs.set("to", activeRange.to);
+    }
+    if (extra) {
+      Object.entries(extra).forEach(([k, v]) => {
+        if (v) qs.set(k, v);
+      });
+    }
+    router.push(`/${locale}/admin?${qs.toString()}`);
+  };
+
+  const goToPointOrders = (ptTime: string) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ptTime)) {
+      goToOrders("net_paid", { from: ptTime, to: ptTime }, false);
+      return;
+    }
+    if (/^\d{4}-\d{2}$/.test(ptTime)) {
+      const [yStr, mStr] = ptTime.split("-");
+      const y = Number(yStr);
+      const m = Number(mStr);
+      const monthStart = `${ptTime}-01`;
+      const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const monthEnd = `${ptTime}-${String(lastDay).padStart(2, "0")}`;
+      const clampedFrom = activeRange.from && activeRange.from > monthStart ? activeRange.from : monthStart;
+      const clampedTo = activeRange.to && activeRange.to < monthEnd ? activeRange.to : monthEnd;
+      goToOrders("net_paid", { from: clampedFrom, to: clampedTo }, false);
+      return;
+    }
+    goToOrders("net_paid");
   };
 
   return (
@@ -186,45 +254,57 @@ export default function RevenueTab() {
 
         {/* Date Filter Bar */}
         <div className="flex flex-wrap items-center gap-2">
-          {(
-            [
-              { id: "7d", label: "7 ngày" },
-              { id: "30d", label: "30 ngày" },
-              { id: "month", label: "Tháng này" },
-              { id: "all", label: "Toàn thời gian" },
-              { id: "custom", label: "Tùy chọn" },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setPreset(item.id)}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition cursor-pointer ${
-                preset === item.id
-                  ? "bg-zinc-100 border-zinc-100 text-zinc-950"
-                  : "bg-zinc-900/50 border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.08] bg-zinc-950 p-1">
+            {(
+              [
+                { id: "today", label: "Hôm nay" },
+                { id: "7d", label: "7 ngày" },
+                { id: "30d", label: "30 ngày" },
+                { id: "month", label: "Tháng này" },
+                { id: "all", label: "Toàn thời gian" },
+                { id: "custom", label: "Tùy chọn" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setPreset(item.id);
+                  syncUrl(item.id, customFrom, customTo);
+                }}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition cursor-pointer ${
+                  preset === item.id
+                    ? "bg-[#6D4AE0] text-white"
+                    : "text-zinc-400 hover:text-white hover:bg-white/[0.04]"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
           {preset === "custom" && (
             <div className="flex flex-wrap items-center gap-2 ml-1">
               <input
                 type="date"
                 value={customFrom}
-                onChange={(e) => setCustomFrom(e.target.value)}
+                onChange={(e) => {
+                  setCustomFrom(e.target.value);
+                  syncUrl("custom", e.target.value, customTo);
+                }}
                 aria-label="Từ ngày"
-                className="rounded-xl border border-white/10 bg-zinc-900/60 px-2.5 py-1 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#6D4AE0]"
               />
               <span className="text-xs text-zinc-500">→</span>
               <input
                 type="date"
                 value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
+                onChange={(e) => {
+                  setCustomTo(e.target.value);
+                  syncUrl("custom", customFrom, e.target.value);
+                }}
                 aria-label="Đến ngày"
-                className="rounded-xl border border-white/10 bg-zinc-900/60 px-2.5 py-1 text-xs text-white outline-none focus:border-white/30"
+                className="rounded-xl border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#6D4AE0]"
               />
             </div>
           )}
@@ -283,16 +363,28 @@ export default function RevenueTab() {
                   <span className="text-xs text-zinc-400 block">Tổng thu (Gross)</span>
                   <span className="text-base font-bold text-zinc-100">{formatPrice(r.grossRevenue)}</span>
                 </div>
-                <div>
-                  <span className="text-xs text-zinc-400 block">Đã hoàn ({r.refundedOrderCount})</span>
+                <button
+                  type="button"
+                  onClick={() => goToOrders("refunded")}
+                  className="text-left group cursor-pointer"
+                >
+                  <span className="text-xs text-zinc-400 group-hover:text-white block transition">
+                    Đã hoàn ({r.refundedOrderCount}) →
+                  </span>
                   <span className="text-base font-bold text-rose-400">
                     {r.refundedAmount > 0 ? `-${formatPrice(r.refundedAmount)}` : formatPrice(0)}
                   </span>
-                </div>
-                <div>
-                  <span className="text-xs text-zinc-400 block">Doanh thu thực (Net)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goToOrders("net_paid")}
+                  className="text-left group cursor-pointer"
+                >
+                  <span className="text-xs text-zinc-400 group-hover:text-white block transition">
+                    Doanh thu thực (Net) →
+                  </span>
                   <span className="text-base font-bold text-emerald-400">{formatPrice(r.totalRevenue)}</span>
-                </div>
+                </button>
               </div>
             </Card>
 
@@ -302,10 +394,14 @@ export default function RevenueTab() {
                 Đơn hàng &amp; hiệu quả
               </h2>
               <div className="space-y-3 tabular-nums">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-[13px] text-zinc-400">Số đơn hợp lệ</span>
+                <button
+                  type="button"
+                  onClick={() => goToOrders("net_paid")}
+                  className="w-full flex items-baseline justify-between text-left hover:text-white text-zinc-400 transition cursor-pointer"
+                >
+                  <span className="text-[13px]">Số đơn hợp lệ →</span>
                   <span className="text-base font-bold text-white">{r.paidOrderCount}</span>
-                </div>
+                </button>
                 <div className="flex items-baseline justify-between">
                   <span className="text-[13px] text-zinc-400">Giá trị đơn TB</span>
                   <span className="text-base font-bold text-white">{formatPrice(r.averageOrderValue)}</span>
@@ -331,7 +427,7 @@ export default function RevenueTab() {
               <div className="space-y-2.5 text-[13px] tabular-nums">
                 <button
                   type="button"
-                  onClick={() => goToOrders("&filter=normal")}
+                  onClick={() => goToOrders("pending")}
                   className="w-full flex items-center justify-between py-1 text-left hover:text-white text-zinc-300 transition cursor-pointer"
                 >
                   <span>Chờ thanh toán ({r.pendingPaymentCount})</span>
@@ -339,7 +435,7 @@ export default function RevenueTab() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => goToOrders("&filter=refund")}
+                  onClick={() => goToOrders("pending_refund")}
                   className="w-full flex items-center justify-between py-1 text-left hover:text-white text-zinc-300 transition cursor-pointer"
                 >
                   <span>Chờ hoàn tiền ({r.pendingRefundCount})</span>
@@ -347,7 +443,7 @@ export default function RevenueTab() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => goToOrders("&filter=late")}
+                  onClick={() => goToOrders("late", undefined, false)}
                   className="w-full flex items-center justify-between py-1 text-left hover:text-white text-zinc-300 transition cursor-pointer"
                 >
                   <span>Chờ đối soát QR trễ</span>
@@ -356,7 +452,7 @@ export default function RevenueTab() {
               </div>
               <button
                 type="button"
-                onClick={() => goToOrders("")}
+                onClick={() => goToOrders("net_paid")}
                 className="inline-flex items-center gap-1 text-xs font-medium text-[#B7A4FF] hover:text-white transition cursor-pointer self-start"
               >
                 <span>Mở danh sách đơn hàng</span>
@@ -371,12 +467,12 @@ export default function RevenueTab() {
             <Card className="p-6 bg-zinc-900/40 border-white/5 lg:col-span-7 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-white">Chuỗi doanh thu theo thời gian</h2>
-                <div className="inline-flex rounded-xl border border-white/[0.08] bg-zinc-950/50 p-0.5">
+                <div className="inline-flex rounded-xl border border-white/[0.08] bg-zinc-950 p-1">
                   <button
                     type="button"
                     onClick={() => setGranularity("daily")}
                     className={`px-3 py-1 text-xs font-medium rounded-lg transition cursor-pointer ${
-                      granularity === "daily" ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-white"
+                      granularity === "daily" ? "bg-[#6D4AE0] text-white" : "text-zinc-400 hover:text-white"
                     }`}
                   >
                     Theo ngày
@@ -385,7 +481,7 @@ export default function RevenueTab() {
                     type="button"
                     onClick={() => setGranularity("monthly")}
                     className={`px-3 py-1 text-xs font-medium rounded-lg transition cursor-pointer ${
-                      granularity === "monthly" ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-white"
+                      granularity === "monthly" ? "bg-[#6D4AE0] text-white" : "text-zinc-400 hover:text-white"
                     }`}
                   >
                     Theo tháng
@@ -404,16 +500,18 @@ export default function RevenueTab() {
                     {timeSeries.map((pt) => {
                       const heightPct = Math.max(6, Math.round((Number(pt.amount) / maxSeriesAmount) * 100));
                       return (
-                        <div
+                        <button
                           key={pt.time}
+                          type="button"
+                          onClick={() => goToPointOrders(pt.time)}
                           title={`${formatAnalyticsTime(pt.time)}: ${formatPrice(pt.amount)} (${pt.orderCount} đơn)`}
-                          className="flex-1 min-w-[18px] h-full flex flex-col justify-end items-center group"
+                          className="flex-1 min-w-[18px] h-full flex flex-col justify-end items-center group cursor-pointer"
                         >
                           <div
                             style={{ height: `${heightPct}%` }}
-                            className="w-full max-w-[32px] rounded-t bg-[#6D4AE0]/70 group-hover:bg-[#6D4AE0] transition-colors"
+                            className="w-full max-w-[32px] rounded-t bg-[#6D4AE0]/75 group-hover:bg-[#6D4AE0] transition-colors"
                           />
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -432,7 +530,7 @@ export default function RevenueTab() {
                         {[...timeSeries].reverse().map((pt) => (
                           <tr
                             key={pt.time}
-                            onClick={() => goToOrders("")}
+                            onClick={() => goToPointOrders(pt.time)}
                             className="hover:bg-white/[0.03] cursor-pointer transition"
                           >
                             <td className="py-2.5 pr-3 text-zinc-200">{formatAnalyticsTime(pt.time)}</td>
@@ -453,12 +551,12 @@ export default function RevenueTab() {
             <Card className="p-6 bg-zinc-900/40 border-white/5 lg:col-span-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-bold text-white">Doanh thu theo game</h2>
-                <div className="inline-flex rounded-xl border border-white/[0.08] bg-zinc-950/50 p-0.5">
+                <div className="inline-flex rounded-xl border border-white/[0.08] bg-zinc-950 p-1">
                   <button
                     type="button"
                     onClick={() => setGameSort("amount")}
                     className={`px-2.5 py-1 text-xs font-medium rounded-lg transition cursor-pointer ${
-                      gameSort === "amount" ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-white"
+                      gameSort === "amount" ? "bg-[#6D4AE0] text-white" : "text-zinc-400 hover:text-white"
                     }`}
                   >
                     Theo tiền
@@ -467,7 +565,7 @@ export default function RevenueTab() {
                     type="button"
                     onClick={() => setGameSort("orders")}
                     className={`px-2.5 py-1 text-xs font-medium rounded-lg transition cursor-pointer ${
-                      gameSort === "orders" ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-white"
+                      gameSort === "orders" ? "bg-[#6D4AE0] text-white" : "text-zinc-400 hover:text-white"
                     }`}
                   >
                     Theo số đơn
@@ -492,8 +590,14 @@ export default function RevenueTab() {
                     <tbody className="divide-y divide-white/[0.05]">
                       {sortedGames.map((g) => (
                         <tr
-                          key={g.gameTitle}
-                          onClick={() => goToOrders(`&q=${encodeURIComponent(g.gameTitle)}`)}
+                          key={g.gameId || g.gameTitle}
+                          onClick={() =>
+                            goToOrders("net_paid", {
+                              gameId: g.gameId ?? undefined,
+                              gameTitle: g.gameTitle,
+                              q: g.gameId ? undefined : g.gameTitle,
+                            })
+                          }
                           title={`Xem đơn hàng của ${g.gameTitle}`}
                           className="hover:bg-white/[0.03] cursor-pointer transition group"
                         >

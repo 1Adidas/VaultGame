@@ -11,39 +11,27 @@ import { confirmAction } from "@/lib/confirm/store";
 import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { formatPrice, formatDateTimeShort } from "@/lib/utils";
 import { Card } from "@/components/ui/button";
-import { AlertTriangle, ArrowRight, RefreshCw, ShieldAlert } from "lucide-react";
-
-interface TopGameStat {
-  id: string;
-  title: string;
-  downloadCount: number;
-  revenue: number;
-  purchaseCount?: number;
-}
-
-interface RecentDemoPlayItem {
-  id: string;
-  gameTitle: string;
-  userFullName?: string | null;
-  userEmail?: string | null;
-  playedAt: string;
-  playDurationSeconds: number | null;
-}
+import { RefreshCw, ArrowUpRight, Clock, AlertTriangle, PackageX, CheckCircle2 } from "lucide-react";
 
 interface AdminStatsData {
   totalRevenue?: number;
-  totalPurchases?: number;
-  totalFreeClaims?: number;
   totalOrders?: number;
-  totalDownloads?: number;
   totalUsers?: number;
   totalGames?: number;
-  totalDemoPlays?: number;
   pendingLatePayments?: number;
   pendingRefunds?: number;
   overdueRefundsCount?: number;
-  topGames?: TopGameStat[];
-  recentDemoPlays?: RecentDemoPlayItem[];
+  todayRevenue?: number;
+  todayPaidOrders?: number;
+  todayNewUsers?: number;
+  pendingPaymentOrdersCount?: number;
+  missingInfoGamesCount?: number;
+  totalCatalogGames?: number;
+}
+
+function getVnTodayIso(): string {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return vnNow.toISOString().slice(0, 10);
 }
 
 export default function OverviewTab() {
@@ -168,91 +156,72 @@ export default function OverviewTab() {
   const pendingLate = s.pendingLatePayments ?? 0;
   const pendingRefunds = s.pendingRefunds ?? 0;
   const overdueRefunds = s.overdueRefundsCount ?? 0;
+  const pendingPayments = s.pendingPaymentOrdersCount ?? 0;
+  const missingGames = s.missingInfoGamesCount ?? 0;
   const publishedGames = s.totalGames ?? 0;
-  const totalCatalogGames = allGamesMeta?.total ?? publishedGames;
+  const totalCatalogGames = s.totalCatalogGames ?? allGamesMeta?.total ?? publishedGames;
+  const todayRevenue = s.todayRevenue ?? 0;
+  const todayPaidOrders = s.todayPaidOrders ?? 0;
+  const todayNewUsers = s.todayNewUsers ?? 0;
+  const totalRevenue = s.totalRevenue ?? 0;
+  const vnToday = getVnTodayIso();
 
-  const actionSummaryText =
-    pendingLate === 0 && pendingRefunds === 0
-      ? "Không có việc tồn đọng"
-      : [
-          pendingRefunds > 0 ? `${pendingRefunds} chờ hoàn tiền` : null,
-          pendingLate > 0 ? `${pendingLate} thanh toán trễ` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+  const actionQueue = [
+    {
+      label: "Chờ hoàn tiền",
+      count: pendingRefunds,
+      sub: overdueRefunds > 0 ? `${overdueRefunds} đơn quá hạn >24h` : pendingRefunds > 0 ? "Cần duyệt / chuyển khoản" : "Không có yêu cầu chờ",
+      href: `/${locale}/admin?tab=orders&filter=pending_refund`,
+      severity: overdueRefunds > 0 ? "rose" : pendingRefunds > 0 ? "amber" : "neutral",
+      icon: AlertTriangle,
+    },
+    {
+      label: "QR trễ cần đối soát",
+      count: pendingLate,
+      sub: pendingLate > 0 ? "Giao dịch nhận sau khi hết hạn" : "Không có giao dịch trễ",
+      href: `/${locale}/admin?tab=orders&filter=late`,
+      severity: pendingLate > 0 ? "amber" : "neutral",
+      icon: Clock,
+    },
+    {
+      label: "Đơn chờ thanh toán",
+      count: pendingPayments,
+      sub: pendingPayments > 0 ? "Đang chờ khách quét QR" : "Không có đơn đang chờ",
+      href: `/${locale}/admin?tab=orders&filter=pending`,
+      severity: pendingPayments > 0 ? "amber" : "neutral",
+      icon: Clock,
+    },
+    {
+      label: "Trò chơi thiếu thông tin",
+      count: missingGames,
+      sub: missingGames > 0 ? "Thiếu thể loại, ảnh bìa hoặc bộ cài" : "Đủ thông tin & tài nguyên",
+      href: `/${locale}/admin?tab=games&missing=1`,
+      severity: missingGames > 0 ? "amber" : "neutral",
+      icon: PackageX,
+    },
+  ] as const;
 
-  const cards = [
-    {
-      label: "Tổng doanh thu",
-      value: formatPrice(s.totalRevenue ?? 0),
-      sub: "Toàn thời gian",
-      color: (s.totalRevenue ?? 0) > 0 ? "text-emerald-400" : "text-white",
-      href: `/${locale}/admin?tab=revenue`,
-    },
-    {
-      label: "Lượt mua trả phí",
-      value: (s.totalPurchases ?? 0).toLocaleString(),
-      sub: "Toàn thời gian",
-      color: "text-white",
-      href: `/${locale}/admin?tab=analytics`,
-    },
-    {
-      label: "Lượt nhận miễn phí",
-      value: (s.totalFreeClaims ?? 0).toLocaleString(),
-      sub: "Toàn thời gian",
-      color: "text-white",
-      href: `/${locale}/admin?tab=analytics`,
-    },
-    {
-      label: "Đơn hàng hoàn tất",
-      value: (s.totalOrders ?? 0).toLocaleString(),
-      sub: "Toàn thời gian",
-      color: "text-white",
-      href: `/${locale}/admin?tab=orders`,
-    },
-    {
-      label: "Lượt tải hợp lệ",
-      value: (s.totalDownloads ?? 0).toLocaleString(),
-      sub: "Toàn thời gian",
-      color: "text-white",
-      href: `/${locale}/admin?tab=analytics`,
-    },
-    {
-      label: "Việc cần xử lý",
-      value: actionSummaryText,
-      sub: overdueRefunds > 0 ? `${overdueRefunds} quá hạn >24h` : "Bấm để mở đơn hàng",
-      color: overdueRefunds > 0 ? "text-rose-400" : pendingLate + pendingRefunds > 0 ? "text-amber-400" : "text-emerald-400",
-      href: `/${locale}/admin?tab=orders&filter=${pendingRefunds > 0 ? "refund" : pendingLate > 0 ? "late" : "all"}`,
-    },
-    {
-      label: "Người dùng đăng ký",
-      value: (s.totalUsers ?? 0).toLocaleString(),
-      sub: "Toàn thời gian",
-      color: "text-white",
-      href: `/${locale}/admin?tab=users`,
-    },
-    {
-      label: "Lượt chơi thử WebGL",
-      value: (s.totalDemoPlays ?? 0).toLocaleString(),
-      sub: "Toàn thời gian",
-      color: "text-white",
-      href: `/${locale}/admin?tab=analytics`,
-    },
-  ];
+  const badgeStyles: Record<"neutral" | "amber" | "rose", string> = {
+    neutral: "border-white/[0.08] bg-zinc-900/40 hover:border-white/[0.18]",
+    amber: "border-amber-500/40 bg-amber-500/[0.06] hover:border-amber-400/70",
+    rose: "border-rose-500/45 bg-rose-500/[0.07] hover:border-rose-400/75",
+  };
 
-  const activeTopGames = (s.topGames ?? []).filter(
-    (g) => (g.purchaseCount ?? 0) > 0 || (g.revenue ?? 0) > 0 || (g.downloadCount ?? 0) > 0
-  );
+  const countColors: Record<"neutral" | "amber" | "rose", string> = {
+    neutral: "text-zinc-300",
+    amber: "text-amber-300",
+    rose: "text-rose-300",
+  };
 
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-            Tổng quan bảng điều khiển
+            Tổng quan vận hành
           </h1>
           <p className="text-sm text-zinc-300 mt-1">
-            {publishedGames} đã phát hành / {totalCatalogGames} tổng trò chơi
+            Hàng đợi cần xử lý & nhịp vận hành hôm nay (UTC+7)
             {dataUpdatedAt ? ` · Cập nhật lúc ${formatDateTimeShort(new Date(dataUpdatedAt).toISOString())}` : ""}
           </p>
         </div>
@@ -266,128 +235,140 @@ export default function OverviewTab() {
         </button>
       </div>
 
-      {/* Action-First Banner when refunds or late payments require review */}
-      {(pendingRefunds > 0 || pendingLate > 0) && (
-        <button
-          type="button"
-          onClick={() =>
-            router.push(
-              `/${locale}/admin?tab=orders&filter=${pendingRefunds > 0 ? "refund" : "late"}`
-            )
-          }
-          className={`w-full flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition cursor-pointer ${
-            overdueRefunds > 0
-              ? "border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/15"
-              : "border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/15"
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            {overdueRefunds > 0 ? (
-              <ShieldAlert className="size-4 text-rose-400 shrink-0" />
-            ) : (
-              <AlertTriangle className="size-4 text-amber-400 shrink-0" />
-            )}
-            <div className="text-xs sm:text-sm">
-              <span className="font-semibold text-white">Cần xử lý ngay: </span>
-              <span className="text-zinc-200">
-                {actionSummaryText}
-                {overdueRefunds > 0 ? ` (${overdueRefunds} yêu cầu quá hạn 24 giờ)` : ""}
-              </span>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
-            <span>Mở hàng đợi đơn hàng</span>
-            <ArrowRight className="size-3.5" />
-          </span>
-        </button>
-      )}
+      {/* Block 1: Action Queue (4 priority cards) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+            Cần xử lý ngay
+          </h2>
+          {pendingRefunds + pendingLate + pendingPayments + missingGames === 0 && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
+              <CheckCircle2 className="size-3.5" />
+              Mọi hàng đợi đều sạch
+            </span>
+          )}
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {actionQueue.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Card
+                key={item.label}
+                onClick={() => router.push(item.href)}
+                className={`p-5 backdrop-blur flex flex-col justify-between min-h-[128px] cursor-pointer transition ${badgeStyles[item.severity]}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-zinc-200 text-xs font-semibold">{item.label}</span>
+                  <Icon className={`size-4 shrink-0 ${item.severity === "rose" ? "text-rose-400" : item.severity === "amber" ? "text-amber-400" : "text-zinc-500"}`} />
+                </div>
+                <div className="mt-3">
+                  <div className={`text-2xl font-bold font-mono tabular-nums ${countColors[item.severity]}`}>
+                    {item.count.toLocaleString()}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <span className="text-[11px] text-zinc-400 truncate">{item.sub}</span>
+                    <ArrowUpRight className="size-3.5 text-zinc-400 shrink-0" />
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
 
-      {/* KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map((c, i) => (
+      {/* Block 2: Today & Catalog Pulse (4 cards) */}
+      <section className="space-y-3">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+          Nhịp vận hành hôm nay
+        </h2>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Card
-            key={i}
-            onClick={() => router.push(c.href)}
-            className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.16] backdrop-blur flex flex-col justify-between min-h-[124px] cursor-pointer transition"
+            onClick={() => router.push(`/${locale}/admin?tab=revenue&preset=today`)}
+            className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.18] backdrop-blur flex flex-col justify-between min-h-[132px] cursor-pointer transition"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300 text-xs font-semibold">{c.label}</span>
-              <span className="text-[11px] text-zinc-400">{c.sub}</span>
+              <span className="text-zinc-300 text-xs font-semibold">Doanh thu thực hôm nay</span>
+              <span className="text-[11px] text-zinc-400 font-mono">UTC+7</span>
             </div>
-            <span className={`text-xl sm:text-2xl font-bold font-mono tabular-nums ${c.color} mt-2`}>
-              {c.value}
-            </span>
+            <div className="mt-2 space-y-1.5">
+              <div className={`text-2xl font-bold font-mono tabular-nums ${todayRevenue > 0 ? "text-emerald-400" : "text-white"}`}>
+                {formatPrice(todayRevenue)}
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>{todayPaidOrders} đơn đã thanh toán</span>
+                <Link
+                  href={`/${locale}/admin?tab=orders&filter=net_paid&from=${vnToday}&to=${vnToday}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-[#B7A4FF] hover:text-white underline underline-offset-2"
+                >
+                  Xem đơn →
+                </Link>
+              </div>
+            </div>
           </Card>
-        ))}
-      </div>
 
-      {/* Top Games & Maintenance Operations */}
-      <div className="grid gap-6 lg:grid-cols-3 items-start">
-        <Card className="lg:col-span-2 p-6 bg-zinc-900/40 border-white/[0.07] backdrop-blur">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div>
-              <h3 className="text-base font-bold text-white">Trò chơi có hoạt động nổi bật</h3>
-              <p className="text-xs text-zinc-400 mt-0.5">Xếp theo doanh thu và lượt tải toàn thời gian</p>
-            </div>
-            <Link
-              href={`/${locale}/admin?tab=analytics`}
-              className="text-xs font-medium text-[#B7A4FF] hover:text-white transition"
-            >
-              Xem phân tích →
-            </Link>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-zinc-300">
-              <thead>
-                <tr className="border-b border-white/[0.07] text-zinc-300 text-xs font-semibold">
-                  <th className="py-2.5">Tên trò chơi</th>
-                  <th className="py-2.5 text-right">Lượt mua</th>
-                  <th className="py-2.5 text-right">Doanh thu</th>
-                  <th className="py-2.5 text-right">Lượt tải</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.05]">
-                {activeTopGames.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="py-6 text-center text-xs text-zinc-400">
-                      Chưa có trò chơi nào phát sinh lượt mua hoặc lượt tải.
-                    </td>
-                  </tr>
-                ) : (
-                  activeTopGames.map((game) => {
-                    const rev = game.revenue ?? 0;
-                    return (
-                      <tr key={game.id} className="hover:bg-white/[0.02] transition">
-                        <td className="py-3 font-medium text-zinc-100">
-                          <Link
-                            href={`/${locale}/admin?tab=games`}
-                            className="hover:underline underline-offset-4"
-                          >
-                            {game.title}
-                          </Link>
-                        </td>
-                        <td className="py-3 text-right font-mono tabular-nums text-zinc-200">
-                          {game.purchaseCount ?? 0}
-                        </td>
-                        <td className={`py-3 text-right font-mono tabular-nums ${rev > 0 ? "text-emerald-400 font-semibold" : "text-zinc-400"}`}>
-                          {formatPrice(rev)}
-                        </td>
-                        <td className="py-3 text-right font-mono tabular-nums text-zinc-200">
-                          {game.downloadCount ?? 0}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-
-        {/* Maintenance: Storage Sync */}
-        <Card className="p-6 bg-zinc-900/40 border-white/[0.07] backdrop-blur space-y-4">
-          <div>
+          <Card
+            onClick={() => router.push(`/${locale}/admin?tab=revenue&preset=all`)}
+            className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.18] backdrop-blur flex flex-col justify-between min-h-[132px] cursor-pointer transition"
+          >
             <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300 text-xs font-semibold">Doanh thu thực toàn thời gian</span>
+              <ArrowUpRight className="size-3.5 text-zinc-400" />
+            </div>
+            <div className="mt-2 space-y-1.5">
+              <div className={`text-2xl font-bold font-mono tabular-nums ${totalRevenue > 0 ? "text-emerald-400" : "text-white"}`}>
+                {formatPrice(totalRevenue)}
+              </div>
+              <span className="text-[11px] text-zinc-400 block">
+                {(s.totalOrders ?? 0).toLocaleString()} đơn trả phí hợp lệ
+              </span>
+            </div>
+          </Card>
+
+          <Card
+            onClick={() => router.push(`/${locale}/admin?tab=games&status=Published`)}
+            className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.18] backdrop-blur flex flex-col justify-between min-h-[132px] cursor-pointer transition"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300 text-xs font-semibold">Trò chơi đang phát hành</span>
+              <ArrowUpRight className="size-3.5 text-zinc-400" />
+            </div>
+            <div className="mt-2 space-y-1.5">
+              <div className="text-2xl font-bold font-mono tabular-nums text-white">
+                {publishedGames.toLocaleString()}
+                <span className="text-sm font-normal text-zinc-400"> / {totalCatalogGames.toLocaleString()}</span>
+              </div>
+              <span className="text-[11px] text-zinc-400 block">
+                Tổng danh mục trên hệ thống
+              </span>
+            </div>
+          </Card>
+
+          <Card
+            onClick={() => router.push(`/${locale}/admin?tab=users`)}
+            className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.18] backdrop-blur flex flex-col justify-between min-h-[132px] cursor-pointer transition"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300 text-xs font-semibold">Người dùng đăng ký</span>
+              <ArrowUpRight className="size-3.5 text-zinc-400" />
+            </div>
+            <div className="mt-2 space-y-1.5">
+              <div className="text-2xl font-bold font-mono tabular-nums text-white">
+                {(s.totalUsers ?? 0).toLocaleString()}
+              </div>
+              <span className="text-[11px] text-emerald-400 block">
+                +{todayNewUsers.toLocaleString()} hôm nay
+              </span>
+            </div>
+          </Card>
+        </div>
+      </section>
+
+      {/* Maintenance: Storage Sync (kept on Overview as requested) */}
+      <Card className="p-6 bg-zinc-900/40 border-white/[0.07] backdrop-blur space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
               <h3 className="text-base font-semibold text-white">Bảo trì lưu trữ media</h3>
               <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-white/[0.06] text-zinc-300">
                 Google Drive
@@ -402,12 +383,12 @@ export default function OverviewTab() {
               </p>
             )}
           </div>
-          <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={handleMigrateToDrive}
               disabled={isMigrating || isSyncingFromDrive}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white bg-[#6D4AE0] hover:bg-[#7D5CEB] disabled:opacity-40 transition cursor-pointer"
+              className="py-2.5 px-4 rounded-xl text-xs font-semibold text-white bg-[#6D4AE0] hover:bg-[#7D5CEB] disabled:opacity-40 transition cursor-pointer"
             >
               {isMigrating ? "Đang đưa tệp lên Drive..." : "Đưa tệp mới lên Drive (An toàn)"}
             </button>
@@ -415,77 +396,11 @@ export default function OverviewTab() {
               type="button"
               onClick={handleSyncDriveToLocal}
               disabled={isMigrating || isSyncingFromDrive}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 border border-amber-500/25 transition cursor-pointer"
+              className="py-2.5 px-4 rounded-xl text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 border border-amber-500/25 transition cursor-pointer"
             >
               {isSyncingFromDrive ? "Đang kéo từ Drive..." : "Kéo từ Drive về máy chủ (Ghi đè)"}
             </button>
           </div>
-        </Card>
-      </div>
-
-      {/* Recent Demo Plays */}
-      <Card className="p-6 bg-zinc-900/40 border-white/[0.07] backdrop-blur">
-        <h3 className="text-base font-bold text-white mb-4">Lượt chơi thử WebGL gần đây</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-zinc-300">
-            <thead>
-              <tr className="border-b border-white/[0.07] text-zinc-300 text-xs font-semibold">
-                <th className="py-2.5 px-3">Tên trò chơi</th>
-                <th className="py-2.5 px-3">Người chơi</th>
-                <th className="py-2.5 px-3">Thời lượng chơi</th>
-                <th className="py-2.5 px-3 text-right">Thời điểm</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.05]">
-              {(s.recentDemoPlays ?? []).map((log) => {
-                const formatDuration = (sec: number | null) => {
-                  if (sec === null || sec === undefined) return "—";
-                  if (sec < 60) return `${sec} giây`;
-                  const mins = Math.floor(sec / 60);
-                  const secs = sec % 60;
-                  return secs > 0 ? `${mins} phút ${secs} giây` : `${mins} phút`;
-                };
-
-                return (
-                  <tr key={log.id} className="hover:bg-white/[0.02] transition">
-                    <td className="py-3 px-3 font-medium text-zinc-100">
-                      <Link
-                        href={`/${locale}/admin?tab=games`}
-                        className="hover:underline underline-offset-4"
-                      >
-                        {log.gameTitle}
-                      </Link>
-                    </td>
-                    <td className="py-3 px-3 text-zinc-200">
-                      {log.userFullName ? (
-                        <Link
-                          href={`/${locale}/admin?tab=users`}
-                          className="hover:underline underline-offset-4"
-                        >
-                          {log.userFullName} <span className="text-zinc-400">({log.userEmail})</span>
-                        </Link>
-                      ) : (
-                        <span className="text-zinc-400">Khách vãng lai</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-zinc-200">
-                      {formatDuration(log.playDurationSeconds)}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums text-zinc-300">
-                      {formatDateTimeShort(log.playedAt)}
-                    </td>
-                  </tr>
-                );
-              })}
-              {(s.recentDemoPlays ?? []).length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-6 text-center text-xs text-zinc-400">
-                    Chưa có lượt chơi thử nào.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
         </div>
       </Card>
     </div>

@@ -1,7 +1,16 @@
-export type OrderFilterTab = "all" | "normal" | "cancelled" | "refund" | "late";
+export type OrderFilterTab =
+  | "all"
+  | "normal"
+  | "cancelled"
+  | "refund"
+  | "late"
+  | "pending"
+  | "net_paid"
+  | "pending_refund"
+  | "refunded";
 
 /**
- * Classifies an order status into a non-overlapping admin OrdersTab filter bucket.
+ * Classifies an order status into an admin OrdersTab filter bucket.
  */
 export function matchesOrderTab(status: string, tab: OrderFilterTab): boolean {
   if (tab === "all") return true;
@@ -17,6 +26,22 @@ export function matchesOrderTab(status: string, tab: OrderFilterTab): boolean {
       status === "CancellationApproved" ||
       status === "Refunded"
     );
+  }
+  if (tab === "pending") {
+    return status === "Pending";
+  }
+  if (tab === "net_paid") {
+    return (
+      status === "Paid" ||
+      status === "CancellationPending" ||
+      status === "CancellationApproved"
+    );
+  }
+  if (tab === "pending_refund") {
+    return status === "CancellationPending" || status === "CancellationApproved";
+  }
+  if (tab === "refunded") {
+    return status === "Refunded";
   }
   return true;
 }

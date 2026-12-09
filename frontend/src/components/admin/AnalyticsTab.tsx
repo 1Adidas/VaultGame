@@ -1,10 +1,13 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useLocale } from "next-intl";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ApiResponse } from "@/lib/api/client";
 import { useToastStore } from "@/lib/toast/store";
-import { formatPrice, formatDate, formatAnalyticsTime } from "@/lib/utils";
+import { formatPrice, formatDate } from "@/lib/utils";
 import { Button, Card } from "@/components/ui/button";
 import {
   ShoppingBag,
@@ -12,14 +15,13 @@ import {
   Gamepad2,
   Info,
   ArrowUpDown,
-  ChevronDown,
-  ChevronUp,
   Users,
-  BarChart3,
+  UserPlus,
+  ArrowUpRight,
 } from "lucide-react";
 
-type AnalyticsSubTab = "business" | "games" | "users";
-type GameSortKey = "title" | "price" | "netPurchases" | "downloads" | "demoPlays" | "wishlistCount" | "totalRevenue";
+type AnalyticsSubTab = "games" | "users";
+type GameSortKey = "title" | "price" | "netPurchases" | "downloads" | "demoPlays" | "wishlistCount";
 
 interface AnalyticsTimeSummary {
   revenue: number;
@@ -87,6 +89,12 @@ interface DetailedGameStat {
   netPurchases: number;
   freeClaims: number;
   ownershipCount: number;
+  rawDemoPlays?: number;
+  demoUsers?: number;
+  demoConvertedUsers?: number;
+  wishlistUsers?: number;
+  wishlistConvertedUsers?: number;
+  wishlistToPurchaseRate?: number;
 }
 
 interface AdminAnalyticsData {
@@ -102,19 +110,84 @@ interface AdminAnalyticsData {
   gameStats: DetailedGameStat[];
 }
 
+function getVnTodayIso(): string {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return vnNow.toISOString().slice(0, 10);
+}
+
+function getAnalyticsDateRange(range: string, startDate?: string, endDate?: string): { from?: string; to?: string } {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const today = vnNow.toISOString().slice(0, 10);
+  const y = vnNow.getUTCFullYear();
+  const m = vnNow.getUTCMonth();
+  if (range === "today") return { from: today, to: today };
+  if (range === "week") {
+    const start = new Date(Date.UTC(y, m, vnNow.getUTCDate() - 6));
+    return { from: start.toISOString().slice(0, 10), to: today };
+  }
+  if (range === "month") {
+    const start = new Date(Date.UTC(y, m, 1));
+    return { from: start.toISOString().slice(0, 10), to: today };
+  }
+  if (range === "year") {
+    const start = new Date(Date.UTC(y, 0, 1));
+    return { from: start.toISOString().slice(0, 10), to: today };
+  }
+  if (range === "custom" && startDate && endDate) {
+    return { from: startDate, to: endDate };
+  }
+  return {};
+}
+
 export default function AnalyticsTab() {
-  const [subTab, setSubTab] = useState<AnalyticsSubTab>("business");
+  const locale = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const urlSub = searchParams.get("sub");
+  const urlRange = searchParams.get("range");
+  const urlStart = searchParams.get("startDate") ?? "";
+  const urlEnd = searchParams.get("endDate") ?? "";
+
+  const [subTab, setSubTab] = useState<AnalyticsSubTab>(urlSub === "users" ? "users" : "games");
 
   // Single unified date filter for the entire page
-  const [range, setRange] = useState("month");
-  const [customStart, setCustomStart] = useState("");
-  const [customEnd, setCustomEnd] = useState("");
-  const [filterDates, setFilterDates] = useState({ startDate: "", endDate: "" });
+  const [range, setRange] = useState(
+    urlRange && ["today", "week", "month", "year", "custom"].includes(urlRange) ? urlRange : "month"
+  );
+  const [customStart, setCustomStart] = useState(urlStart);
+  const [customEnd, setCustomEnd] = useState(urlEnd);
+  const [filterDates, setFilterDates] = useState({ startDate: urlStart, endDate: urlEnd });
+
+  useEffect(() => {
+    const s = searchParams.get("sub");
+    if (s === "users" || s === "games") setSubTab(s);
+    const r = searchParams.get("range");
+    if (r && ["today", "week", "month", "year", "custom"].includes(r)) setRange(r);
+    const sd = searchParams.get("startDate") ?? "";
+    const ed = searchParams.get("endDate") ?? "";
+    if (sd || ed) {
+      setCustomStart(sd);
+      setCustomEnd(ed);
+      setFilterDates({ startDate: sd, endDate: ed });
+    }
+  }, [searchParams]);
+
+  const syncUrl = (nextSub: AnalyticsSubTab, nextRange: string, sd?: string, ed?: string) => {
+    const qs = new URLSearchParams();
+    qs.set("tab", "analytics");
+    qs.set("sub", nextSub);
+    qs.set("range", nextRange);
+    if (nextRange === "custom" && sd && ed) {
+      qs.set("startDate", sd);
+      qs.set("endDate", ed);
+    }
+    router.replace(`/${locale}/admin?${qs.toString()}`, { scroll: false });
+  };
 
   // Interactive UI controls
-  const [showTrendTable, setShowTrendTable] = useState(false);
   const [hideZeroGames, setHideZeroGames] = useState(true);
-  const [gameSortKey, setGameSortKey] = useState<GameSortKey>("totalRevenue");
+  const [gameSortKey, setGameSortKey] = useState<GameSortKey>("netPurchases");
   const [gameSortDir, setGameSortDir] = useState<"asc" | "desc">("desc");
 
   const { data: analytics, isLoading, isError, refetch } = useQuery({
@@ -122,8 +195,8 @@ export default function AnalyticsTab() {
     queryFn: async () => {
       const params: Record<string, string> = { range };
       if (range === "custom" && filterDates.startDate && filterDates.endDate) {
-        params.startDate = new Date(filterDates.startDate).toISOString();
-        params.endDate = new Date(filterDates.endDate).toISOString();
+        params.startDate = filterDates.startDate;
+        params.endDate = filterDates.endDate;
       }
       const { data } = await api.get<ApiResponse<AdminAnalyticsData>>("/admin/analytics", { params });
       return data.data;
@@ -173,39 +246,16 @@ export default function AnalyticsTab() {
     gameStats: [],
   };
 
-  // Match chart resolution automatically to unified page filter
-  const trendData = range === "year" ? a.monthlyTrend : a.dailyTrend;
-  const maxRevenue = Math.max(...trendData.map((d) => Number(d.amount || d.revenue || 0)), 1);
+  const activeOrderDates = useMemo(
+    () => getAnalyticsDateRange(range, filterDates.startDate, filterDates.endDate),
+    [range, filterDates]
+  );
 
-  const calcGrowth = (current: number, previous: number) => {
-    if (previous === 0) {
-      return current > 0 ? "Mới" : "—";
-    }
-    const pct = ((current - previous) / previous) * 100;
-    return `${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%`;
-  };
-
-  const growthBadgeClass = (current: number, previous: number) => {
-    if (previous === 0) {
-      return current > 0
-        ? "bg-emerald-500/10 text-emerald-400"
-        : "bg-white/[0.06] text-zinc-400";
-    }
-    return current >= previous
-      ? "bg-emerald-500/10 text-emerald-400"
-      : "bg-rose-500/10 text-rose-400";
-  };
+  const revenuePreset =
+    range === "today" ? "today" : range === "week" ? "7d" : range === "month" ? "month" : range === "year" ? "all" : "custom";
 
   const filteredDownloads = (a.topDownloadedGames ?? []).filter((g) => (g.downloadCount ?? 0) > 0);
   const filteredDemos = (a.topDemoPlayedGames ?? []).filter((g) => (g.demoPlayCount ?? 0) > 0);
-
-  const gameStatsMap = useMemo(() => {
-    const map = new Map<string, DetailedGameStat>();
-    for (const g of a.gameStats ?? []) {
-      map.set(g.id || g.title, g);
-    }
-    return map;
-  }, [a.gameStats]);
 
   const sortedGameStats = useMemo(() => {
     let list = [...(a.gameStats ?? [])];
@@ -274,9 +324,44 @@ export default function AnalyticsTab() {
     );
   }
 
-  const revenueGrowth = calcGrowth(Number(a.selectedPeriod.revenue), Number(a.previousPeriod.revenue));
+  const calcGrowth = (current: number, previous: number) => {
+    if (previous === 0) {
+      return current > 0 ? "Mới" : "—";
+    }
+    const pct = ((current - previous) / previous) * 100;
+    return `${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%`;
+  };
+
+  const growthBadgeClass = (current: number, previous: number) => {
+    if (previous === 0) {
+      return current > 0
+        ? "bg-emerald-500/10 text-emerald-400"
+        : "bg-white/[0.06] text-zinc-400";
+    }
+    return current >= previous
+      ? "bg-emerald-500/10 text-emerald-400"
+      : "bg-rose-500/10 text-rose-400";
+  };
+
   const downloadsGrowth = calcGrowth(a.selectedPeriod.downloads, a.previousPeriod.downloads);
   const demoPlaysGrowth = calcGrowth(a.selectedPeriod.demoPlays, a.previousPeriod.demoPlays);
+  const registrationsGrowth = calcGrowth(a.selectedPeriod.registrations, a.previousPeriod.registrations);
+
+  const netOrdersHref = (() => {
+    const qs = new URLSearchParams({ tab: "orders", filter: "net_paid" });
+    if (activeOrderDates.from) qs.set("from", activeOrderDates.from);
+    if (activeOrderDates.to) qs.set("to", activeOrderDates.to);
+    return `/${locale}/admin?${qs.toString()}`;
+  })();
+
+  const revenueLinkHref = (() => {
+    const qs = new URLSearchParams({ tab: "revenue", preset: revenuePreset });
+    if (revenuePreset === "custom" && filterDates.startDate && filterDates.endDate) {
+      qs.set("from", filterDates.startDate);
+      qs.set("to", filterDates.endDate);
+    }
+    return `/${locale}/admin?${qs.toString()}`;
+  })();
 
   return (
     <div className="space-y-7">
@@ -287,7 +372,12 @@ export default function AnalyticsTab() {
             Thống kê chi tiết
           </h1>
           <p className="text-sm text-zinc-300 mt-1">
-            Kỳ đang xem: <span className="font-medium text-white">{periodLabel}</span>
+            Kỳ đang xem: <span className="font-medium text-white">{periodLabel}</span> (UTC+7)
+            {" · "}
+            <Link href={revenueLinkHref} className="text-[#B7A4FF] hover:text-white inline-flex items-center gap-0.5 transition">
+              <span>Mở báo cáo Doanh thu</span>
+              <ArrowUpRight className="size-3.5" />
+            </Link>
           </p>
         </div>
 
@@ -295,7 +385,7 @@ export default function AnalyticsTab() {
           <div className="flex rounded-xl bg-zinc-950 p-1 border border-white/[0.08] text-xs">
             {[
               { id: "today", label: "Hôm nay" },
-              { id: "week", label: "7 ngày" },
+              { id: "week", label: "7 ngày gần nhất" },
               { id: "month", label: "Tháng này" },
               { id: "year", label: "Năm nay" },
               { id: "custom", label: "Tự chọn" },
@@ -305,13 +395,17 @@ export default function AnalyticsTab() {
                 type="button"
                 onClick={() => {
                   setRange(r.id);
-                  if (r.id !== "custom") setFilterDates({ startDate: "", endDate: "" });
+                  if (r.id !== "custom") {
+                    setFilterDates({ startDate: "", endDate: "" });
+                    syncUrl(subTab, r.id);
+                  } else {
+                    syncUrl(subTab, r.id, customStart, customEnd);
+                  }
                 }}
-                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer font-medium ${
-                  range === r.id
-                    ? "bg-[#6D4AE0] text-white"
-                    : "text-[#A09CB8] hover:text-[#ECEAF5]"
-                }`}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer font-medium ${range === r.id
+                  ? "bg-[#6D4AE0] text-white"
+                  : "text-[#A09CB8] hover:text-[#ECEAF5]"
+                  }`}
               >
                 {r.label}
               </button>
@@ -324,20 +418,21 @@ export default function AnalyticsTab() {
                 type="date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="rounded-lg border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 outline-none focus:border-emerald-500"
+                className="rounded-lg border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 outline-none focus:border-[#6D4AE0]"
               />
               <span className="text-zinc-400 text-xs">—</span>
               <input
                 type="date"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="rounded-lg border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 outline-none focus:border-emerald-500"
+                className="rounded-lg border border-white/10 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 outline-none focus:border-[#6D4AE0]"
               />
               <Button
                 size="sm"
                 onClick={() => {
                   if (customStart && customEnd) {
                     setFilterDates({ startDate: customStart, endDate: customEnd });
+                    syncUrl(subTab, "custom", customStart, customEnd);
                   } else {
                     useToastStore.getState().error("Vui lòng chọn đầy đủ ngày bắt đầu và kết thúc.");
                   }
@@ -351,12 +446,11 @@ export default function AnalyticsTab() {
         </div>
       </div>
 
-      {/* 3 Focused Sub-tabs */}
+      {/* 2 Focused Sub-tabs */}
       <div className="flex items-center gap-2 border-b border-white/[0.06] pb-3">
         {[
-          { id: "business" as const, label: "Kinh doanh", icon: BarChart3 },
-          { id: "games" as const, label: "Hiệu suất game", icon: Gamepad2 },
-          { id: "users" as const, label: "Người dùng", icon: Users },
+          { id: "games" as const, label: "Hiệu suất & Phễu game", icon: Gamepad2 },
+          { id: "users" as const, label: "Phân khúc người dùng", icon: Users },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -364,12 +458,14 @@ export default function AnalyticsTab() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                active
-                  ? "bg-[#6D4AE0]/15 text-[#B7A4FF] border border-[#6D4AE0]/35"
-                  : "text-[#A09CB8] hover:text-[#ECEAF5] hover:bg-[#6D4AE0]/10 border border-transparent"
-              }`}
+              onClick={() => {
+                setSubTab(tab.id);
+                syncUrl(tab.id, range, filterDates.startDate, filterDates.endDate);
+              }}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${active
+                ? "bg-[#6D4AE0]/15 text-[#B7A4FF] border border-[#6D4AE0]/35"
+                : "text-[#A09CB8] hover:text-[#ECEAF5] hover:bg-[#6D4AE0]/10 border border-transparent"
+                }`}
             >
               <Icon className={`size-3.5 ${active ? "text-[#B7A4FF]" : ""}`} />
               <span>{tab.label}</span>
@@ -378,41 +474,27 @@ export default function AnalyticsTab() {
         })}
       </div>
 
-      {/* TAB 1: BUSINESS (KPI + VISUAL BAR CHART + OPTIONAL DETAIL TABLE) */}
-      {subTab === "business" && (
+      {/* TAB 1: GAMES PERFORMANCE & CONVERSION */}
+      {subTab === "games" && (
         <div className="space-y-6">
+          {/* 4 Behavioral KPIs */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {/* Revenue */}
-            <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl flex flex-col justify-between min-h-[140px]">
-              <div className="flex justify-between items-start">
-                <span className="text-zinc-300 text-xs font-semibold">Doanh thu</span>
-                <span className="px-2 py-0.5 bg-white/[0.06] text-zinc-300 rounded text-[11px] font-mono">VND</span>
-              </div>
-              <div className="space-y-1.5 mt-2">
-                <span className={`text-2xl font-bold font-mono tabular-nums block ${Number(a.selectedPeriod.revenue) > 0 ? "text-emerald-400" : "text-white"}`}>
-                  {formatPrice(a.selectedPeriod.revenue)}
-                </span>
-                <div className="flex items-center gap-2 text-[11px]">
-                  <span className={`px-2 py-0.5 rounded font-semibold ${growthBadgeClass(Number(a.selectedPeriod.revenue), Number(a.previousPeriod.revenue))}`}>
-                    {revenueGrowth}
-                  </span>
-                  <span className="text-zinc-400">so với kỳ trước</span>
-                </div>
-              </div>
-            </Card>
-
             {/* Paid Purchases (Net / Gross) */}
-            <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl flex flex-col justify-between min-h-[140px]">
+            <Card
+              onClick={() => router.push(netOrdersHref)}
+              className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.16] rounded-2xl flex flex-col justify-between min-h-[136px] cursor-pointer transition"
+            >
               <div className="flex justify-between items-start">
                 <div className="flex items-center gap-1.5">
                   <span className="text-zinc-300 text-xs font-semibold">Mua trả phí (Net)</span>
                   <span
                     className="group/tip relative inline-flex text-zinc-400 hover:text-white cursor-help"
                     tabIndex={0}
+                    onClick={(e) => e.stopPropagation()}
                   >
                     <Info className="size-3.5" />
                     <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute left-0 top-5 z-30 w-60 rounded-lg border border-white/[0.12] bg-[#121622] p-2.5 text-[11px] font-normal text-zinc-200 shadow-xl leading-relaxed">
-                      Gross: tổng đơn đã tạo. Net: đơn thành công sau khi trừ đơn hủy và hoàn tiền.
+                      Gross: tổng lượt mua đã tạo. Net: lượt mua hợp lệ sau khi trừ đơn hủy và hoàn tiền.
                     </span>
                   </span>
                 </div>
@@ -424,7 +506,7 @@ export default function AnalyticsTab() {
                 </span>
                 <div className="flex items-center gap-2 text-[11px] text-zinc-400">
                   <span>
-                    Tổng tạo (Gross): <strong className="text-zinc-200 font-mono">{a.selectedPeriod.grossPurchases ?? 0}</strong>
+                    Gross: <strong className="text-zinc-200 font-mono">{a.selectedPeriod.grossPurchases ?? 0}</strong>
                   </span>
                   <span>·</span>
                   <span>
@@ -435,7 +517,7 @@ export default function AnalyticsTab() {
             </Card>
 
             {/* Downloads */}
-            <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl flex flex-col justify-between min-h-[140px]">
+            <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl flex flex-col justify-between min-h-[136px]">
               <div className="flex justify-between items-start">
                 <span className="text-zinc-300 text-xs font-semibold">Lượt tải game</span>
                 <Download className="size-4 text-zinc-400" />
@@ -453,10 +535,10 @@ export default function AnalyticsTab() {
               </div>
             </Card>
 
-            {/* Demo Plays */}
-            <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl flex flex-col justify-between min-h-[140px]">
+            {/* Qualified Demo Plays (>=10s) */}
+            <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl flex flex-col justify-between min-h-[136px]">
               <div className="flex justify-between items-start">
-                <span className="text-zinc-300 text-xs font-semibold">Lượt chơi thử demo</span>
+                <span className="text-zinc-300 text-xs font-semibold">Chơi thử hợp lệ (≥10s)</span>
                 <Gamepad2 className="size-4 text-zinc-400" />
               </div>
               <div className="space-y-1.5 mt-2">
@@ -467,111 +549,37 @@ export default function AnalyticsTab() {
                   <span className={`px-2 py-0.5 rounded font-semibold ${growthBadgeClass(a.selectedPeriod.demoPlays, a.previousPeriod.demoPlays)}`}>
                     {demoPlaysGrowth}
                   </span>
-                  <span className="text-zinc-400">so với kỳ trước</span>
+                  <span className="text-zinc-400">đã lọc phiên &lt;10s</span>
+                </div>
+              </div>
+            </Card>
+
+            {/* Registrations */}
+            <Card
+              onClick={() => {
+                setSubTab("users");
+                syncUrl("users", range, filterDates.startDate, filterDates.endDate);
+              }}
+              className="p-5 bg-zinc-900/40 border-white/[0.07] hover:border-white/[0.16] rounded-2xl flex flex-col justify-between min-h-[136px] cursor-pointer transition"
+            >
+              <div className="flex justify-between items-start">
+                <span className="text-zinc-300 text-xs font-semibold">Đăng ký mới</span>
+                <UserPlus className="size-4 text-zinc-400" />
+              </div>
+              <div className="space-y-1.5 mt-2">
+                <span className="text-2xl font-bold font-mono tabular-nums text-white block">
+                  {a.selectedPeriod.registrations.toLocaleString()}
+                </span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className={`px-2 py-0.5 rounded font-semibold ${growthBadgeClass(a.selectedPeriod.registrations, a.previousPeriod.registrations)}`}>
+                    {registrationsGrowth}
+                  </span>
+                  <span className="text-zinc-400">Xem phân khúc →</span>
                 </div>
               </div>
             </Card>
           </div>
 
-          {/* Visual Bar Chart + Expandable Detail Table */}
-          <Card className="p-6 bg-zinc-900/40 border-white/[0.07] rounded-2xl space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h3 className="text-base font-bold text-white">
-                  Xu hướng doanh thu &amp; lượt mua ({periodLabel})
-                </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Biểu đồ theo {range === "year" ? "từng tháng" : "từng ngày"} trong kỳ đang chọn
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowTrendTable((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1.5 text-xs font-medium text-zinc-200 transition cursor-pointer"
-              >
-                <span>{showTrendTable ? "Ẩn bảng chi tiết" : "Xem bảng chi tiết"}</span>
-                {showTrendTable ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-              </button>
-            </div>
-
-            {trendData.length === 0 ? (
-              <div className="py-10 text-center text-xs text-zinc-400">
-                Chưa có dữ liệu xu hướng trong khoảng thời gian này.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-end gap-2 h-44 pt-6 pb-2 px-2 rounded-xl bg-zinc-950/60 border border-white/[0.06] overflow-x-auto">
-                  {trendData.slice(0, 16).map((pt, i) => {
-                    const rev = Number(pt.amount || pt.revenue || 0);
-                    const pct = Math.max(rev > 0 ? Math.round((rev / maxRevenue) * 100) : 0, rev > 0 ? 6 : 2);
-                    const label = formatAnalyticsTime(pt.time);
-                    return (
-                      <div
-                        key={i}
-                        className="flex-1 min-w-[36px] flex flex-col items-center justify-end h-full gap-1.5 group"
-                        title={`${label}: ${formatPrice(rev)} · ${pt.purchases ?? 0} lượt mua`}
-                      >
-                        <span className="text-[10px] font-mono tabular-nums text-zinc-300 opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                          {rev > 0 ? formatPrice(rev) : "0 ₫"}
-                        </span>
-                        <div className="w-full max-w-[28px] h-28 flex items-end justify-center">
-                          <div
-                            className={`w-full rounded-t transition-all ${
-                              rev > 0 ? "bg-emerald-500/80 group-hover:bg-emerald-400" : "bg-white/[0.08]"
-                            }`}
-                            style={{ height: `${pct}%` }}
-                          />
-                        </div>
-                        <span className="text-[10px] font-mono text-zinc-400 truncate max-w-full">
-                          {label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {showTrendTable && trendData.length > 0 && (
-              <div className="overflow-x-auto pt-2 border-t border-white/[0.06]">
-                <table className="w-full text-left text-xs text-zinc-300">
-                  <thead>
-                    <tr className="border-b border-white/[0.08] text-zinc-300 font-semibold">
-                      <th className="py-2.5 px-2">Thời gian</th>
-                      <th className="py-2.5 px-2 text-right">Doanh thu</th>
-                      <th className="py-2.5 px-2 text-right">Lượt mua</th>
-                      <th className="py-2.5 px-2 text-right">Lượt tải</th>
-                      <th className="py-2.5 px-2 text-right">Chơi thử</th>
-                      <th className="py-2.5 px-2 text-right">Đăng ký mới</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.05] font-mono tabular-nums">
-                    {trendData.slice(0, 15).map((pt, i) => {
-                      const rev = Number(pt.amount || pt.revenue || 0);
-                      return (
-                        <tr key={i} className="hover:bg-white/[0.02] transition">
-                          <td className="py-2.5 px-2 align-middle text-zinc-200">{formatAnalyticsTime(pt.time)}</td>
-                          <td className={`py-2.5 px-2 align-middle text-right ${rev > 0 ? "text-emerald-400 font-semibold" : "text-zinc-400"}`}>
-                            {formatPrice(rev)}
-                          </td>
-                          <td className="py-2.5 px-2 align-middle text-right text-zinc-200">{pt.purchases ?? 0}</td>
-                          <td className="py-2.5 px-2 align-middle text-right text-zinc-200">{pt.downloads ?? 0}</td>
-                          <td className="py-2.5 px-2 align-middle text-right text-zinc-200">{pt.demoPlays ?? 0}</td>
-                          <td className="py-2.5 px-2 align-middle text-right text-zinc-200">{pt.registrations ?? 0}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 2: GAMES PERFORMANCE & CONVERSION */}
-      {subTab === "games" && (
-        <div className="space-y-6">
           {/* Top Lists (only games with activity > 0) */}
           <div className="grid gap-6 md:grid-cols-2">
             <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl">
@@ -593,10 +601,15 @@ export default function AnalyticsTab() {
                   </thead>
                   <tbody className="divide-y divide-white/[0.05]">
                     {filteredDownloads.slice(0, 6).map((g, index) => (
-                      <tr key={g.gameId || index}>
+                      <tr key={g.gameId || index} className="hover:bg-white/[0.02] transition">
                         <td className="py-2.5 font-medium text-zinc-100">
                           <span className="inline-block w-5 text-zinc-400 font-mono">{index + 1}.</span>
-                          {g.title}
+                          <Link
+                            href={`/${locale}/admin?tab=games&gameId=${g.gameId}&q=${encodeURIComponent(g.title)}`}
+                            className="hover:text-[#B7A4FF] hover:underline underline-offset-2 transition"
+                          >
+                            {g.title}
+                          </Link>
                         </td>
                         <td className="py-2.5 text-right font-mono tabular-nums text-white font-semibold">
                           {g.downloadCount.toLocaleString()}
@@ -610,12 +623,12 @@ export default function AnalyticsTab() {
 
             <Card className="p-5 bg-zinc-900/40 border-white/[0.07] rounded-2xl">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-base font-bold text-white">Chơi thử nhiều nhất</h3>
+                <h3 className="text-base font-bold text-white">Chơi thử nhiều nhất (≥10s)</h3>
                 <span className="text-[11px] text-zinc-400">{periodLabel}</span>
               </div>
               {filteredDemos.length === 0 ? (
                 <p className="py-6 text-center text-xs text-zinc-400">
-                  Chưa có lượt chơi thử nào trong kỳ này.
+                  Chưa có lượt chơi thử hợp lệ nào trong kỳ này.
                 </p>
               ) : (
                 <table className="w-full text-left text-xs text-zinc-300">
@@ -632,10 +645,15 @@ export default function AnalyticsTab() {
                       const secs = g.averagePlayTimeSeconds % 60;
                       const timeStr = mins > 0 ? `${mins} phút ${secs} giây` : `${secs} giây`;
                       return (
-                        <tr key={g.gameId || index}>
+                        <tr key={g.gameId || index} className="hover:bg-white/[0.02] transition">
                           <td className="py-2.5 font-medium text-zinc-100">
                             <span className="inline-block w-5 text-zinc-400 font-mono">{index + 1}.</span>
-                            {g.title}
+                            <Link
+                              href={`/${locale}/admin?tab=games&gameId=${g.gameId}&q=${encodeURIComponent(g.title)}`}
+                              className="hover:text-[#B7A4FF] hover:underline underline-offset-2 transition"
+                            >
+                              {g.title}
+                            </Link>
                           </td>
                           <td className="py-2.5 text-right font-mono tabular-nums text-white font-semibold">
                             {g.demoPlayCount.toLocaleString()}
@@ -652,89 +670,30 @@ export default function AnalyticsTab() {
             </Card>
           </div>
 
-          {/* Conversion Rate Funnels */}
-          <Card className="p-6 bg-zinc-900/40 border-white/[0.07] rounded-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h3 className="text-base font-bold text-white">Tỷ lệ chuyển đổi ({periodLabel})</h3>
-              <span className="text-[11px] text-zinc-400">Hiển thị &quot;—&quot; khi chưa có lượt chơi thử hoặc yêu thích</span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-zinc-300">
-                <thead>
-                  <tr className="border-b border-white/[0.07] text-zinc-300 font-semibold">
-                    <th className="py-2.5 px-2">Trò chơi</th>
-                    <th className="py-2.5 px-2 text-center">Chơi thử → Mua</th>
-                    <th className="py-2.5 px-2 text-center">Yêu thích → Mua</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.05]">
-                  {(a.gameConversions ?? []).length === 0 ? (
-                    <tr>
-                      <td colSpan={3} className="py-6 text-center text-zinc-400">
-                        Chưa có dữ liệu chuyển đổi trong kỳ này.
-                      </td>
-                    </tr>
-                  ) : (
-                    (a.gameConversions ?? []).slice(0, 10).map((g, index) => {
-                      const stat = gameStatsMap.get(g.gameId) || gameStatsMap.get(g.title);
-                      const demoDenom = stat?.demoPlays ?? 0;
-                      const wishDenom = stat?.wishlistCount ?? 0;
-                      const netPaid = stat?.netPurchases ?? 0;
-
-                      return (
-                        <tr key={g.gameId || index} className="hover:bg-white/[0.02] transition">
-                          <td className="py-3 px-2 font-semibold text-zinc-100">{g.title}</td>
-                          <td className="py-3 px-2 text-center font-mono tabular-nums">
-                            {demoDenom === 0 ? (
-                              <span className="text-zinc-500">—</span>
-                            ) : (
-                              <div className="inline-flex flex-col items-center gap-1">
-                                <span className={g.playToPurchaseRate > 0 ? "text-emerald-400 font-semibold" : "text-zinc-300"}>
-                                  {g.playToPurchaseRate}% <span className="text-zinc-400 font-normal">({netPaid}/{demoDenom})</span>
-                                </span>
-                                <div className="w-24 h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
-                                  <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(g.playToPurchaseRate, 100)}%` }} />
-                                </div>
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-2 text-center font-mono tabular-nums">
-                            {wishDenom === 0 ? (
-                              <span className="text-zinc-500">—</span>
-                            ) : (
-                              <div className="inline-flex flex-col items-center gap-1">
-                                <span className={g.wishlistToPurchaseRate > 0 ? "text-emerald-400 font-semibold" : "text-zinc-300"}>
-                                  {g.wishlistToPurchaseRate}% <span className="text-zinc-400 font-normal">({netPaid}/{wishDenom})</span>
-                                </span>
-                                <div className="w-24 h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
-                                  <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(g.wishlistToPurchaseRate, 100)}%` }} />
-                                </div>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-
-          {/* Detailed Games Performance Table */}
+          {/* Unified Games Performance & Conversion Table */}
           <Card className="p-6 bg-zinc-900/40 border-white/[0.07] rounded-2xl">
             <div className="mb-5 flex flex-wrap justify-between items-center gap-4">
               <div>
-                <h3 className="text-base font-bold text-white">Hiệu suất chi tiết từng trò chơi ({periodLabel})</h3>
+                <h3 className="text-base font-bold text-white">
+                  Hiệu suất &amp; chuyển đổi từng trò chơi ({periodLabel})
+                </h3>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Tỷ lệ chuyển đổi tính trên số người dùng duy nhất đã đăng nhập (Single-Unit Rule).
+                </p>
+                <p className="text-[11px] text-zinc-400 mt-1">
+                  Doanh thu theo game chỉ để đối chiếu hiệu suất. Xem số liệu tài chính tại{" "}
+                  <Link href={revenueLinkHref} className="text-[#B7A4FF] hover:text-white underline underline-offset-2">
+                    báo cáo Doanh thu
+                  </Link>.
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setHideZeroGames((v) => !v)}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
-                  hideZeroGames
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                    : "border-white/[0.1] bg-white/[0.04] text-zinc-300"
-                }`}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${hideZeroGames
+                  ? "border-[#6D4AE0]/40 bg-[#6D4AE0]/15 text-[#B7A4FF]"
+                  : "border-white/[0.1] bg-white/[0.04] text-zinc-300"
+                  }`}
               >
                 {hideZeroGames ? "Đang ẩn game chưa có hoạt động" : "Hiện tất cả game"}
               </button>
@@ -743,7 +702,7 @@ export default function AnalyticsTab() {
               <table className="w-full text-left text-xs text-zinc-300">
                 <thead>
                   <tr className="border-b border-white/[0.08] text-zinc-300 font-semibold">
-                    <th className="py-3 px-2 sticky left-0 bg-[#0D111A] z-10 min-w-[170px]">
+                    <th className="py-3 px-2 sticky left-0 bg-[#14131C] z-10 min-w-[170px]">
                       <button type="button" onClick={() => toggleGameSort("title")} className="inline-flex items-center gap-1 hover:text-white cursor-pointer">
                         <span>Tên trò chơi</span>
                         <ArrowUpDown className="size-3 text-zinc-400" />
@@ -782,19 +741,17 @@ export default function AnalyticsTab() {
                         <ArrowUpDown className="size-3 text-zinc-400" />
                       </button>
                     </th>
-                    <th className="py-3 px-2 text-right">
-                      <button type="button" onClick={() => toggleGameSort("totalRevenue")} className="inline-flex items-center gap-1 hover:text-white cursor-pointer">
-                        <span>Doanh thu</span>
-                        <ArrowUpDown className="size-3 text-zinc-400" />
-                      </button>
+                    <th className="py-3 px-2 text-right" title="Chỉ số tham khảo theo game. Báo cáo Doanh thu là nguồn xem số liệu tài chính chi tiết.">
+                      Doanh thu*
                     </th>
                     <th className="py-3 px-2 text-center">Chơi thử → Mua</th>
+                    <th className="py-3 px-2 text-center">Yêu thích → Mua</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
                   {sortedGameStats.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-8 text-center text-zinc-400">
+                      <td colSpan={12} className="py-8 text-center text-zinc-400">
                         Không có trò chơi nào phát sinh hoạt động trong kỳ này.
                       </td>
                     </tr>
@@ -813,10 +770,21 @@ export default function AnalyticsTab() {
                             ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
                             : "bg-white/[0.05] text-zinc-300 border-white/[0.1]";
 
+                      const demoUsers = g.demoUsers ?? 0;
+                      const demoConverted = g.demoConvertedUsers ?? 0;
+                      const wishlistUsers = g.wishlistUsers ?? 0;
+                      const wishlistConverted = g.wishlistConvertedUsers ?? 0;
+                      const wishlistRate = g.wishlistToPurchaseRate ?? 0;
+
                       return (
                         <tr key={g.id || index} className="hover:bg-white/[0.02] transition">
-                          <td className="py-3 px-2 font-semibold text-zinc-100 sticky left-0 bg-[#0D111A] z-10">
-                            {g.title}
+                          <td className="py-3 px-2 font-semibold text-zinc-100 sticky left-0 bg-[#14131C] z-10">
+                            <Link
+                              href={`/${locale}/admin?tab=games&gameId=${g.id}&q=${encodeURIComponent(g.title)}`}
+                              className="hover:text-[#B7A4FF] hover:underline underline-offset-2 transition"
+                            >
+                              {g.title}
+                            </Link>
                           </td>
                           <td className="py-3 px-2 text-right font-mono tabular-nums text-zinc-200 align-middle">
                             {g.price === 0 ? "Miễn phí" : formatPrice(g.price)}
@@ -847,12 +815,28 @@ export default function AnalyticsTab() {
                           <td className={`py-3 px-2 text-right font-mono tabular-nums align-middle ${g.totalRevenue > 0 ? "text-emerald-400 font-semibold" : "text-zinc-400"}`}>
                             {formatPrice(g.totalRevenue)}
                           </td>
-                          <td className="py-3 px-2 text-center font-mono tabular-nums align-middle">
-                            {(g.demoPlays ?? 0) === 0 ? (
-                              <span className="text-zinc-500">—</span>
+                          <td className="py-3 px-2 text-center font-mono tabular-nums align-middle whitespace-nowrap">
+                            {demoUsers === 0 ? (
+                              <div className="text-zinc-500">
+                                <span>—</span>
+                                {g.demoPlays > 0 && (
+                                  <span className="block text-[10px] text-zinc-500">
+                                    {g.demoPlays} lượt khách
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               <span className={g.demoToPurchaseRate > 0 ? "text-emerald-400 font-semibold" : "text-zinc-300"}>
-                                {g.demoToPurchaseRate}% ({g.netPurchases ?? 0}/{g.demoPlays})
+                                {g.demoToPurchaseRate}% ({demoConverted}/{demoUsers} người)
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-2 text-center font-mono tabular-nums align-middle whitespace-nowrap">
+                            {wishlistUsers === 0 ? (
+                              <span className="text-zinc-500">—</span>
+                            ) : (
+                              <span className={wishlistRate > 0 ? "text-emerald-400 font-semibold" : "text-zinc-300"}>
+                                {wishlistRate}% ({wishlistConverted}/{wishlistUsers} người)
                               </span>
                             )}
                           </td>
@@ -867,7 +851,7 @@ export default function AnalyticsTab() {
         </div>
       )}
 
-      {/* TAB 3: USER SEGMENTS */}
+      {/* TAB 2: USER SEGMENTS */}
       {subTab === "users" && (
         <Card className="p-6 bg-zinc-900/40 border-white/[0.07] rounded-2xl space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -924,17 +908,50 @@ export default function AnalyticsTab() {
                           ? "Chơi thử"
                           : "Mới";
 
+                    const userOrdersQs = new URLSearchParams({
+                      tab: "orders",
+                      filter: "net_paid",
+                      q: u.email,
+                    });
+                    if (activeOrderDates.from) userOrdersQs.set("from", activeOrderDates.from);
+                    if (activeOrderDates.to) userOrdersQs.set("to", activeOrderDates.to);
+
                     return (
                       <tr key={u.id || index} className="hover:bg-white/[0.02] transition">
-                        <td className="py-3 px-2 font-semibold text-zinc-100">{u.fullName}</td>
-                        <td className="py-3 px-2 font-mono text-zinc-300 select-all">{u.email}</td>
+                        <td className="py-3 px-2 font-semibold text-zinc-100">
+                          <Link
+                            href={`/${locale}/admin?tab=users&q=${encodeURIComponent(u.email)}`}
+                            className="hover:text-[#B7A4FF] hover:underline underline-offset-2 transition"
+                          >
+                            {u.fullName}
+                          </Link>
+                        </td>
+                        <td className="py-3 px-2 font-mono text-zinc-300">
+                          <Link
+                            href={`/${locale}/admin?tab=users&q=${encodeURIComponent(u.email)}`}
+                            className="hover:text-[#B7A4FF] hover:underline underline-offset-2 transition"
+                          >
+                            {u.email}
+                          </Link>
+                        </td>
                         <td className="py-3 px-2 font-mono text-zinc-300">{formatDate(u.createdAt)}</td>
                         <td className="py-3 px-2 text-center">
                           <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${segmentColors}`}>
                             {segmentLabel}
                           </span>
                         </td>
-                        <td className="py-3 px-2 text-right font-mono tabular-nums text-zinc-200">{u.gamesPurchased}</td>
+                        <td className="py-3 px-2 text-right font-mono tabular-nums text-zinc-200">
+                          {u.gamesPurchased > 0 ? (
+                            <Link
+                              href={`/${locale}/admin?${userOrdersQs.toString()}`}
+                              className="text-[#B7A4FF] hover:text-white underline underline-offset-2 font-semibold"
+                            >
+                              {u.gamesPurchased}
+                            </Link>
+                          ) : (
+                            <span>0</span>
+                          )}
+                        </td>
                         <td className="py-3 px-2 text-right font-mono tabular-nums text-zinc-200">{u.demoPlays}</td>
                         <td className={`py-3 px-2 text-right font-mono tabular-nums ${u.totalSpent > 0 ? "text-emerald-400 font-semibold" : "text-zinc-400"}`}>
                           {formatPrice(u.totalSpent)}

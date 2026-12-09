@@ -80,17 +80,4 @@ public class AiController(IAiService ai) : ControllerBase
     [HttpPost("chat")]
     public async Task<ActionResult<ApiResponse<AiChatResponse>>> Chat(AiChatRequest request, CancellationToken ct)
         => Ok(ApiResponse<AiChatResponse>.Ok(await ai.ChatAsync(UserId, request, ct)));
-
-    [Authorize]
-    [HttpGet("history")]
-    public async Task<ActionResult<ApiResponse<IReadOnlyList<object>>>> History([FromQuery] Guid? sessionId, CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<object>>.Ok(await ai.GetHistoryAsync(UserId, sessionId, ct)));
-
-    [Authorize]
-    [HttpDelete("history/{sessionId:guid}")]
-    public async Task<ActionResult<ApiResponse<object>>> DeleteSession(Guid sessionId, CancellationToken ct)
-    {
-        await ai.DeleteSessionAsync(UserId, sessionId, ct);
-        return Ok(ApiResponse<object>.Ok(new { }));
-    }
 }

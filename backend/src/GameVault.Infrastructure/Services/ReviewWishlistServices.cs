@@ -54,7 +54,7 @@ public class ReviewService(AppDbContext db, INotificationService notifications) 
     public async Task<ReviewDto> CreateAsync(Guid gameId, Guid userId, CreateReviewRequest request, CancellationToken ct = default)
     {
         var game = await db.Games.FindAsync([gameId], ct) ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
-        if (game.Status != GameStatus.Published || game.IsDistributionRevoked)
+        if (game.Status != GameStatus.Published)
             throw new AppException("GAME_UNAVAILABLE", "Trò chơi hiện không nhận đánh giá mới.", 400);
 
         if (string.IsNullOrWhiteSpace(request.Comment))
@@ -246,7 +246,7 @@ public class WishlistService(AppDbContext db) : IWishlistService
             .Include(w => w.Game).ThenInclude(g => g.GameCategories).ThenInclude(gc => gc.Category)
             .Include(w => w.Game).ThenInclude(g => g.Images)
             .Include(w => w.Game).ThenInclude(g => g.UnityDemo)
-            .Where(w => w.UserId == userId && w.Game.Status != GameStatus.Draft && !w.Game.IsDistributionRevoked)
+            .Where(w => w.UserId == userId && w.Game.Status != GameStatus.Draft)
             .OrderByDescending(w => w.AddedAt)
             .Select(w => w.Game).ToListAsync(ct);
         return games.Select(g => GameService.MapList(g, "vi")).ToList();
@@ -256,7 +256,7 @@ public class WishlistService(AppDbContext db) : IWishlistService
     {
         var game = await db.Games.AsNoTracking().FirstOrDefaultAsync(g => g.Id == gameId, ct)
             ?? throw new AppException("GAME_NOT_FOUND", "Game not found", 404);
-        if (game.Status != GameStatus.Published || game.IsDistributionRevoked)
+        if (game.Status != GameStatus.Published)
             throw new AppException("GAME_UNAVAILABLE", "Trò chơi hiện không thể thêm vào danh sách ước.", 400);
 
         if (await db.Wishlists.AnyAsync(w => w.UserId == userId && w.GameId == gameId, ct)) return;

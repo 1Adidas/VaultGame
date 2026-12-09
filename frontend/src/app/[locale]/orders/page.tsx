@@ -653,9 +653,7 @@ export default function OrdersPage() {
                         <span>
                           {bankFormOrderId === o.id
                             ? "Đóng biểu mẫu"
-                            : latestReq?.source === "GameRevoked"
-                              ? "Nhập TK nhận hoàn tiền (Thu hồi game)"
-                              : "Nhập TK nhận hoàn tiền"}
+                            : "Nhập TK nhận hoàn tiền"}
                         </span>
                       </button>
                     )}
@@ -694,9 +692,7 @@ export default function OrdersPage() {
                 {bankFormOrderId === o.id && (
                   <div className="border-t border-white/[0.08] bg-[#080B11] p-6 space-y-4">
                     <p className="text-xs text-amber-200">
-                      {latestReq?.source === "GameRevoked"
-                        ? `Trò chơi trong đơn này đã bị thu hồi phân phối. Vui lòng nhập tài khoản ngân hàng để nhận hoàn tiền ${formatPrice(latestReq?.refundAmount ?? o.totalAmount, o.currency)}.`
-                        : "Vui lòng cung cấp tài khoản ngân hàng để quản trị viên chuyển khoản hoàn tiền."}
+                      Vui lòng cung cấp tài khoản ngân hàng để quản trị viên chuyển khoản hoàn tiền.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="space-y-1 relative">

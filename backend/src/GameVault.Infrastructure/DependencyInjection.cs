@@ -38,7 +38,6 @@ public static class DependencyInjection
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<ILibraryService, LibraryService>();
         services.AddScoped<IAiService, AiService>();
-        services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IAdminService, AdminService>();
         services.AddScoped<IGoogleDriveService, GoogleDriveService>();
         services.AddScoped<INotificationService, NotificationService>();
@@ -79,8 +78,6 @@ public static class DependencyInjection
             await AddColumnIfNotExistsAsync(conn, "Users", "TokenVersion", "INT NOT NULL DEFAULT 1");
             await AddColumnIfNotExistsAsync(conn, "Games", "PurchaseCount", "INT NOT NULL DEFAULT 0");
             await AddColumnIfNotExistsAsync(conn, "Games", "FreeClaimCount", "INT NOT NULL DEFAULT 0");
-            await AddColumnIfNotExistsAsync(conn, "Games", "IsDistributionRevoked", "TINYINT(1) NOT NULL DEFAULT 0");
-            await AddColumnIfNotExistsAsync(conn, "Games", "RevokeReason", "VARCHAR(500) NULL");
             await AddColumnIfNotExistsAsync(conn, "UserGames", "Id", "CHAR(36) NULL");
             await AddColumnIfNotExistsAsync(conn, "UserGames", "IsHidden", "TINYINT(1) NOT NULL DEFAULT 0");
 
@@ -462,23 +459,13 @@ public static class DependencyInjection
                 await cmd.ExecuteNonQueryAsync();
             }
 
-            // 15. Create AdminAuditLogs table
+            // 15. Drop unused tables if they exist
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS `AdminAuditLogs` (
-                      `Id` CHAR(36) NOT NULL,
-                      `AdminUserId` CHAR(36) NULL,
-                      `AdminEmail` VARCHAR(255) NOT NULL,
-                      `Action` VARCHAR(100) NOT NULL,
-                      `TargetEntityType` VARCHAR(100) NOT NULL,
-                      `TargetEntityId` VARCHAR(255) NULL,
-                      `Details` LONGTEXT NULL,
-                      `IpAddress` VARCHAR(100) NULL,
-                      `CreatedAt` DATETIME(6) NOT NULL,
-                      PRIMARY KEY (`Id`),
-                      KEY `IX_AdminAuditLogs_CreatedAt` (`CreatedAt`)
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+                    DROP TABLE IF EXISTS `AdminAuditLogs`;
+                    DROP TABLE IF EXISTS `AIChatHistory`;
+                    DROP TABLE IF EXISTS `AIChatHistories`;";
                 await cmd.ExecuteNonQueryAsync();
             }
 

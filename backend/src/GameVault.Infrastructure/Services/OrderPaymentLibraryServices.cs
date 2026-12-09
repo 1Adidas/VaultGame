@@ -28,7 +28,7 @@ public class OrderService(AppDbContext db, IEmailService email, INotificationSer
         if (distinctIds.Count == 0) throw new AppException("ORDER_EMPTY", "No games selected", 400);
 
         var games = await db.Games
-            .Where(g => distinctIds.Contains(g.Id) && g.Status == GameStatus.Published && !g.IsDistributionRevoked)
+            .Where(g => distinctIds.Contains(g.Id) && g.Status == GameStatus.Published)
             .ToListAsync(ct);
         if (games.Count != distinctIds.Count)
             throw new AppException("GAME_NOT_FOUND", "Một hoặc nhiều trò chơi không tồn tại hoặc đã ngừng phát hành.", 404);
@@ -1150,8 +1150,6 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
                         owned?.LastDownloadAt,
                         owned?.IsHidden ?? false,
                         g.Status,
-                        g.IsDistributionRevoked,
-                        g.RevokeReason,
                         canRemove,
                         owned?.PlayTimeMinutes ?? 0
                     );
@@ -1169,7 +1167,7 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
 
         if (isPublicView)
         {
-            query = query.Where(ug => !ug.IsHidden && !ug.Game.IsDistributionRevoked);
+            query = query.Where(ug => !ug.IsHidden);
         }
         else if (!includeHidden)
         {
@@ -1191,8 +1189,6 @@ public class LibraryService(AppDbContext db, IGoogleDriveService drive, IConfigu
                 ug.LastDownloadAt,
                 ug.IsHidden,
                 ug.Game.Status,
-                ug.Game.IsDistributionRevoked,
-                ug.Game.RevokeReason,
                 canRemove,
                 ug.PlayTimeMinutes);
         }).ToList();

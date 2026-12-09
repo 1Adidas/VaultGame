@@ -23,19 +23,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<UserGame> UserGames => Set<UserGame>();
-    public DbSet<AIChatHistory> AIChatHistories => Set<AIChatHistory>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<DemoPlayHistory> DemoPlayHistories => Set<DemoPlayHistory>();
     public DbSet<AuthVerificationToken> AuthVerificationTokens => Set<AuthVerificationToken>();
     public DbSet<LatePaymentTransaction> LatePaymentTransactions => Set<LatePaymentTransaction>();
     public DbSet<OrderCancellationRequest> OrderCancellationRequests => Set<OrderCancellationRequest>();
     public DbSet<DownloadHistory> DownloadHistories => Set<DownloadHistory>();
-    public DbSet<AdminAuditLog> AdminAuditLogs => Set<AdminAuditLog>();
     public DbSet<UserSession> UserSessions => Set<UserSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<AIChatHistory>().ToTable("AIChatHistory");
         modelBuilder.Entity<UserRole>().HasKey(x => new { x.UserId, x.RoleId });
         modelBuilder.Entity<GameTag>().HasKey(x => new { x.GameId, x.TagId });
         modelBuilder.Entity<GameCategory>().HasKey(x => new { x.GameId, x.CategoryId });
@@ -61,7 +58,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => x.RequestId).IsUnique();
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.GameId, x.DownloadedAt });
         modelBuilder.Entity<DownloadHistory>().HasIndex(x => new { x.UserId, x.GameId });
-        modelBuilder.Entity<AdminAuditLog>().HasIndex(x => x.CreatedAt);
         modelBuilder.Entity<UserSession>().HasIndex(x => x.RefreshTokenHash).IsUnique();
         modelBuilder.Entity<UserSession>().HasIndex(x => new { x.UserId, x.IsRevoked });
     }

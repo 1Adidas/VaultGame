@@ -30,8 +30,8 @@ public partial class SqlValidator
     [
         "USERS", "USERSESSIONS", "ORDERS", "ORDERITEMS", "ORDERCANCELLATIONREQUESTS",
         "PAYMENTS", "LATEPAYMENTTRANSACTIONS", "ROLES", "USERROLES",
-        "USERGAMES", "WISHLISTS", "NOTIFICATIONS", "AICHATHISTORIES", "DEMOPLAYHISTORIES",
-        "AUTHVERIFICATIONTOKENS", "ADMINAUDITLOGS", "GAMEFILES", "GAMEIMAGES", "GAMEVIDEOS",
+        "USERGAMES", "WISHLISTS", "NOTIFICATIONS", "DEMOPLAYHISTORIES",
+        "AUTHVERIFICATIONTOKENS", "GAMEFILES", "GAMEIMAGES", "GAMEVIDEOS",
         "DOWNLOADHISTORIES", "PASSWORDHASH", "REFRESHTOKENHASH", "REFRESHTOKENEXPIRESAT",
         "INFORMATION_SCHEMA", "MYSQL", "PERFORMANCE_SCHEMA", "SYS"
     ];
@@ -281,7 +281,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
           {"sql": "SELECT g.Id, g.Title, g.Slug, g.Price, g.DiscountPrice, g.Currency, g.AvgRating, g.MinAge FROM Games g WHERE g.Status='Published' LIMIT 0", "ai_template": "Dạ, em không được phép truy cập hoặc chia sẻ các thông tin bảo mật này. Em có thể giúp gì khác cho bạn về kho game không?"}
 
         ## SQL Rules
-        - Filter: Status='Published' AND IsDistributionRevoked=0. If the user asks for upcoming or coming soon games (game sắp ra mắt, sắp có, upcoming, soon), use Status='Archived' AND IsDistributionRevoked=0. Always add LIMIT (default 20, max 50).
+        - Filter: Status='Published'. If the user asks for upcoming or coming soon games (game sắp ra mắt, sắp có, upcoming, soon), use Status='Archived'. Always add LIMIT (default 20, max 50).
         - Price: Use COALESCE(DiscountPrice, Price) for filtering and sorting.
         - Discounted/Sale (game giảm giá, khuyến mãi, sale, discount): Use g.DiscountPrice IS NOT NULL AND g.DiscountPrice < g.Price.
         - Category: JOIN GameCategories gc ON g.Id = gc.GameId JOIN Categories c ON gc.CategoryId = c.Id WHERE c.Slug='<slug>'
@@ -317,7 +317,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
           - Example: User: "Đề xuất game cho mình" -> Recommend games based on their review history or wishlists (e.g. recommending shooters since they liked ShootV2) by generating a SQL query targeting similar genres/tags.
 
         ## Schema (ONLY tables you are allowed to query)
-        Games(Id, Title, Slug, Price, DiscountPrice, Currency, AvgRating, MinAge, Status, IsDistributionRevoked, IsFeatured, PublishedAt, CreatedAt, Developer, Publisher), Categories(Id, Name, Slug), GameCategories(GameId, CategoryId), Tags(Id, Name, Slug), GameTags(GameId, TagId), UnityDemos(GameId, IsActive)
+        Games(Id, Title, Slug, Price, DiscountPrice, Currency, AvgRating, MinAge, Status, IsFeatured, PublishedAt, CreatedAt, Developer, Publisher), Categories(Id, Name, Slug), GameCategories(GameId, CategoryId), Tags(Id, Name, Slug), GameTags(GameId, TagId), UnityDemos(GameId, IsActive)
 
         ## Examples
         User: "game hành động hay"
@@ -463,7 +463,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         {
             var demoGameIds = await db.UnityDemos.AsNoTracking()
                 .Where(d => d.IsActive)
-                .Join(db.Games.AsNoTracking().Where(g => g.Status == "Published" && !g.IsDistributionRevoked),
+                .Join(db.Games.AsNoTracking().Where(g => g.Status == "Published"),
                     d => d.GameId,
                     g => g.Id,
                     (d, g) => new { g.Id, g.IsFeatured, g.AvgRating, g.PublishedAt, g.CreatedAt })
@@ -513,18 +513,6 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
 
         if (customAnswer != null)
         {
-            // Save to DB history
-            db.AIChatHistories.Add(new AIChatHistory
-            {
-                SessionId = sessionId, UserId = userId, Role = "user", Question = request.Message
-            });
-            db.AIChatHistories.Add(new AIChatHistory
-            {
-                SessionId = sessionId, UserId = userId, Role = "assistant",
-                GeneratedSql = "INTENT_INTERCEPT", QueryResult = JsonSerializer.Serialize(customGames ?? new List<GameListDto>()), Answer = customAnswer
-            });
-            await db.SaveChangesAsync(ct);
-
             return new AiChatResponse(sessionId, customAnswer, customGames != null && customGames.Count > 0 ? customGames : null, "database");
         }
 
@@ -769,44 +757,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
             answer = GetNoGamesMessage(request.Locale);
         }
 
-        // Lưu lịch sử chat vào Database
-        db.AIChatHistories.Add(new AIChatHistory
-        {
-            SessionId = sessionId, UserId = userId, Role = "user", Question = request.Message
-        });
-        db.AIChatHistories.Add(new AIChatHistory
-        {
-            SessionId = sessionId, UserId = userId, Role = "assistant",
-            GeneratedSql = sqlRaw, QueryResult = JsonSerializer.Serialize(games), Answer = answer
-        });
-        await db.SaveChangesAsync(ct);
-
         return new AiChatResponse(sessionId, answer, games.Count > 0 ? games : null, "database");
-    }
-    public async Task<IReadOnlyList<object>> GetHistoryAsync(Guid? userId, Guid? sessionId, CancellationToken ct = default)
-    {
-        var q = db.AIChatHistories.AsNoTracking();
-        if (userId.HasValue)
-            q = q.Where(h => h.UserId == userId.Value);
-        else if (sessionId.HasValue)
-            q = q.Where(h => h.SessionId == sessionId && h.UserId == null);
-        else
-            return Array.Empty<object>();
-
-        return await q.OrderByDescending(h => h.CreatedAt).Take(100)
-            .Select(h => (object)new { h.Id, h.SessionId, h.Role, h.Question, h.Answer, h.QueryResult, h.CreatedAt }).ToListAsync(ct);
-    }
-    public async Task DeleteSessionAsync(Guid? userId, Guid sessionId, CancellationToken ct = default)
-    {
-        var q = db.AIChatHistories.Where(h => h.SessionId == sessionId);
-        if (userId.HasValue)
-            q = q.Where(h => h.UserId == userId.Value);
-        else
-            q = q.Where(h => h.UserId == null);
-
-        var items = await q.ToListAsync(ct);
-        db.AIChatHistories.RemoveRange(items);
-        await db.SaveChangesAsync(ct);
     }
 
     private async Task<List<Dictionary<string, object?>>> ExecuteRawQuery(string sql, CancellationToken ct)
@@ -899,7 +850,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
 
         var validGames = await db.Games.AsNoTracking()
             .Include(g => g.UnityDemo)
-            .Where(g => gameIds.Contains(g.Id) && (g.Status == "Published" || g.Status == "Archived") && !g.IsDistributionRevoked)
+            .Where(g => gameIds.Contains(g.Id) && (g.Status == "Published" || g.Status == "Archived"))
             .ToListAsync(ct);
 
         var imagesList = await db.GameImages
@@ -951,7 +902,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
         if (string.IsNullOrWhiteSpace(question))
         {
             return selectBase + """
-                 WHERE g.Status='Published' AND g.IsDistributionRevoked=0
+                 WHERE g.Status='Published'
                  ORDER BY g.IsFeatured DESC, g.AvgRating DESC 
                  LIMIT 20
                  """;
@@ -970,7 +921,7 @@ public class AiService(AppDbContext db, GroqClient groq) : IAiService
             isCounting = true;
         }
 
-        var filters = new List<string> { isComingSoon ? "g.Status='Archived'" : "g.Status='Published'", "g.IsDistributionRevoked=0" };
+        var filters = new List<string> { isComingSoon ? "g.Status='Archived'" : "g.Status='Published'" };
         var joinClauses = new List<string>();
 
         // ====================== CATEGORY ======================

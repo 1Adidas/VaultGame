@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/lib/auth/store";
 import { useToastStore } from "@/lib/toast/store";
 import { confirmAction } from "@/lib/confirm/store";
@@ -9,7 +10,7 @@ import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { formatDate } from "@/lib/utils";
 import { Button, Card, Input } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
-import { ToggleLeft, ToggleRight } from "lucide-react";
+import { ToggleLeft, ToggleRight, X } from "lucide-react";
 
 interface AdminUserItem {
   id: string;
@@ -23,12 +24,21 @@ interface AdminUserItem {
 
 export default function UsersTab() {
   const locale = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const isVi = locale === "vi";
   const isZh = locale === "zh";
   const { user } = useAuthStore();
   const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchInput, setSearchInput] = useState(() => searchParams.get("q")?.trim() ?? "");
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q")?.trim() ?? "");
+
+  useEffect(() => {
+    const qParam = searchParams.get("q")?.trim() ?? "";
+    setSearchInput(qParam);
+    setSearchQuery(qParam);
+    setPage(1);
+  }, [searchParams]);
   const [lockingUser, setLockingUser] = useState<{ id: string; name: string } | null>(null);
   const [lockReason, setLockReason] = useState("");
   const [submittingLock, setSubmittingLock] = useState(false);
@@ -138,12 +148,31 @@ export default function UsersTab() {
           }}
           className="flex items-center gap-2"
         >
-          <Input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={isVi ? "Tìm tên hoặc email..." : isZh ? "搜索姓名或邮箱..." : "Search name or email..."}
-            className="w-56 bg-zinc-900/60 border-white/10 text-xs text-white"
-          />
+          <div className="relative">
+            <Input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder={isVi ? "Tìm tên hoặc email..." : isZh ? "搜索姓名或邮箱..." : "Search name or email..."}
+              className="w-56 pr-7 bg-zinc-900/60 border-white/10 text-xs text-white"
+            />
+            {(searchInput || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput("");
+                  setSearchQuery("");
+                  setPage(1);
+                  if (searchParams.get("q")) {
+                    router.replace(`/${locale}/admin?tab=users`, { scroll: false });
+                  }
+                }}
+                aria-label="Xóa tìm kiếm"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
           <Button type="submit" size="sm" className="bg-violet-600 hover:bg-violet-500 text-white text-xs">
             {isVi ? "Tìm" : isZh ? "搜索" : "Search"}
           </Button>

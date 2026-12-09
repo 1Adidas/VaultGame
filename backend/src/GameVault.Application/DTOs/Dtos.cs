@@ -43,8 +43,7 @@ public record GameDetailDto(
     string? TitleEn, string? DescriptionEn, string? ShortDescriptionEn,
     string? TitleZh, string? DescriptionZh, string? ShortDescriptionZh,
     string Status, bool IsFeatured,
-    bool HasFile = false, int PurchaseCount = 0, int FreeClaimCount = 0,
-    bool IsDistributionRevoked = false, string? RevokeReason = null);
+    bool HasFile = false, int PurchaseCount = 0, int FreeClaimCount = 0);
 
 public record GameImageDto(Guid Id, string Url, string? Caption, bool IsPrimary);
 public record GameVideoDto(Guid Id, string Url, string Title, string? ThumbnailUrl);
@@ -147,7 +146,7 @@ public record PaymentStatusDto(Guid Id, string Status, DateTime? PaidAt);
 
 public record LibraryGameDto(
     Guid GameId, string Title, string Slug, string? CoverUrl, DateTime AcquiredAt, string? Version, DateTime? LastDownloadAt,
-    bool IsHidden = false, string GameStatus = "Published", bool IsDistributionRevoked = false, string? RevokeReason = null,
+    bool IsHidden = false, string GameStatus = "Published",
     bool CanRemove = false, int PlayTimeMinutes = 0);
 public record DownloadLinkDto(string Url, DateTime ExpiresAt, string FileName, long FileSizeBytes, Guid? RequestId = null);
 public record DownloadStatusUpdateRequest(string Status);
@@ -162,7 +161,9 @@ public record AdminStatsDto(
     int TotalDownloads, int TotalDemoPlays, IReadOnlyList<TopGameDto> TopGames,
     IReadOnlyList<DemoPlayHistoryDto> RecentDemoPlays,
     int TotalPurchases = 0, int TotalFreeClaims = 0, int PendingLatePayments = 0, int PendingRefunds = 0,
-    int OverdueRefundsCount = 0);
+    int OverdueRefundsCount = 0,
+    decimal TodayRevenue = 0, int TodayPaidOrders = 0, int TodayNewUsers = 0,
+    int PendingPaymentOrdersCount = 0, int MissingInfoGamesCount = 0, int TotalCatalogGames = 0);
 
 public record DemoPlayHistoryDto(
     Guid Id, string GameTitle, string? UserFullName, string? UserEmail, DateTime PlayedAt, int? PlayDurationSeconds);
@@ -204,7 +205,7 @@ public record AdminOrderItemDto(string GameTitle, decimal UnitPrice, decimal Lin
 public record AdminUserDto(Guid Id, string Email, string FullName, DateOnly? DateOfBirth, DateTime CreatedAt, bool IsActive, IReadOnlyList<string> Roles);
 
 public record RevenuePointDto(string Time, decimal Amount, int OrderCount = 0);
-public record GameRevenueDto(string GameTitle, decimal Amount, int OrderCount = 0);
+public record GameRevenueDto(string GameTitle, decimal Amount, int OrderCount = 0, Guid? GameId = null);
 public record PaymentMethodRevenueDto(string Method, int OrderCount, decimal Amount);
 
 public record AdminRevenueDto(
@@ -232,7 +233,7 @@ public record AdminGameListDto(
     bool HasFile, int DownloadCount, int WishlistCount, decimal AvgRating, int ReviewCount,
     string? CategoryName, string? CoverUrl, int DemoPlayCount,
     bool HasCover, bool HasTrailer, bool HasDemo,
-    int PurchaseCount = 0, int FreeClaimCount = 0, bool HasOrders = false, bool IsDistributionRevoked = false);
+    int PurchaseCount = 0, int FreeClaimCount = 0, bool HasOrders = false);
 
 public record UpdateDemoDurationRequest(int DurationSeconds, string? Token = null);
 public record DemoPlaySessionDto(Guid HistoryId, string Token);
@@ -245,7 +246,9 @@ public record AnalyticsTrendPointDto(
     int Purchases = 0);
 public record GameDownloadStatDto(Guid GameId, string Title, int DownloadCount);
 public record GameDemoStatDto(Guid GameId, string Title, int DemoPlayCount, int AveragePlayTimeSeconds);
-public record GameConversionDto(Guid GameId, string Title, double PlayToPurchaseRate, double WishlistToPurchaseRate);
+public record GameConversionDto(
+    Guid GameId, string Title, double PlayToPurchaseRate, double WishlistToPurchaseRate,
+    int DemoUsers = 0, int DemoConvertedUsers = 0, int WishlistUsers = 0, int WishlistConvertedUsers = 0, int DemoPlays = 0);
 public record DetailedUserStatDto(
     Guid Id,
     string Email,
@@ -270,7 +273,13 @@ public record DetailedGameStatDto(
     int GrossPurchases = 0,
     int NetPurchases = 0,
     int FreeClaims = 0,
-    int OwnershipCount = 0
+    int OwnershipCount = 0,
+    int RawDemoPlays = 0,
+    int DemoUsers = 0,
+    int DemoConvertedUsers = 0,
+    int WishlistUsers = 0,
+    int WishlistConvertedUsers = 0,
+    double WishlistToPurchaseRate = 0
 );
 
 public record AdminAnalyticsDto(
@@ -291,21 +300,6 @@ public record RequestCancellationRequest(string Reason, string? BankName = null,
 public record ApproveCancellationRequest(string AdminNote, string? RefundMethod = null, string? RefundReference = null);
 public record RejectCancellationRequest(string AdminNote);
 public record CompleteRefundRequest(string RefundReference, string? RefundMethod = null, string? AdminNote = null, string? RefundReceiptImageUrl = null);
-public record RevokeGameDistributionRequest(bool Revoke, string? Reason = null);
-public record RevokeImpactPreviewDto(
-    int OwnerCount,
-    int PaidOrderCount,
-    decimal TotalRefundAmount,
-    int FreeOrGiftCount,
-    int PendingOrderCount);
-public record RevokeGameResultDto(
-    bool Success,
-    int RevokedOwnersCount,
-    int RefundsCreatedCount,
-    int RefundsUpdatedCount,
-    int PendingOrdersCancelledCount,
-    decimal TotalRefundAmount,
-    IReadOnlyList<string> FailedOrderCodes);
 public record SubmitRefundBankInfoRequest(string BankName, string AccountNumber, string AccountHolder);
 
 public record LatePaymentDto(
@@ -315,7 +309,4 @@ public record LatePaymentDto(
     string? AdminNote, DateTime? ReviewedAt);
 
 public record ReconcileLatePaymentRequest(string Action, string AdminNote, string? RefundReference = null);
-public record AdminAuditLogDto(
-    Guid Id, string AdminEmail, string Action, string TargetEntityType, string? TargetEntityId,
-    string? Details, string? IpAddress, DateTime CreatedAt);
 public record ToggleUserActiveRequest(string? Reason = null);
