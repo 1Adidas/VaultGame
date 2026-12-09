@@ -874,20 +874,11 @@ public partial class AdminService(
         }
 
         var users = await query.ToListAsync(ct);
-        var pagedUserIds = users.Select(u => u.Id).ToList();
-        var orderUserIds = pagedUserIds.Count == 0
-            ? new HashSet<Guid>()
-            : await db.Orders.AsNoTracking().Where(o => pagedUserIds.Contains(o.UserId)).Select(o => o.UserId).Distinct().ToHashSetAsync(ct);
-        var ownerUserIds = pagedUserIds.Count == 0
-            ? new HashSet<Guid>()
-            : await db.UserGames.AsNoTracking().Where(ug => pagedUserIds.Contains(ug.UserId)).Select(ug => ug.UserId).Distinct().ToHashSetAsync(ct);
 
         var mapped = users.Select(u =>
         {
             var roles = u.UserRoles.Select(ur => ur.Role.Name).ToList();
-            var isAdmin = roles.Contains(RoleNames.Admin);
-            var canHardDelete = !isAdmin && !orderUserIds.Contains(u.Id) && !ownerUserIds.Contains(u.Id);
-            return new AdminUserDto(u.Id, u.Email, u.FullName, u.DateOfBirth, u.CreatedAt, u.IsActive, roles, canHardDelete);
+            return new AdminUserDto(u.Id, u.Email, u.FullName, u.DateOfBirth, u.CreatedAt, u.IsActive, roles);
         }).ToList();
 
         return (mapped, total);
@@ -1656,86 +1647,6 @@ public partial class AdminService(
         {
             orderLock.Release();
         }
-    }
-
-    public async Task DeleteUserAsync(Guid userId, CancellationToken ct = default)
-    {
-        var user = await db.Users
-            .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
-            .Include(u => u.Reviews)
-            .Include(u => u.Wishlists)
-            .Include(u => u.AIChatHistories)
-            .Include(u => u.Notifications)
-            .FirstOrDefaultAsync(u => u.Id == userId, ct)
-            ?? throw new AppException("USER_NOT_FOUND", "User not found", 404);
-
-        if (user.UserRoles.Any(ur => ur.Role.Name == RoleNames.Admin))
-            throw new AppException("CANNOT_DELETE_ADMIN", "Không thể xóa tài khoản Quản trị viên (Admin).", 400);
-
-        var hasOrders = await db.Orders.AnyAsync(o => o.UserId == userId, ct);
-        var hasOwnedGames = await db.UserGames.AnyAsync(ug => ug.UserId == userId, ct);
-        var hasDownloads = await db.DownloadHistories.AnyAsync(dh => dh.UserId == userId, ct);
-        if (hasOrders || hasOwnedGames || hasDownloads)
-        {
-            throw new AppException(
-                "CANNOT_DELETE_USER_WITH_HISTORY",
-                "Không thể xóa tài khoản đã có đơn hàng, lịch sử giao dịch hoặc quyền sở hữu game. Vui lòng sử dụng chức năng Khóa tài khoản.",
-                400);
-        }
-
-        var demoPlayHistories = await db.DemoPlayHistories.Where(d => d.UserId == userId).ToListAsync(ct);
-        if (demoPlayHistories.Count > 0)
-        {
-            var removedDemoCounts = demoPlayHistories.GroupBy(d => d.GameId).ToDictionary(grp => grp.Key, grp => grp.Count());
-            var demoGameIds = removedDemoCounts.Keys.ToList();
-            var demoGames = await db.Games.Where(g => demoGameIds.Contains(g.Id)).ToListAsync(ct);
-            foreach (var dg in demoGames)
-            {
-                dg.DemoPlayCount = Math.Max(0, dg.DemoPlayCount - removedDemoCounts[dg.Id]);
-            }
-            db.DemoPlayHistories.RemoveRange(demoPlayHistories);
-        }
-
-        var tokens = await db.AuthVerificationTokens.Where(t => t.Email == user.Email).ToListAsync(ct);
-        db.AuthVerificationTokens.RemoveRange(tokens);
-
-        // Delete child replies targeting this user's reviews before removing reviews
-        var userReviewIds = user.Reviews.Select(r => r.Id).ToList();
-        var affectedGameIds = user.Reviews.Select(r => r.GameId).Distinct().ToList();
-        if (userReviewIds.Count > 0)
-        {
-            var repliesToUser = await db.Reviews.Where(r => r.ParentId != null && userReviewIds.Contains(r.ParentId.Value) && r.UserId != userId).ToListAsync(ct);
-            db.Reviews.RemoveRange(repliesToUser);
-        }
-
-        db.UserRoles.RemoveRange(user.UserRoles);
-        db.Reviews.RemoveRange(user.Reviews);
-        db.Wishlists.RemoveRange(user.Wishlists);
-        db.AIChatHistories.RemoveRange(user.AIChatHistories);
-        db.Notifications.RemoveRange(user.Notifications);
-
-        var deletedEmail = user.Email;
-        db.Users.Remove(user);
-        await db.SaveChangesAsync(ct);
-
-        if (affectedGameIds.Count > 0)
-        {
-            var affectedGames = await db.Games.Where(g => affectedGameIds.Contains(g.Id)).ToListAsync(ct);
-            foreach (var g in affectedGames)
-            {
-                var rated = await db.Reviews
-                    .Where(r => r.GameId == g.Id && r.IsApproved && r.ParentId == null && r.Rating.HasValue)
-                    .Select(r => r.Rating!.Value)
-                    .ToListAsync(ct);
-                g.ReviewCount = rated.Count;
-                g.AvgRating = rated.Count > 0 ? Math.Round((decimal)rated.Average(r => (int)r), 2) : 0;
-            }
-            await db.SaveChangesAsync(ct);
-        }
-
-        cache.Remove($"auth:user:{userId}");
-        await auditLog.LogAsync(CurrentAdminId, CurrentAdminEmail, "User.Delete", "User", userId.ToString(),
-            $"Deleted user {deletedEmail} (no order/ownership history)", ct: ct);
     }
 
     public async Task<IReadOnlyList<AdminAuditLogDto>> GetAuditLogsAsync(int limit = 100, CancellationToken ct = default)

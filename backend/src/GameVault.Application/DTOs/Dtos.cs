@@ -201,7 +201,7 @@ public record AdminOrderDto(
 
 public record AdminOrderItemDto(string GameTitle, decimal UnitPrice, decimal LineTotal);
 
-public record AdminUserDto(Guid Id, string Email, string FullName, DateOnly? DateOfBirth, DateTime CreatedAt, bool IsActive, IReadOnlyList<string> Roles, bool CanHardDelete = false);
+public record AdminUserDto(Guid Id, string Email, string FullName, DateOnly? DateOfBirth, DateTime CreatedAt, bool IsActive, IReadOnlyList<string> Roles);
 
 public record RevenuePointDto(string Time, decimal Amount, int OrderCount = 0);
 public record GameRevenueDto(string GameTitle, decimal Amount, int OrderCount = 0);

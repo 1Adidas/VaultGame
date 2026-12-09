@@ -103,7 +103,6 @@ public interface IAdminService
     Task<IReadOnlyList<AdminGameListDto>> GetAdminGamesAsync(CancellationToken ct = default);
     Task<(IReadOnlyList<AdminGameListDto> Items, int Total)> GetAdminGamesPagedAsync(int? page, int? pageSize, string? q = null, string? status = null, CancellationToken ct = default);
     Task CancelOrderAsync(Guid orderId, string? reason, CancellationToken ct = default);
-    Task DeleteUserAsync(Guid userId, CancellationToken ct = default);
     Task<AdminAnalyticsDto> GetAnalyticsAsync(string? range, DateTime? startDate, DateTime? endDate, CancellationToken ct = default);
     Task ApproveCancellationAsync(Guid orderId, ApproveCancellationRequest request, CancellationToken ct = default);
     Task RejectCancellationAsync(Guid orderId, RejectCancellationRequest request, CancellationToken ct = default);

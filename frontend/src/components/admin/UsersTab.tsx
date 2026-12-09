@@ -9,7 +9,7 @@ import { api, getApiErrorMessage, type ApiResponse } from "@/lib/api/client";
 import { formatDate } from "@/lib/utils";
 import { Button, Card, Input } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
-import { Trash2, ToggleLeft, ToggleRight } from "lucide-react";
+import { ToggleLeft, ToggleRight } from "lucide-react";
 
 interface AdminUserItem {
   id: string;
@@ -19,7 +19,6 @@ interface AdminUserItem {
   createdAt: string;
   isActive: boolean;
   roles: string[];
-  canHardDelete?: boolean;
 }
 
 export default function UsersTab() {
@@ -106,39 +105,6 @@ export default function UsersTab() {
       toastError(errMsg);
     } finally {
       setSubmittingLock(false);
-    }
-  };
-
-  const handleDeleteUser = async (userId: string, name: string) => {
-    const confirmMsg = locale === "vi"
-      ? `HÀNH ĐỘNG NÀY SẼ XÓA VĨNH VIỄN người dùng ${name}. Chỉ áp dụng cho tài khoản chưa phát sinh đơn hàng hay sở hữu. Bạn có chắc chắn?`
-      : `THIS ACTION WILL PERMANENTLY DELETE user ${name} (only allowed if no order or ownership history exists). Are you sure?`;
-
-    const confirmed = await confirmAction({
-      title: locale === "vi" ? "Xóa người dùng vĩnh viễn" : "Delete User Permanently",
-      message: confirmMsg,
-      danger: true,
-    });
-    if (!confirmed) return;
-
-    if (user?.id === userId) {
-      toastError(locale === "vi"
-        ? "Không thể tự xóa tài khoản của chính mình!"
-        : "Cannot delete your own account!");
-      return;
-    }
-
-    try {
-      await api.delete(`/admin/users/${userId}`);
-      refetchUsers();
-      toastSuccess(locale === "vi" ? "Xóa người dùng thành công!" : "User deleted successfully!");
-    } catch (error: unknown) {
-      console.error(error);
-      const errMsg = getApiErrorMessage(
-        error,
-        locale === "vi" ? "Xóa người dùng thất bại!" : "Failed to delete user!"
-      );
-      toastError(errMsg);
     }
   };
 
@@ -242,20 +208,6 @@ export default function UsersTab() {
                           </div>
                         )}
                       </Button>
-                      {u.canHardDelete && user?.id !== u.id && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDeleteUser(u.id, u.fullName)}
-                          className="p-2 transition hover:bg-red-500/20 text-red-500 hover:text-red-400"
-                          title="Xóa người dùng (chưa phát sinh giao dịch)"
-                        >
-                          <div className="flex items-center gap-1 text-xs">
-                            <Trash2 className="size-4" />
-                            Xóa
-                          </div>
-                        </Button>
-                      )}
                     </td>
                   </tr>
                 );

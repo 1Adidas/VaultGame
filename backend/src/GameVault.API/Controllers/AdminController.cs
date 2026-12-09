@@ -1067,18 +1067,6 @@ public class AdminController(IAdminService admin, IGoogleDriveService drive, App
         return Ok(ApiResponse<object>.Ok(new { success = true }));
     }
 
-    [HttpDelete("users/{userId:guid}")]
-    public async Task<ActionResult<ApiResponse<object>>> DeleteUser(Guid userId, CancellationToken ct)
-    {
-        var currentUserId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        if (currentUserId == userId)
-        {
-            return BadRequest(ApiResponse<object>.Fail("CANNOT_DELETE_SELF", "Bạn không thể tự xóa tài khoản của chính mình / You cannot delete your own account."));
-        }
-        await admin.DeleteUserAsync(userId, ct);
-        return Ok(ApiResponse<object>.Ok(new { success = true }));
-    }
-
     [HttpGet("revenue")]
     public async Task<ActionResult<ApiResponse<AdminRevenueDto>>> GetRevenue(
         [FromQuery] DateTime? from = null, [FromQuery] DateTime? to = null, CancellationToken ct = default)
