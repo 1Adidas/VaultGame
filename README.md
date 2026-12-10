@@ -8,13 +8,13 @@
 [![React](https://img.shields.io/badge/React-19.x-blue?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
 [![ASP.NET Core](https://img.shields.io/badge/ASP.NET_Core-9.0-512BD4?style=for-the-badge&logo=.net&logoColor=white)](https://dotnet.microsoft.com/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?style=for-the-badge&logo=mysql&logoColor=white)](https://www.mysql.com/)
-[![Groq Cloud](https://img.shields.io/badge/Groq_AI-Llama_3.1-orange?style=for-the-badge&logo=openai&logoColor=white)](https://groq.com/)
+[![Groq Cloud](https://img.shields.io/badge/Groq_AI-Qwen_3-orange?style=for-the-badge&logo=openai&logoColor=white)](https://groq.com/)
 [![SePay](https://img.shields.io/badge/SePay-VietQR_Payment-blue?style=for-the-badge&logo=checkmarx&logoColor=white)](https://sepay.vn/)
 [![Google Drive](https://img.shields.io/badge/Google_Drive-Storage-yellow?style=for-the-badge&logo=googledrive&logoColor=white)](https://www.google.com/drive/)
 
 ---
 
-Chào mừng bạn đến với **GameVault**! Đây là nền tảng phân phối game kỹ thuật số dạng Web App lấy cảm hứng từ Steam, Epic Games và itch.io. Hệ thống được trang bị đầy đủ các tính năng hiện đại: **Trợ lý ảo AI Vault Oracle tự động dịch ngôn ngữ tự nhiên thành câu lệnh SQL**, **Thanh toán quét mã VietQR tự động khớp giao dịch qua Webhook**, **Chơi thử bản WebGL Demo trực tiếp trên trình duyệt**, **Bảo vệ đăng ký bằng DNS MX Verification**, và **Hệ thống lưu trữ đám mây Google Drive tích hợp cơ chế chịu lỗi Local Fallback**.
+Chào mừng bạn đến với **GameVault**! Đây là nền tảng phân phối game kỹ thuật số dạng Web App + Desktop Launcher lấy cảm hứng từ Steam, Epic Games và itch.io. Hệ thống được trang bị đầy đủ các tính năng hiện đại: **Trợ lý ảo AI Vault Oracle tự động dịch ngôn ngữ tự nhiên thành câu lệnh SQL**, **Thanh toán quét mã VietQR tự động khớp giao dịch qua Webhook**, **Chơi thử bản WebGL Demo trực tiếp trên trình duyệt**, **GameVault Desktop Launcher (.NET 9 WPF + DRM)**, **Bảo vệ đăng ký bằng DNS MX Verification & OTP Email**, và **Hệ thống lưu trữ đám mây Google Drive tích hợp cơ chế chịu lỗi Local Fallback**.
 
 </div>
 
@@ -45,6 +45,7 @@ Trước khi bắt đầu cài đặt GameVault, hãy đảm bảo máy tính c�
    - Kiểm tra bằng lệnh: `dotnet --version` (Kết quả trả về `9.x.x`).
 4. **Node.js (LTS 18.x, 20.x hoặc 22.x)**: Tải từ [nodejs.org](https://nodejs.org/).
    - Kiểm tra bằng lệnh: `node -v` và `npm -v`.
+5. **Hệ điều hành**: Web App chạy đa nền tảng (Windows / macOS / Linux); riêng **GameVault Desktop Launcher** (.NET 9 WPF) chạy trên **Windows**.
 
 ---
 
@@ -56,7 +57,7 @@ VaultGame/
 │   ├── src/
 │   │   ├── GameVault.Domain/             # Thực thể (Entities), Enums lõi
 │   │   ├── GameVault.Application/        # DTOs, Business Logic, Dịch vụ nội bộ
-│   │   ├── GameVault.Infrastructure/     # EF Core MySQL, AI Groq, Drive, SePay, Resend
+│   │   ├── GameVault.Infrastructure/     # EF Core MySQL, AI Groq, Drive, SePay, SMTP Email
 │   │   └── GameVault.API/                # REST Controllers, JWT Auth, wwwroot/uploads
 │   └── GameVault.sln
 │
@@ -148,7 +149,7 @@ Nếu bạn muốn kiểm soát từng bước hoặc chạy trên macOS / Linux
    cp frontend/.env.example frontend/.env.local
    ```
 2. **Backend**: Tệp `backend/src/GameVault.API/appsettings.json` đã được cấu hình sẵn với `"UseLocalFallback": true` và kết nối MySQL Docker (port 3307), có thể chạy được ngay.
-   *(Tùy chọn)* Nếu bạn muốn ghi đè API keys riêng (Groq, Resend...), bạn có thể tạo `backend/src/GameVault.API/appsettings.Development.json`:
+   *(Tùy chọn)* Nếu bạn muốn ghi đè API keys riêng (Groq, SMTP Email, SePay...), bạn có thể tạo `backend/src/GameVault.API/appsettings.Development.json`:
 
 ```json
 {
@@ -161,40 +162,45 @@ Nếu bạn muốn kiểm soát từng bước hoặc chạy trên macOS / Linux
   },
   "AllowedHosts": "*",
   "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost;Port=3307;Database=gamevault;User=gamevault;Password=gamevault123;"
+    "DefaultConnection": "Server=localhost;Port=3307;Database=gamevault;User=gamevault;Password=gamevault123;SslMode=None;"
   },
   "JWT": {
-    "Secret": "GameVault_2026_Super_Secret_Key_At_Least_32_Characters_Long",
+    "Secret": "GameVault_2026_Super_Secret_Key_At_Least_32_Characters",
     "Issuer": "GameVault",
     "Audience": "GameVault",
-    "AccessTokenExpirationMinutes": "60",
+    "AccessTokenExpirationMinutes": "15",
     "RefreshTokenExpirationDays": "7"
   },
   "Groq": {
-    "Model": "llama-3.1-8b-instant",
+    "Model": "qwen/qwen3.8-27b",
     "ApiKeys": [
-      "gsk_your_groq_api_key_here"
+      "YOUR_GROQ_API_KEY_HERE"
     ]
   },
-  "Resend": {
-    "ApiKey": "re_your_resend_api_key_here",
-    "FromEmail": "onboarding@resend.dev",
+  "Smtp": {
+    "Host": "smtp.gmail.com",
+    "Port": 587,
+    "EnableSsl": true,
+    "Username": "YOUR_SMTP_EMAIL@gmail.com",
+    "Password": "YOUR_GMAIL_APP_PASSWORD",
+    "FromEmail": "YOUR_SMTP_EMAIL@gmail.com",
     "FromName": "GameVault"
   },
   "SePay": {
-    "WebhookSecret": "gamevault_sepay_webhook_secret_key",
+    "WebhookSecret": "YOUR_SEPAY_WEBHOOK_SECRET_HERE",
     "BankCode": "970422",
     "AccountNumber": "0123456789",
     "AccountName": "GAMEVAULT STORE",
     "PaymentExpiryMinutes": "15"
   },
   "GoogleDrive": {
-    "RootFolderId": "YOUR_GOOGLE_DRIVE_FOLDER_ID",
+    "ServiceAccountJsonBase64": "YOUR_SERVICE_ACCOUNT_JSON_BASE64_HERE",
+    "RootFolderId": "YOUR_ROOT_FOLDER_ID_HERE",
     "UseLocalFallback": true,
     "OAuth": {
-      "ClientId": "YOUR_OAUTH_CLIENT_ID",
-      "ClientSecret": "YOUR_OAUTH_CLIENT_SECRET",
-      "RefreshToken": "YOUR_OAUTH_REFRESH_TOKEN"
+      "ClientId": "",
+      "ClientSecret": "",
+      "RefreshToken": ""
     }
   },
   "Authentication": {
@@ -203,7 +209,7 @@ Nếu bạn muốn kiểm soát từng bước hoặc chạy trên macOS / Linux
     }
   },
   "CORS": {
-    "AllowedOrigins": "http://localhost:3000"
+    "AllowedOrigins": "http://localhost:3000,http://127.0.0.1:3000"
   }
 }
 ```
@@ -313,7 +319,7 @@ Cơ sở dữ liệu đã chuẩn bị sẵn 2 tài khoản mẫu phục vụ ch
 
 | Vai trò | Email đăng nhập | Mật khẩu mặc định | Quyền hạn nổi bật |
 | :--- | :--- | :--- | :--- |
-| **Quản trị viên (Admin)** | `admin@gamevault.com` | `password` | Quản trị toàn hệ thống, thêm/sửa/xóa game, upload file game, duyệt/hủy đơn hàng, xem báo cáo doanh thu, đồng bộ Drive. |
+| **Quản trị viên (Admin)** | `admin@gamevault.com` | `password` | Vào thẳng bảng quản trị `/admin`: xử lý đơn hàng/hoàn tiền/QR trễ, thêm/sửa/xóa game, upload file game, xem báo cáo doanh thu & thống kê, quản lý người dùng, đồng bộ Drive. |
 | **Khách hàng (Customer)** | `customer@example.com` | `password` | Mua game, thanh toán QR, sở hữu game trong Thư viện, chơi WebGL Demo, đánh giá game, trò chuyện cùng AI Chatbot. |
 
 ---
@@ -337,23 +343,24 @@ Dưới đây là kịch bản chi tiết từng bước để kiểm thử toà
 4. **Kiểm thử nhanh (Mô phỏng):** Do file `.env.local` đã bật `NEXT_PUBLIC_SEPAY_SIMULATE=true`, sau **8 giây**, hệ thống tự động giả lập tín hiệu chuyển khoản thành công.
 5. **Kết quả kỳ vọng**:
    - Màn hình thông báo thanh toán thành công.
-   - Tự động chuyển hướng về trang **Thư viện (`/library`)**.
-   - Game vừa mua lập tức xuất hiện trong thư viện với nút **"Tải về"**.
+   - Tự động chuyển hướng về trang **Thư viện (`/library`)** (hoặc tải/mở game ngay từ Thư viện).
 
 ---
 
-### 3. Tải tệp cài đặt game (Game ZIP Download)
-1. Trong trang **Thư viện cá nhân (`/library`)**, nhấp vào nút **"Tải về"** tại game bạn đã sở hữu.
-2. **Kết quả kỳ vọng**: Trình duyệt kích hoạt tải tệp tin cài đặt của game (được phục vụ thông qua Local Storage fallback hoặc Google Drive link an toàn).
+### 3. Tải & Khởi chạy game qua GameVault Desktop Launcher
+1. Trong trang **Thư viện cá nhân (`/library`)**, nhấp vào nút **"Chơi / Cài đặt"** tại game bạn đã sở hữu (hoặc chạy `.\run_launcher.ps1` trên Windows).
+2. **Kết quả kỳ vọng**:
+   - Web kích hoạt **GameVault Desktop Launcher** qua giao thức `gamevault://` (hoặc cho phép tải bộ cài `GameVault-Launcher.exe`).
+   - Người dùng chọn thư mục/ổ đĩa đích để giải nén bộ cài (tải từ Local Storage fallback hoặc Google Drive) và khởi chạy game kèm bảo vệ DRM và ghi nhận thời gian chơi.
 
 ---
 
-### 4. Trò chuyện & Tìm game bằng Trợ lý ảo AI (Vault Oracle - Groq Llama-3.1)
-1. Nhấp vào thanh dock nổi **Vault Oracle** ở góc dưới bên phải màn hình tại bất kỳ trang nào.
+### 4. Trò chuyện & Tìm game bằng Trợ lý ảo AI (Vault Oracle - Groq)
+1. Nhấp vào thanh dock nổi **Vault Oracle** ở góc dưới bên phải màn hình tại bất kỳ trang nào (trừ chế độ Admin).
 2. Gõ câu hỏi bằng ngôn ngữ tự nhiên:
    - *"Kiếm giúp tôi các game hành động có đánh giá cao"*
    - *"Có game nào miễn phí chơi thử không?"*
-   - *"Game của nhà phát triển Tân Khương Vỹ"*
+   - *"Tìm game đua xe"*
 3. **Kết quả kỳ vọng**:
    - AI phân tích câu hỏi, tự sinh truy vấn MySQL hợp lệ (Natural Language to SQL).
    - Chatbot phản hồi bằng văn bản tự nhiên kèm theo **các Card Game trực quan** (ảnh bìa, giá, đánh giá) ngay trong khung chat để người dùng nhấp vào xem.
@@ -368,22 +375,25 @@ Dưới đây là kịch bản chi tiết từng bước để kiểm thử toà
 
 ---
 
-### 6. Thử nghiệm Cơ chế Bảo mật Đăng ký (DNS MX Verification)
+### 6. Thử nghiệm Cơ chế Bảo mật Đăng ký (DNS MX Verification & OTP Email)
 1. Đăng xuất tài khoản hiện tại, vào trang **Đăng ký (`/register`)**.
 2. **Trường hợp 1 (Email ảo):** Nhập email bừa bãi không tồn tại (Ví dụ: `admin@fakemaildomain123456.com`).
    - *Kết quả*: Hệ thống kiểm tra DNS MX trực tuyến và chặn lại: *"Tên miền email không tồn tại hoặc không hỗ trợ nhận thư"*.
-3. **Trường hợp 2 (Email thật):** Nhập email có đuôi `@gmail.com` thật.
-   - *Kết quả*: Đăng ký thành công và tự động chuyển về trang đăng nhập.
+3. **Trường hợp 2 (Email thật):** Nhập email thật và thông tin đăng ký.
+   - *Kết quả*: Hệ thống gửi mã **OTP 6 chữ số** qua SMTP Email (`AuthVerificationTokens`), nhập đúng OTP để hoàn tất kích hoạt tài khoản và đăng nhập.
 
 ---
 
 ### 7. Bảng điều khiển Quản trị viên (Admin Dashboard)
 1. Đăng nhập tài khoản `admin@gamevault.com` / `password`.
-2. Truy cập trang **Quản trị (`/admin`)**:
-   - **Tab Tổng quan**: Xem tổng doanh thu, số lượng thành viên, tổng số game và số đơn hàng.
-   - **Tab Quản lý Game**: Thêm tựa game mới, chỉnh sửa giá tiền, cập nhật trạng thái *Published / Draft*, tải lên ảnh bìa và file game.
-   - **Tab Đơn hàng**: Xem danh sách giao dịch, thực hiện **Hủy đơn hàng** kèm lý do (hệ thống sẽ tự động thu hồi quyền sở hữu game và gửi email thông báo qua Resend API).
-   - **Tab Đồng bộ đám mây**: Bấm nút **"Đồng bộ wwwroot lên Drive"** để tự động đẩy media local lên Google Drive Cloud.
+2. Hệ thống tự động đưa thẳng vào **Bảng quản trị (`/admin`)** (ẩn sidebar cửa hàng, chỉ cho phép xem trang quản trị, trang chi tiết game `/game/[slug]` và hồ sơ cá nhân `/profile`):
+   - **Tab Tổng quan**: Hàng đợi *Cần xử lý ngay* (chờ hoàn tiền, QR trễ, đơn chờ thanh toán, game thiếu thông tin), *Nhịp vận hành hôm nay (UTC+7)* và khu vực **Bảo trì lưu trữ media (Google Drive)**.
+   - **Tab Thống kê chi tiết**: Phân tích hành vi & phễu chuyển đổi game (`Chơi thử → Mua`, `Yêu thích → Mua` sau khi lọc phiên `< 10s`), phân khúc người dùng (`VIP`, `Đang mua`, `Chơi thử`, `Mới`).
+   - **Tab Trò chơi**: Thêm/sửa/xóa game, cập nhật trạng thái *Published / Draft / Archived*, tải lên ảnh bìa, trailer, WebGL demo và bộ cài.
+   - **Tab Đơn hàng**: Xem danh sách giao dịch, lọc theo bằng chứng, xử lý **Hoàn tiền 2 bước** (Duyệt hủy → Hoàn tất chuyển khoản kèm biên lai) và **Đối soát giao dịch QR trễ** (gửi email thông báo qua SMTP).
+   - **Tab Người dùng**: Tìm kiếm thành viên và khóa/mở khóa tài khoản vi phạm.
+   - **Tab Doanh thu**: Theo dõi Doanh thu thực (Net) / Gross / Hoàn tiền theo preset ngày (UTC+7), biểu đồ theo ngày/tháng và doanh thu từng game với deep-link tới đúng tập đơn hàng bằng chứng.
+   - **Tab Hướng dẫn & Hỗ trợ**: Tài liệu quy trình vận hành dành cho quản trị viên.
 
 ---
 
