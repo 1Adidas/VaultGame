@@ -772,7 +772,6 @@ public partial class MainWindow : Window
                 !string.Equals(s.Version ?? "1.0.0", c.Version, StringComparison.Ordinal) ||
                 !string.Equals(s.CoverUrl, c.RawCoverUrl, StringComparison.Ordinal) ||
                 !string.Equals(s.GameStatus, c.GameStatus, StringComparison.Ordinal) ||
-                s.IsDistributionRevoked != c.IsDistributionRevoked ||
                 s.CanRemove != c.CanRemove)
             {
                 return false;
@@ -861,8 +860,6 @@ public partial class MainWindow : Window
                     Version = g.Version ?? "1.0.0",
                     LastDownloadAt = g.LastDownloadAt,
                     GameStatus = g.GameStatus,
-                    IsDistributionRevoked = g.IsDistributionRevoked,
-                    RevokeReason = g.RevokeReason,
                     CanRemove = g.CanRemove
                 };
 

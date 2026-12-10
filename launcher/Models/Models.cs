@@ -42,8 +42,6 @@ public record LibraryGameDto(
     DateTime? LastDownloadAt,
     bool IsHidden = false,
     string GameStatus = "Published",
-    bool IsDistributionRevoked = false,
-    string? RevokeReason = null,
     bool CanRemove = false
 );
 

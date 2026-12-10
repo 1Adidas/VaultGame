@@ -81,7 +81,7 @@ export function Footer() {
               </div>
               <div className="flex items-center gap-2">
                 <RotateCcw className="size-3.5 text-zinc-300 flex-shrink-0" />
-                <span>{isVi ? "Hoàn tiền khi game bị gỡ" : isZh ? "下架退款保障" : "Refund if title is removed"}</span>
+                <span>{isVi ? "Chính sách hoàn tiền rõ ràng" : isZh ? "透明退款政策" : "Clear refund policy"}</span>
               </div>
             </div>
           </div>

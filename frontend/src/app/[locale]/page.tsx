@@ -869,14 +869,14 @@ export default function HomePage() {
 
         <div className="p-5 rounded-2xl bg-[var(--gv-bg-surface)] border border-[var(--gv-border)] space-y-2">
           <h3 className="text-sm font-bold text-[var(--gv-text)]">
-            {isVi ? "Hoàn tiền khi game bị gỡ" : isZh ? "下架退款保障" : "Refund if title is removed"}
+            {isVi ? "Chính sách hoàn tiền minh bạch" : isZh ? "透明退款政策" : "Clear refund policy"}
           </h3>
           <p className="text-[13px] text-[var(--gv-text-secondary)] leading-relaxed">
             {isVi
-              ? "Hỗ trợ hoàn tiền minh bạch nếu trò chơi bị thu hồi hoặc ngừng phân phối."
+              ? "Yêu cầu hoàn tiền được xử lý rõ ràng theo điều kiện và quy trình công khai."
               : isZh
-                ? "若游戏下架或撤销授权，提供透明退款流程。"
-                : "Transparent refund support if a title is revoked or removed."}
+                ? "退款申请将按照公开的条件和流程清晰处理。"
+                : "Refund requests are handled under clear, published eligibility rules."}
           </p>
         </div>
       </section>
